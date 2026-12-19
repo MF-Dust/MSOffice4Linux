@@ -1,0 +1,141 @@
+# tools/macho_scan.py — Mach-O 静态依赖分析工具
+
+纯 Python 3 标准库实现（无第三方依赖），直接解析 Mach-O 元数据（header、load commands、
+symbol table、dyld export trie），不反汇编代码。
+
+## 用法
+
+```sh
+python3 tools/macho_scan.py <APP_OR_MACHO> \
+    [--arch all|x86_64|arm64|i386|...] [--arch-list x86_64,arm64] \
+    [--darling-root <installed Darling tree>] \
+    [--json report.json] [--tsv report.tsv] [--tsv-libraries libs.tsv] \
+    [--pretty] [--quiet]
+```
+
+- `<APP_OR_MACHO>`：`.app` 目录、任意目录或单个 Mach-O 文件。目录会递归扫描，跳过符号链接。
+- `--arch`：默认 `all`（扫描所有 slice）；`x86_64` 等则只扫描匹配架构的 slice。
+- `--darling-root`：Darling 安装树（包含 `System/Library/Frameworks/...`、`usr/lib/...`）。
+  默认依次查找：`PATH` 上 `darling` 启动器对应的 `<prefix>/libexec/darling`、
+  `/opt/darling/libexec/darling`、`<repo>/opt/darling/libexec/darling`。
+- `--json`：输出完整 JSON。
+- `--tsv`：输出明细 TSV（`file` / `dylib` / `import` / `export` / `library` / `missing` 行）。
+- `--tsv-libraries`：输出库级汇总 TSV（每个库一行）。
+
+## 解析内容
+
+对每个 Mach-O slice：
+
+1. **架构**：cputype/cpusubtype → `i386` / `x86_64` / `x86_64h` / `arm64` / `arm64e` /
+   `armv7` / `ppc` 等；支持 thin 与 fat（`FAT_MAGIC`、`FAT_MAGIC_64`）。
+2. **最低系统版本**：`LC_BUILD_VERSION`（platform、minos、sdk）或
+   `LC_VERSION_MIN_MACOSX/IPHONEOS/TVOS/WATCHOS`；输出 `platform`、`min_os`、`sdk`。
+3. **动态库依赖**（按 load command 顺序记录 ordinal）：
+   - `LC_LOAD_DYLIB` → `strong`
+   - `LC_LOAD_WEAK_DYLIB` → `weak`
+   - `LC_REEXPORT_DYLIB` → `reexport`
+   - `LC_LAZY_LOAD_DYLIB` → `lazy`
+   - `LC_LOAD_UPWARD_DYLIB` → `upward`
+   - 另有 `LC_ID_DYLIB`（`install_name`）和 `LC_RPATH`（`rpaths`）。
+4. **未定义（导入）符号**：来自 `LC_SYMTAB` 的 `N_UNDF|N_EXT` 条目：
+   - `N_WEAK_REF (0x40)` → `weak`（弱引用）；否则 `strong`（强引用）。
+   - `n_desc` 高 8 位为 library ordinal，解析为具体 dylib 路径；
+     特殊值：`0` → `@unbound`，`0xfe` → `@dynamic_lookup`，`0xff` → `@executable`。
+5. **导出符号**：优先解析 dyld export trie（`LC_DYLD_INFO_ONLY` / `LC_DYLD_EXPORTS_TRIE`），
+   否则回退到 `LC_SYMTAB` 的已定义外部符号。区分：
+   - `regular` / `thread_local` / `absolute`
+   - `weak_definition`（`EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION`）
+   - `reexport`（`EXPORT_SYMBOL_FLAGS_REEXPORT`，附带 `reexport_library` / `reexport_name`）
+6. **对照 Darling 导出符号**：
+   - 对 `/System/...`、`/usr/lib/...` 系统库，在 Darling 安装树中按 install name 定位文件，
+     解析其对应架构 slice 的导出符号，并**递归跟随 `LC_REEXPORT_DYLIB` 与 trie 重导出**
+     （记录 `origin` 与 `via` 链）。
+   - 库缺失 → `library_missing`；库存在但缺符号 → `symbol_missing`；找到 → `ok`。
+   - 库内依赖（`@rpath` / `@loader_path` / `@executable_path`）与扫描到的
+     `LC_ID_DYLIB` 匹配，对照其自身导出符号，标记为 `bundle`。
+   - 每个缺失符号区分**强引用**（任一 importer 为强引用）与**弱引用**（全部 importer 为弱引用）。
+   - 同一符号在不同架构上的缺失按架构记录（`archs` 字段）。
+
+## JSON 结构（schema `darlingoffice.macho_scan/1`）
+
+```
+{
+  "schema": "darlingoffice.macho_scan/1",
+  "tool": "macho_scan.py", "tool_version": "1.0.0",
+  "generated_at": "...",
+  "target": "<absolute path>",
+  "arch_filter": ["all"],
+  "darling_root": "<path>",
+  "summary": {
+    "files_scanned": N, "macho_slices": N,
+    "architectures": {"x86_64": N, ...},
+    "libraries_total": N, "libraries_present": N, "libraries_missing": N,
+    "libraries_incomplete": N, "libraries_ok": N,
+    "libraries_bundle": N, "libraries_bundle_unknown": N,
+    "imports_total": N, "imports_satisfied": N,
+    "imports_missing_strong": N, "imports_missing_weak": N, "imports_unknown": N,
+    "errors": N
+  },
+  "files": [
+    {
+      "path": "...", "relative_path": "...",
+      "arch": "x86_64", "cputype": 16777223, "cpusubtype": 3,
+      "filetype": 2, "filetype_name": "MH_EXECUTE",
+      "bits": 64, "endianness": "little", "flags": ...,
+      "install_name": "...", "platform": "macOS",
+      "min_os": "10.15.0", "sdk": "10.15.0",
+      "dylibs": [{"install_name": "...", "load_type": "strong", "ordinal": 1}],
+      "rpaths": ["..."],
+      "imports": [{"symbol": "_foo", "weak": false, "ref_kind": "strong",
+                    "ordinal": 1, "library": "/usr/lib/libfoo.dylib",
+                    "status": "ok|symbol_missing|library_missing|bundle_unknown",
+                    "darling_origin": "...", "darling_via": ["..."]}],
+      "exports": [{"symbol": "_bar", "kind": "regular|weak_definition|reexport",
+                    "weak_def": false,
+                    "reexport_library": "...", "reexport_name": "..."}],
+      "has_export_trie": true, "error": null
+    }
+  ],
+  "libraries": [
+    {
+      "install_name": "/usr/lib/libfoo.dylib",
+      "category": "system|bundle_or_other|special",
+      "load_types": ["strong", "weak", "reexport", ...],
+      "users": ["Contents/MacOS/App"],
+      "imports_total": N, "satisfied": N,
+      "missing_strong": [{"symbol": "_x", "users": ["..."], "archs": ["x86_64"]}],
+      "missing_weak":   [{"symbol": "_y", "users": ["..."], "archs": ["x86_64"]}],
+      "status": "ok|incomplete|missing|arch_missing|bundle|bundle_unknown|special",
+      "present": true, "darling_path": "...",
+      "darling_arch_available": {"x86_64": true},
+      "export_origins": ["..."],
+      "bundle_path": "..."
+    }
+  ],
+  "errors": [{"path": "...", "arch": "...", "error": "..."}]
+}
+```
+
+## TSV 列
+
+明细 TSV（`--tsv`）列固定为：
+
+```
+record  file  arch  library  symbol  kind  status  detail
+```
+
+- `record=file`：`kind` 为文件类型（`MH_EXECUTE` 等），`detail` 含 min_os/sdk/platform/bits/cputype。
+- `record=dylib`：`library` 为依赖路径，`kind` 为 `strong/weak/reexport/lazy/upward`。
+- `record=import`：`kind` 为 `strong/weak`，`status` 为 `ok/symbol_missing/library_missing/bundle_unknown`。
+- `record=export`：`kind` 为 `regular/weak_definition/reexport`。
+- `record=library`：库级汇总（`kind` 为 category，`status` 为库状态）。
+- `record=missing`：缺失符号行（`kind` 为 `strong/weak`）。
+
+库级 TSV（`--tsv-libraries`）列：`library category status present load_types users imports_total satisfied missing_strong missing_weak darling_path export_origins`。
+
+## 验证
+
+`tests/test_macho_scan.sh` 用宿主 clang + `ld64.lld` 生成合成 Mach-O（普通 dylib、
+`LC_REEXPORT_DYLIB`、弱引用、缺失库/缺失符号、假 Darling 根目录），断言 JSON/TSV 输出。
+真实 `.app` 验证在 M0 构建安装后对 Darling 自带的 TextEdit.app / Finder.app 进行（见
+`reports/COMPATIBILITY.md` 与 `logs/`）。

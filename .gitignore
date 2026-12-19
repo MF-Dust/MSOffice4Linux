@@ -1,0 +1,17 @@
+# Large / generated / upstream trees (kept in workspace, not committed)
+upstream/
+build/
+opt/
+.venv/
+dprefix-m0*/
+tests/bin/
+tests/fixtures/
+.ovltest/
+
+# Logs are kept for M0 evidence; see reports/ and logs/. Uncomment to exclude from git.
+# logs/
+
+# Editor / OS noise
+*.swp
+*~
+.DS_Store
