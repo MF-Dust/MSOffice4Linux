@@ -33,7 +33,7 @@ note() {
 
 compile_guest() {
     local name=$1; shift
-    "$GUEST_CC" -o "$BIN/$name" "$@" > "$LOGS/compile-$name.txt" 2>&1
+    "$GUEST_CC" -o "$BIN/$name" "$@" -g > "$LOGS/compile-$name.txt" 2>&1
     local rc=$?
     note "compile_$name" "$([ $rc -eq 0 ] && echo PASS || echo FAIL)" "rc=$rc"
     if [ $rc -ne 0 ]; then tail -15 "$LOGS/compile-$name.txt"; fi
@@ -69,7 +69,7 @@ note m2_full_regression \
     "tests=${m2_total:-0} fails=${m2_fails:-unknown} rc=$m2_rc log=$LOGS/m2-regression.txt"
 
 echo "== build M3 guest harness and tests =="
-"$GUEST_CC" -o "$BIN/libm3crash.dylib" "$ROOT/tests/m3/crash_harness.mm" \
+"$GUEST_CC" -o "$BIN/libm3crash.dylib" "$ROOT/tests/m3/crash_harness.mm" -g \
     -dynamiclib -fobjc-arc -framework Foundation -D_XOPEN_SOURCE=600 -lc++ -lc++abi \
     -Wl,-sdk_version,10.15 > "$LOGS/compile-libm3crash.txt" 2>&1
 note compile_libm3crash "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "$BIN/libm3crash.dylib"
@@ -103,7 +103,7 @@ run_selftest() {
         > "$LOGS/selftest-$name.sym.txt" 2>&1
     local ok=0
     if [ -s "$out" ] && grep -q 'M3_CRASH_HARNESS_REPORT v1' "$out" && grep -q "$pattern" "$out"; then ok=1; fi
-    if [ "$name" = segv ] && ! grep -q 'segv_inner' "$LOGS/selftest-$name.sym.txt"; then ok=0; fi
+    if [ "$name" = segv ] && (! grep -q 'segv_inner' "$LOGS/selftest-$name.sym.txt" || ! grep -q 'crash_selftest.mm:' "$LOGS/selftest-$name.sym.txt"); then ok=0; fi
     if [ "$name" = objc ] && ! grep -q 'M3SelftestObjc' "$out"; then ok=0; fi
     if [ "$name" = cpp ] && ! grep -q 'runtime_error' "$out"; then ok=0; fi
     note "selftest_$name" "$([ $ok -eq 1 ] && echo PASS || echo FAIL)" "rc=$rc report=$out"
@@ -232,7 +232,7 @@ run_app powerpoint "PowerPoint 2016 for Mac" "Microsoft PowerPoint.app" "Microso
 
 echo "== compress large logs (zstd) =="
 if command -v zstd >/dev/null 2>&1; then
-    find "$LOGS" -type f -size +1M ! -name '*.zst' -print0 | xargs -0 -r zstd -q --rm
+    find "$ROOT/logs/m2" "$LOGS" -type f -size +1M ! -name '*.zst' -print0 | xargs -0 -r zstd -q -f --rm
 fi
 
 echo "== summary =="
