@@ -5,6 +5,7 @@ opt/
 .venv/
 dprefix-m*/
 tests/bin/
+tests/bin-m2/
 tests/fixtures/
 samples/
 __pycache__/
@@ -16,8 +17,11 @@ __pycache__/
 # Large M1 generated scan artifacts stay in the workspace but are not committed:
 logs/m1/*.json
 logs/m1/*.tsv
+logs/m2/*.json
+logs/m2/*.tsv
 
 # Editor / OS noise
 *.swp
 *~
 .DS_Store
+build-m2/
