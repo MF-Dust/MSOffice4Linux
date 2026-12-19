@@ -1,7 +1,9 @@
 # tools/macho_scan.py — Mach-O 静态依赖分析工具
 
 纯 Python 3 标准库实现（无第三方依赖），直接解析 Mach-O 元数据（header、load commands、
-symbol table、dyld export trie），不反汇编代码。
+symbol table、dyld export trie、chained fixups imports、Objective-C classlist），不反汇编代码。
+
+> M1 起 schema 升级为 `darlingoffice.macho_scan/2`，新增特性见文末“M1 增强”。
 
 ## 用法
 
@@ -139,3 +141,32 @@ record  file  arch  library  symbol  kind  status  detail
 `LC_REEXPORT_DYLIB`、弱引用、缺失库/缺失符号、假 Darling 根目录），断言 JSON/TSV 输出。
 真实 `.app` 验证在 M0 构建安装后对 Darling 自带的 TextEdit.app / Finder.app 进行（见
 `reports/COMPATIBILITY.md` 与 `logs/`）。
+
+
+## M1 增强（schema `darlingoffice.macho_scan/2`）
+
+在 M0 能力基础上新增/验证：
+
+- **加载路径解析**：`@rpath`、`@loader_path`、`@executable_path`、`LC_RPATH`（含 `@loader_path`/`@executable_path`
+  展开），沿加载链继承 rpath（图像自身 rpath → 父加载链 rpath），用真实路径（realpath）解析符号链接；
+  未解析依赖记录在 `files[].unresolved_dependencies` 与顶层 `unresolved_dependencies`，不会静默丢弃。
+- **依赖闭包**：`Info.plist`（`CFBundleIdentifier`/`CFBundleExecutable`/`LSMinimumSystemVersion` 等）解析为
+  `bundle`/`bundles`；从主可执行文件计算 `dependency_closure.direct` / `recursive`；按加载链标记
+  `files[].role`（`main_executable` / `reachable_from_main` / `nested_app_*` / `plugin_or_bundle_unreachable` /
+  `bundled_dylib_unreachable` 等）与 `reachable_from_main`。
+- **Chained fixups**：解析 `LC_DYLD_CHAINED_FIXUPS`（`dyld_chained_fixups_header` + imports formats 1/2/3 + zlib symbols），
+  与 `LC_SYMTAB` 导入合并（ordinal/weak 以 chained fixups 为准），输出 `files[].chained_fixups` 与 `has_chained_fixups`。
+- **Two-level / flat namespace**：输出 `two_level`、每个导入的 `namespace`（`two_level`/`flat`/`object`）及
+  `ordinal_valid`；无效 ordinal 记录到 `errors`。
+- **ObjC class/metaclass**：对 `_OBJC_CLASS_$_*` / `_OBJC_METACLASS_$_*` / `_OBJC_IVAR_$_*` / `_OBJC_PROTOCOL_$_*` /
+  `_OBJC_CATEGORY_*` 分类；解析 `__objc_classlist`/`__objc_nlclslist`（class_ro_t 名称、superclass、metaclass），
+  chained fixups 下的 classlist 不解码并明确记录 `unsupported`，绝不猜测为零。
+- **解析失败标注**：每个 slice 有 `parse_status`（`ok`/`partial`/`error`）、`errors`、`unsupported`；
+  summary 增加 `parse_failures`、`files_with_parse_errors`、`unsupported_features`、
+  `libraries_parse_error`、`libraries_arch_missing`、`imports_parse_errors`、`imports_arch_missing`、
+  `imports_bundle_unresolved`；解析失败不会被统计成“0 缺失”。
+- **符号状态**：库状态 `missing`/`incomplete`/`arch_missing`/`parse_error`/`ok`/`bundle_unresolved`，
+  缺失项带 `reason`（`library_missing`/`symbol_missing`/`arch_missing`/`parse_error`/`bundle_unresolved` 等）；
+  TSV 增加 `rpath`/`unresolved_dep` 行与 `reason` detail。
+- 测试：`tests/test_macho_scan.sh`（M0 回归）与 `tests/test_macho_scan_m1.sh`（M1 新特性：rpath/loader/executable、
+  继承、闭包、chained fixups、weak import、two-level、ObjC、fat x86_64 slice、解析失败计数）。

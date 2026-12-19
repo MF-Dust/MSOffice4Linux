@@ -3,13 +3,19 @@ upstream/
 build/
 opt/
 .venv/
-dprefix-m0*/
+dprefix-m*/
 tests/bin/
 tests/fixtures/
+samples/
+__pycache__/
+*.pyc
 .ovltest/
 
 # Logs are kept for M0 evidence; see reports/ and logs/. Uncomment to exclude from git.
 # logs/
+# Large M1 generated scan artifacts stay in the workspace but are not committed:
+logs/m1/*.json
+logs/m1/*.tsv
 
 # Editor / OS noise
 *.swp

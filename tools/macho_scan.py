@@ -1,36 +1,43 @@
 #!/usr/bin/env python3
-"""macho_scan.py - static Mach-O dependency analyzer for DarlingOffice.
+"""macho_scan.py - static Mach-O dependency analyzer for DarlingOffice (M1).
 
 Recursively scans a macOS .app bundle (or a directory / single Mach-O file),
 parses every Mach-O slice without external tools, and reports:
 
   * architectures present in each file (fat or thin) and the minimum OS version
     (LC_BUILD_VERSION / LC_VERSION_MIN_*), platform and SDK;
-  * dynamic library dependencies, with their load kind:
-    strong (LC_LOAD_DYLIB), weak (LC_LOAD_WEAK_DYLIB), re-export
-    (LC_REEXPORT_DYLIB), lazy (LC_LAZY_LOAD_DYLIB), upward
-    (LC_LOAD_UPWARD_DYLIB), plus LC_ID_DYLIB and LC_RPATH;
-  * undefined (imported) symbols, split into strong references and weak
-    references (N_WEAK_REF), with the dylib ordinal they are bound to;
-  * exported symbols (from the dyld export trie, falling back to the symbol
-    table), distinguishing regular, weak-definition and re-exported symbols;
-  * a comparison of every system library import against the symbols exported
-    by an installed Darling tree (following LC_REEXPORT_DYLIB chains);
-  * bundle-internal libraries (@rpath / @loader_path / @executable_path) are
-    matched against LC_ID_DYLIB of the scanned files instead of Darling.
+  * dynamic library dependencies with their load kind (strong, weak, reexport,
+    lazy, upward), LC_ID_DYLIB and LC_RPATH;
+  * resolution of @rpath / @loader_path / @executable_path dependencies,
+    including LC_RPATH inheritance along the load chain, and recursive
+    dependency closure from the main executable;
+  * undefined (imported) symbols split into strong and weak references
+    (N_WEAK_REF, chained-fixups weak_import), with the dylib ordinal they are
+    bound to and two-level / flat namespace classification;
+  * imported symbols from LC_DYLD_CHAINED_FIXUPS imports tables (formats 1/2/3)
+    merged with LC_SYMTAB undefined symbols;
+  * exported symbols from LC_DYLD_EXPORTS_TRIE or LC_DYLD_INFO_ONLY's export
+    trie (falling back to LC_SYMTAB), distinguishing regular, weak-definition
+    and re-exported symbols;
+  * Objective-C class / metaclass / ivar / protocol symbol classification and
+    best-effort __objc_classlist parsing (names, superclass, metaclass);
+  * comparison against an installed Darling tree, following LC_REEXPORT_DYLIB
+    and trie re-exports, distinguishing missing libraries, missing symbols,
+    missing architecture slices and parse errors (parse failures are never
+    silently counted as zero missing);
+  * per-file reachability from the main executable (startup dependency vs
+    optional plugin/helper/nested app) and bundle Info.plist metadata;
+  * JSON (--json) and TSV (--tsv, --tsv-libraries) output.
 
-Outputs JSON (--json) and TSV (--tsv, and optionally --tsv-libraries).
-Only reads Mach-O metadata (headers, load commands, symbol/export tables); it
-never disassembles code.
+Only reads Mach-O metadata (headers, load commands, symbol/export tables,
+chained fixups imports, ObjC class list metadata). It never disassembles code
+and never modifies binaries.
 
 Usage:
-  macho_scan.py APP_OR_FILE [--arch all|x86_64|arm64|i386|...] [--arch-list x86_64,arm64]
-               [--darling-root DIR] [--json OUT.json] [--tsv OUT.tsv]
-               [--tsv-libraries OUT.tsv] [--quiet]
-
-Default Darling root: <prefix>/libexec/darling of the `darling` launcher on
-PATH, then /opt/darling/libexec/darling, then
-<repo>/opt/darling/libexec/darling (this checkout).
+  macho_scan.py APP_OR_FILE [--arch all|x86_64|arm64|i386|...]
+               [--arch-list x86_64,arm64] [--darling-root DIR]
+               [--json OUT.json] [--tsv OUT.tsv] [--tsv-libraries OUT.tsv]
+               [--pretty] [--quiet]
 """
 from __future__ import annotations
 
@@ -38,13 +45,15 @@ import argparse
 import datetime
 import json
 import os
+import plistlib
 import re
 import struct
 import sys
-from collections import OrderedDict, defaultdict
+import zlib
+from collections import OrderedDict, defaultdict, deque
 
-SCHEMA = "darlingoffice.macho_scan/1"
-TOOL_VERSION = "1.0.0"
+SCHEMA = "darlingoffice.macho_scan/2"
+TOOL_VERSION = "2.0.0"
 
 # ---------------------------------------------------------------------------
 # Mach-O constants
@@ -77,6 +86,13 @@ LC_RPATH = 0x1C | LC_REQ_DYLD
 LC_DYLD_INFO = 0x22
 LC_DYLD_INFO_ONLY = 0x22 | LC_REQ_DYLD
 LC_DYLD_EXPORTS_TRIE = 0x33 | LC_REQ_DYLD
+LC_DYLD_CHAINED_FIXUPS = 0x34 | LC_REQ_DYLD
+LC_SEGMENT_64 = 0x19
+
+MH_TWOLEVEL = 0x80
+MH_WEAK_DEFINES = 0x8000
+MH_BINDS_TO_WEAK = 0x10000
+MH_PIE = 0x200000
 
 DYLIB_LOAD_CMDS = {
     LC_LOAD_DYLIB: "strong",
@@ -95,6 +111,7 @@ N_SECT = 0xE
 N_EXT = 0x01
 N_WEAK_REF = 0x0040
 N_WEAK_DEF = 0x0080
+N_REF_TO_WEAK = 0x0080
 
 EXPORT_SYMBOL_FLAGS_KIND_MASK = 0x03
 EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION = 0x04
@@ -154,6 +171,10 @@ ARCH_ALIASES = {
     "ppc": "ppc", "ppc64": "ppc64",
 }
 
+CHAINED_IMPORT = 1
+CHAINED_IMPORT_ADDEND = 2
+CHAINED_IMPORT_ADDEND64 = 3
+
 
 class MachOError(Exception):
     pass
@@ -167,7 +188,7 @@ def _read_cstr(data: bytes, off: int, limit: int | None = None) -> str:
         return ""
     end = data.find(b"\0", off, limit if limit is not None else len(data))
     if end < 0:
-        end = len(data)
+        end = limit if limit is not None else len(data)
     return data[off:end].decode("utf-8", "replace")
 
 
@@ -325,8 +346,295 @@ def parse_export_trie(trie: bytes) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
+# Objective-C helpers
+# ---------------------------------------------------------------------------
+OBJC_PREFIXES = (
+    ("_OBJC_CLASS_$_", "class"),
+    ("_OBJC_METACLASS_$_", "metaclass"),
+    ("_OBJC_IVAR_$_", "ivar"),
+    ("_OBJC_PROTOCOL_$_", "protocol"),
+    ("_OBJC_CATEGORY_", "category"),
+)
+
+
+def classify_objc_symbol(symbol: str):
+    for prefix, kind in OBJC_PREFIXES:
+        if symbol.startswith(prefix):
+            return kind, symbol[len(prefix):]
+    return None, None
+
+
+def _vm_to_fileoff(addr: int, segments: list[dict]) -> int | None:
+    for seg in segments:
+        start = seg.get("vmaddr", 0)
+        filesize = seg.get("filesize", 0)
+        if filesize and start <= addr < start + filesize:
+            return seg.get("fileoff", 0) + (addr - start)
+    return None
+
+
+def _read_u64(data: bytes, off: int, endian: str) -> int:
+    if off < 0 or off + 8 > len(data):
+        raise MachOError("read out of bounds")
+    return struct.unpack(endian + "Q", data[off:off + 8])[0]
+
+
+def _read_ptr(data: bytes, off: int, is64: bool, endian: str) -> int:
+    if is64:
+        return _read_u64(data, off, endian)
+    if off < 0 or off + 4 > len(data):
+        raise MachOError("read out of bounds")
+    return struct.unpack(endian + "I", data[off:off + 4])[0]
+
+
+def _objc_name_at(data: bytes, addr: int, segments: list[dict], endian: str) -> str | None:
+    if not addr:
+        return None
+    off = _vm_to_fileoff(addr, segments)
+    if off is None or off >= len(data):
+        return None
+    end = data.find(b"\0", off, min(len(data), off + 512))
+    if end < 0:
+        end = min(len(data), off + 512)
+    name = data[off:end].decode("utf-8", "replace")
+    return name or None
+
+
+def _class_name_from_class_ptr(data: bytes, class_addr: int, segments: list[dict],
+                               is64: bool, endian: str, depth: int = 0) -> str | None:
+    if not class_addr or depth > 4:
+        return None
+    off = _vm_to_fileoff(class_addr, segments)
+    if off is None:
+        return None
+    ptr_size = 8 if is64 else 4
+    data_off = off + 4 * ptr_size
+    try:
+        ro_addr = _read_ptr(data, data_off, is64, endian) & ~0x7
+    except MachOError:
+        return None
+    ro_off = _vm_to_fileoff(ro_addr, segments)
+    if ro_off is None:
+        return None
+    # class_ro_t: flags, instanceStart, instanceSize, reserved, ivarLayout, name, ...
+    name_field = ro_off + 24 if is64 else ro_off + 16
+    try:
+        name_addr = _read_ptr(data, name_field, is64, endian)
+    except MachOError:
+        return None
+    return _objc_name_at(data, name_addr, segments, endian)
+
+
+def parse_objc_classlist(data: bytes, sections: list[dict], segments: list[dict],
+                         is64: bool, endian: str, chained_fixups: bool) -> dict:
+    """Best-effort parse of __DATA,__objc_classlist. Never guesses on failure."""
+    result = {
+        "classlist_present": False,
+        "classlist_parsed": False,
+        "classes": [],
+        "errors": [],
+        "unsupported": [],
+    }
+    cls_sections = [s for s in sections if s.get("sectname") in ("__objc_classlist", "__objc_nlclslist")]
+    if not cls_sections:
+        return result
+    result["classlist_present"] = True
+    if not is64:
+        result["unsupported"].append("objc_classlist_32bit_unsupported")
+        return result
+    if chained_fixups:
+        # Class list entries are chained-fixup rebase pointers; decoding them
+        # needs the full chain walk. Do not guess: mark unsupported explicitly.
+        result["unsupported"].append("objc_classlist_under_chained_fixups_not_decoded")
+        return result
+    try:
+        for sec in cls_sections:
+            off = sec.get("offset", 0)
+            size = sec.get("size", 0)
+            if off < 0 or size < 0 or off + size > len(data):
+                result["errors"].append(f"{sec.get('sectname')}: section out of bounds")
+                continue
+            for p in range(off, off + size - 7, 8):
+                try:
+                    cls_addr = _read_u64(data, p, endian)
+                except MachOError as e:
+                    result["errors"].append(str(e))
+                    break
+                if not cls_addr:
+                    continue
+                cls_off = _vm_to_fileoff(cls_addr, segments)
+                if cls_off is None:
+                    result["errors"].append(f"class pointer {cls_addr:#x} not mapped")
+                    continue
+                try:
+                    isa = _read_u64(data, cls_off, endian)
+                    superclass = _read_u64(data, cls_off + 8, endian)
+                except MachOError as e:
+                    result["errors"].append(str(e))
+                    continue
+                name = _class_name_from_class_ptr(data, cls_addr, segments, is64, endian)
+                if not name:
+                    result["errors"].append(f"class at {cls_addr:#x}: name unreadable")
+                    continue
+                super_name = _class_name_from_class_ptr(data, superclass, segments, is64, endian)
+                meta_name = _class_name_from_class_ptr(data, isa, segments, is64, endian)
+                result["classes"].append({
+                    "name": name,
+                    "superclass": super_name,
+                    "metaclass": meta_name,
+                    "address": cls_addr,
+                })
+        if result["classes"] or not result["errors"]:
+            result["classlist_parsed"] = True
+    except Exception as e:  # noqa: BLE001
+        result["errors"].append(f"objc_classlist: {e}")
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Chained fixups imports
+# ---------------------------------------------------------------------------
+def parse_chained_fixups_imports(data: bytes, dataoff: int, datasize: int,
+                                 endian: str, lib_name_fn) -> tuple[list[dict], dict]:
+    meta = {
+        "present": True,
+        "fixups_version": None,
+        "starts_offset": None,
+        "imports_offset": None,
+        "symbols_offset": None,
+        "imports_count": 0,
+        "imports_format": None,
+        "symbols_format": None,
+        "imports_parsed": 0,
+        "errors": [],
+        "unsupported": [],
+    }
+    imports: list[dict] = []
+    if dataoff < 0 or datasize < 28 or dataoff + datasize > len(data):
+        meta["errors"].append("chained fixups header out of bounds")
+        return imports, meta
+    hdr = data[dataoff:dataoff + 28]
+    # chained fixups headers are little-endian in practice on all supported hosts
+    try:
+        (fixups_version, starts_offset, imports_offset, symbols_offset,
+         imports_count, imports_format, symbols_format) = struct.unpack(endian + "7I", hdr)
+    except struct.error as e:
+        meta["errors"].append(f"chained fixups header: {e}")
+        return imports, meta
+    meta.update({
+        "fixups_version": fixups_version,
+        "starts_offset": starts_offset,
+        "imports_offset": imports_offset,
+        "symbols_offset": symbols_offset,
+        "imports_count": imports_count,
+        "imports_format": imports_format,
+        "symbols_format": symbols_format,
+    })
+    if fixups_version != 0:
+        meta["unsupported"].append(f"chained_fixups_version_{fixups_version}")
+    if imports_format not in (CHAINED_IMPORT, CHAINED_IMPORT_ADDEND, CHAINED_IMPORT_ADDEND64):
+        meta["unsupported"].append(f"chained_imports_format_{imports_format}")
+        return imports, meta
+    if symbols_format not in (0, 1):
+        meta["unsupported"].append(f"chained_symbols_format_{symbols_format}")
+        return imports, meta
+    if imports_offset >= datasize or symbols_offset >= datasize:
+        meta["errors"].append("chained imports/symbols offset out of bounds")
+        return imports, meta
+    sym_blob = data[dataoff + symbols_offset:dataoff + datasize]
+    if symbols_format == 1:
+        try:
+            sym_blob = zlib.decompress(sym_blob)
+        except Exception as e:  # noqa: BLE001
+            meta["errors"].append(f"chained symbols zlib: {e}")
+            return imports, meta
+    rec_size = {CHAINED_IMPORT: 4, CHAINED_IMPORT_ADDEND: 8, CHAINED_IMPORT_ADDEND64: 16}[imports_format]
+    base = dataoff + imports_offset
+    if base + imports_count * rec_size > dataoff + datasize:
+        meta["errors"].append("chained imports table out of bounds")
+        return imports, meta
+    for i in range(imports_count):
+        p = base + i * rec_size
+        try:
+            if imports_format == CHAINED_IMPORT:
+                val = struct.unpack_from(endian + "I", data, p)[0]
+                lib_ord = val & 0xFF
+                weak = bool((val >> 8) & 1)
+                name_off = (val >> 9) & 0x7FFFFF
+                addend = None
+            elif imports_format == CHAINED_IMPORT_ADDEND:
+                val, addend = struct.unpack_from(endian + "Ii", data, p)
+                lib_ord = val & 0xFF
+                weak = bool((val >> 8) & 1)
+                name_off = (val >> 9) & 0x7FFFFF
+            else:
+                val, addend = struct.unpack_from(endian + "Qq", data, p)
+                lib_ord = val & 0xFFFF
+                weak = bool((val >> 16) & 1)
+                name_off = (val >> 32) & 0xFFFFFFFF
+        except struct.error as e:
+            meta["errors"].append(f"chained import {i}: {e}")
+            break
+        if name_off >= len(sym_blob):
+            meta["errors"].append(f"chained import {i}: symbol name out of bounds")
+            continue
+        name = _read_cstr(sym_blob, name_off)
+        if not name:
+            meta["errors"].append(f"chained import {i}: empty symbol name")
+            continue
+        imports.append({
+            "symbol": name,
+            "weak": weak,
+            "ref_kind": "weak" if weak else "strong",
+            "ordinal": lib_ord,
+            "library": lib_name_fn(lib_ord),
+            "source": "chained_fixups",
+            "addend": addend,
+        })
+        meta["imports_parsed"] += 1
+    return imports, meta
+
+
+# ---------------------------------------------------------------------------
 # Slice parser
 # ---------------------------------------------------------------------------
+def _empty_slice(path: str, rel_path: str, arch: str = "?", error: str | None = None) -> dict:
+    return {
+        "path": path,
+        "relative_path": rel_path,
+        "arch": arch,
+        "cputype": 0,
+        "cpusubtype": 0,
+        "filetype": 0,
+        "filetype_name": "",
+        "magic": "",
+        "endianness": "",
+        "bits": 64,
+        "flags": 0,
+        "two_level": False,
+        "weak_defines": False,
+        "binds_to_weak": False,
+        "install_name": "",
+        "platform": None,
+        "min_os": None,
+        "sdk": None,
+        "dylibs": [],
+        "rpaths": [],
+        "imports": [],
+        "exports": [],
+        "has_export_trie": False,
+        "export_trie_source": None,
+        "chained_fixups": {"present": False},
+        "objc": {},
+        "segments": [],
+        "sections": [],
+        "error": error,
+        "errors": [error] if error else [],
+        "unsupported": [],
+        "parse_status": "error" if error else "ok",
+    }
+
+
 def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
     if len(data) < 28:
         raise MachOError("truncated Mach-O header")
@@ -352,10 +660,8 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
     cputype &= 0xFFFFFFFF
     cpusubtype &= 0xFFFFFFFF
 
-    info = {
-        "path": path,
-        "relative_path": rel_path,
-        "arch": arch_name(cputype, cpusubtype),
+    info = _empty_slice(path, rel_path, arch_name(cputype, cpusubtype))
+    info.update({
         "cputype": cputype,
         "cpusubtype": cpusubtype,
         "filetype": filetype,
@@ -364,31 +670,30 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
         "endianness": "little" if endian == "<" else "big",
         "bits": 64 if is64 else 32,
         "flags": flags,
-        "install_name": "",
-        "platform": None,
-        "min_os": None,
-        "sdk": None,
-        "dylibs": [],
-        "rpaths": [],
-        "imports": [],
-        "exports": [],
-        "has_export_trie": False,
-        "error": None,
-    }
+        "two_level": bool(flags & MH_TWOLEVEL),
+        "weak_defines": bool(flags & MH_WEAK_DEFINES),
+        "binds_to_weak": bool(flags & MH_BINDS_TO_WEAK),
+    })
 
     off = hdr_size
     end_cmds = min(len(data), hdr_size + sizeofcmds)
     symtab = None
     export_off = export_size = None
+    export_source = None
+    chained_off = chained_size = None
     dylib_cmds = []  # (ordinal, install_name, load_type)
+    segments = []
+    sections = []
+    errors = []
+    unsupported = []
 
     for _ in range(ncmds):
         if off + 8 > end_cmds:
-            info["error"] = "truncated load commands"
+            errors.append("truncated load commands")
             break
         cmd, cmdsize = struct.unpack(endian + "II", data[off:off + 8])
         if cmdsize < 8 or off + cmdsize > len(data):
-            info["error"] = f"bad load command size {cmdsize} for cmd {cmd:#x}"
+            errors.append(f"bad load command size {cmdsize} for cmd {cmd:#x}")
             break
         if cmd in DYLIB_LOAD_CMDS:
             if cmdsize >= 24:
@@ -418,9 +723,14 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
             if cmdsize >= 48:
                 vals = struct.unpack(endian + "10I", data[off + 8:off + 48])
                 export_off, export_size = vals[8], vals[9]
+                export_source = "LC_DYLD_INFO_ONLY" if cmd == LC_DYLD_INFO_ONLY else "LC_DYLD_INFO"
         elif cmd == LC_DYLD_EXPORTS_TRIE:
             if cmdsize >= 16:
                 export_off, export_size = struct.unpack(endian + "II", data[off + 8:off + 16])
+                export_source = "LC_DYLD_EXPORTS_TRIE"
+        elif cmd == LC_DYLD_CHAINED_FIXUPS:
+            if cmdsize >= 16:
+                chained_off, chained_size = struct.unpack(endian + "II", data[off + 8:off + 16])
         elif cmd == LC_BUILD_VERSION:
             if cmdsize >= 24:
                 plat, minos, sdk, _ntools = struct.unpack(
@@ -442,11 +752,63 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
                     info["platform"] = plat
                     info["min_os"] = decode_version(version)
                     info["sdk"] = decode_version(sdk)
+        elif cmd in (LC_SEGMENT_64, LC_SEGMENT):
+            try:
+                if cmd == LC_SEGMENT_64 and cmdsize >= 72:
+                    segname = data[off + 8:off + 24].split(b"\0", 1)[0].decode("utf-8", "replace")
+                    vmaddr, vmsize, fileoff, filesize, maxprot, initprot, nsects, sflags = \
+                        struct.unpack(endian + "QQQQiiII", data[off + 24:off + 72])
+                    seg = {"segname": segname, "vmaddr": vmaddr, "vmsize": vmsize,
+                           "fileoff": fileoff, "filesize": filesize,
+                           "maxprot": maxprot, "initprot": initprot, "flags": sflags}
+                    segments.append(seg)
+                    soff = off + 72
+                    for _i in range(nsects):
+                        if soff + 80 > off + cmdsize:
+                            break
+                        sectname = data[soff:soff + 16].split(b"\0", 1)[0].decode("utf-8", "replace")
+                        ssegname = data[soff + 16:soff + 32].split(b"\0", 1)[0].decode("utf-8", "replace")
+                        addr, size, offset, align, reloff, nreloc, sflags, r1, r2, r3 = \
+                            struct.unpack(endian + "QQIIIIIIII", data[soff + 32:soff + 80])
+                        sections.append({"sectname": sectname, "segname": ssegname,
+                                         "addr": addr, "size": size, "offset": offset,
+                                         "align": align, "flags": sflags})
+                        soff += 80
+                elif cmd == LC_SEGMENT and cmdsize >= 56:
+                    segname = data[off + 8:off + 24].split(b"\0", 1)[0].decode("utf-8", "replace")
+                    vmaddr, vmsize, fileoff, filesize, maxprot, initprot, nsects, sflags = \
+                        struct.unpack(endian + "IIIIiiII", data[off + 24:off + 56])
+                    segments.append({"segname": segname, "vmaddr": vmaddr, "vmsize": vmsize,
+                                     "fileoff": fileoff, "filesize": filesize,
+                                     "maxprot": maxprot, "initprot": initprot, "flags": sflags})
+                    soff = off + 56
+                    for _i in range(nsects):
+                        if soff + 68 > off + cmdsize:
+                            break
+                        sectname = data[soff:soff + 16].split(b"\0", 1)[0].decode("utf-8", "replace")
+                        ssegname = data[soff + 16:soff + 32].split(b"\0", 1)[0].decode("utf-8", "replace")
+                        addr, size, offset, align, reloff, nreloc, sflags, r1, r2 = \
+                            struct.unpack(endian + "IIIIIIIII", data[soff + 32:soff + 68])
+                        sections.append({"sectname": sectname, "segname": ssegname,
+                                         "addr": addr, "size": size, "offset": offset,
+                                         "align": align, "flags": sflags})
+                        soff += 68
+            except struct.error as e:
+                errors.append(f"segment command: {e}")
         off += cmdsize
+
+    info["segments"] = segments
+    info["sections"] = sections
+    info["errors"] = errors
+    info["unsupported"] = unsupported
 
     def lib_name_for_ordinal(ordinal: int) -> str:
         if ordinal == 0:
-            return "@unbound"
+            if filetype == 1:
+                return "@unbound"
+            if info["two_level"]:
+                return "@self"
+            return "@flat_namespace"
         if ordinal == 0xFE:
             return "@dynamic_lookup"
         if ordinal == 0xFF:
@@ -456,6 +818,7 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
         return f"@ordinal_{ordinal}"
 
     # Symbol table: imports (undefined external) and fallback exports.
+    symtab_imports = []
     symtab_exports = []
     if symtab:
         symoff, nsyms, stroff, strsize = symtab
@@ -485,12 +848,13 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
                 if sym_type == N_UNDF and is_ext:
                     ordinal = (n_desc >> 8) & 0xFF
                     weak = bool(n_desc & N_WEAK_REF)
-                    info["imports"].append({
+                    symtab_imports.append({
                         "symbol": name,
                         "weak": weak,
                         "ref_kind": "weak" if weak else "strong",
                         "ordinal": ordinal,
                         "library": lib_name_for_ordinal(ordinal),
+                        "source": "symtab",
                     })
                 elif is_ext and sym_type in (N_SECT, N_ABS, N_INDR):
                     symtab_exports.append({
@@ -499,7 +863,57 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
                         "weak_def": bool(n_desc & N_WEAK_DEF),
                     })
         else:
-            info["error"] = "symbol table out of bounds"
+            errors.append("symbol table out of bounds")
+
+    # Chained fixups imports.
+    chained_imports = []
+    chained_meta = {"present": False}
+    if chained_off is not None and chained_size:
+        try:
+            chained_imports, chained_meta = parse_chained_fixups_imports(
+                data, chained_off, chained_size, endian, lib_name_for_ordinal)
+            errors.extend(chained_meta.get("errors", []))
+            unsupported.extend(chained_meta.get("unsupported", []))
+        except Exception as e:  # noqa: BLE001
+            chained_meta = {"present": True, "errors": [f"chained fixups: {e}"], "unsupported": []}
+            errors.append(f"chained fixups: {e}")
+    info["chained_fixups"] = chained_meta
+
+    # Merge imports: chained-fixups entries are authoritative for library ordinal
+    # and weak flag when the same symbol is also present in LC_SYMTAB.
+    merged: "OrderedDict[tuple[str, str], dict]" = OrderedDict()
+    for imp in symtab_imports:
+        merged[(imp["symbol"], imp["library"])] = imp
+    for imp in chained_imports:
+        key = (imp["symbol"], imp["library"])
+        if key in merged:
+            prev = merged[key]
+            prev["weak"] = imp["weak"]
+            prev["ref_kind"] = imp["ref_kind"]
+            prev["source"] = "symtab+chained_fixups"
+        else:
+            # If symtab had the same symbol with an unbound ordinal, replace it.
+            replaced = None
+            for k in list(merged.keys()):
+                if k[0] == imp["symbol"] and merged[k]["ordinal"] == 0:
+                    replaced = k
+                    break
+            if replaced is not None:
+                del merged[replaced]
+            merged[key] = imp
+    imports = list(merged.values())
+    for imp in imports:
+        kind, name = classify_objc_symbol(imp["symbol"])
+        if kind:
+            imp["objc_kind"] = kind
+            imp["objc_name"] = name
+        imp["namespace"] = "object" if filetype == 1 else (
+            "two_level" if info["two_level"] else "flat")
+        imp["ordinal_valid"] = (imp["ordinal"] in (0, 0xFE, 0xFF) or
+                                1 <= imp["ordinal"] <= len(dylib_cmds))
+        if not imp["ordinal_valid"]:
+            errors.append(f"import {imp['symbol']}: invalid library ordinal {imp['ordinal']}")
+    info["imports"] = imports
 
     # Export trie is authoritative for dynamic exports.
     trie_exports = []
@@ -508,7 +922,12 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
         try:
             trie_exports = parse_export_trie(data[export_off:export_off + export_size])
         except Exception as e:  # malformed trie: fall back below
-            info["error"] = f"export trie: {e}"
+            errors.append(f"export trie: {e}")
+            info["has_export_trie"] = False
+    elif export_off is not None and export_size:
+        errors.append("export trie out of bounds")
+        info["has_export_trie"] = False
+    info["export_trie_source"] = export_source if info["has_export_trie"] else "LC_SYMTAB"
 
     exports = []
     if trie_exports:
@@ -524,18 +943,51 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
                 entry["reexport_name"] = e.get("reexport_name", e["symbol"])
             exports.append(entry)
     else:
-        # Deduplicate by symbol name, preferring weak_definition info.
         seen = {}
         for e in symtab_exports:
             prev = seen.get(e["symbol"])
             if prev is None or e["weak_def"]:
                 seen[e["symbol"]] = e
         exports = list(seen.values())
-    # Deduplicate trie exports by name (keep first).
     dedup = OrderedDict()
     for e in exports:
         dedup.setdefault(e["symbol"], e)
-    info["exports"] = list(dedup.values())
+    exports = list(dedup.values())
+    for e in exports:
+        kind, name = classify_objc_symbol(e["symbol"])
+        if kind:
+            e["objc_kind"] = kind
+            e["objc_name"] = name
+    info["exports"] = exports
+
+    # Objective-C class list (best effort; failure is reported, never treated as zero).
+    objc = {
+        "classes_defined": sorted({e["objc_name"] for e in exports
+                                   if e.get("objc_kind") == "class" and e.get("objc_name")}),
+        "metaclasses_defined": sorted({e["objc_name"] for e in exports
+                                       if e.get("objc_kind") == "metaclass" and e.get("objc_name")}),
+        "classes_imported": sorted({i["objc_name"] for i in imports
+                                    if i.get("objc_kind") == "class" and i.get("objc_name")}),
+        "metaclasses_imported": sorted({i["objc_name"] for i in imports
+                                        if i.get("objc_kind") == "metaclass" and i.get("objc_name")}),
+    }
+    if sections:
+        cl = parse_objc_classlist(data, sections, segments, is64, endian,
+                                  bool(chained_meta.get("present")))
+        objc.update(cl)
+        # Class list parsing is best-effort metadata: its failures are kept in
+        # objc.errors and unsupported is surfaced separately, not as a fatal
+        # slice parse error (the dependency/symbol tables are still valid).
+        unsupported.extend(cl.get("unsupported", []))
+    info["objc"] = objc
+
+    info["errors"] = errors
+    info["unsupported"] = unsupported
+    if errors:
+        info["error"] = errors[0]
+        info["parse_status"] = "partial"
+    else:
+        info["parse_status"] = "ok"
     return info
 
 
@@ -557,13 +1009,9 @@ def parse_macho_file(path: str, rel_path: str = "", arch_filter: set[str] | None
             if arch_filter and aname not in arch_filter:
                 continue
             if offset + size > len(data):
-                slices.append({"path": path, "relative_path": rel_path, "arch": aname,
-                               "error": "slice out of bounds", "cputype": cputype,
-                               "cpusubtype": cpusub, "filetype": 0, "filetype_name": "",
-                               "install_name": "", "platform": None, "min_os": None,
-                               "sdk": None, "dylibs": [], "rpaths": [], "imports": [],
-                               "exports": [], "has_export_trie": False, "flags": 0,
-                               "magic": "", "endianness": "", "bits": 64})
+                s = _empty_slice(path, rel_path, aname, "slice out of bounds")
+                s.update({"cputype": cputype, "cpusubtype": cpusub})
+                slices.append(s)
                 continue
             try:
                 s = parse_slice(data[offset:offset + size], path, rel_path)
@@ -571,13 +1019,9 @@ def parse_macho_file(path: str, rel_path: str = "", arch_filter: set[str] | None
                 s["fat_size"] = size
                 slices.append(s)
             except MachOError as e:
-                slices.append({"path": path, "relative_path": rel_path, "arch": aname,
-                               "error": str(e), "cputype": cputype, "cpusubtype": cpusub,
-                               "filetype": 0, "filetype_name": "", "install_name": "",
-                               "platform": None, "min_os": None, "sdk": None,
-                               "dylibs": [], "rpaths": [], "imports": [], "exports": [],
-                               "has_export_trie": False, "flags": 0, "magic": "",
-                               "endianness": "", "bits": 64})
+                s = _empty_slice(path, rel_path, aname, str(e))
+                s.update({"cputype": cputype, "cpusubtype": cpusub})
+                slices.append(s)
     else:
         try:
             s = parse_slice(data, path, rel_path)
@@ -595,8 +1039,8 @@ def parse_macho_file(path: str, rel_path: str = "", arch_filter: set[str] | None
 class DarlingIndex:
     def __init__(self, root: str):
         self.root = root
-        self._file_cache: dict[tuple[str, str], dict | None] = {}
-        self._exports_cache: dict[tuple[str, str], dict | None] = {}
+        self._file_cache: dict[tuple[str, str], tuple[dict | None, str, str]] = {}
+        self._exports_cache: dict[tuple[str, str], tuple[str, dict | None, str]] = {}
         self._resolved_cache: dict[str, str | None] = {}
 
     def resolve_path(self, install_name: str) -> str | None:
@@ -628,39 +1072,59 @@ class DarlingIndex:
         self._resolved_cache[install_name] = path
         return path
 
-    def _load(self, path: str, arch: str) -> dict | None:
+    def _load(self, path: str, arch: str) -> tuple[dict | None, str, str]:
         key = (path, arch)
         if key in self._file_cache:
             return self._file_cache[key]
-        result = None
+        result: tuple[dict | None, str, str] = (None, "parse_error", "not parsed")
         try:
-            slices, _err = parse_macho_file(path, "", {arch})
-            if slices:
-                result = slices[0]
-        except Exception:
-            result = None
+            slices, err = parse_macho_file(path, "", {arch})
+            if err:
+                result = (None, "parse_error", err)
+            elif not slices:
+                result = (None, "arch_missing", f"no {arch} slice")
+            else:
+                sl = slices[0]
+                if sl.get("parse_status") == "error":
+                    result = (None, "parse_error", sl.get("error") or "slice parse error")
+                else:
+                    result = (sl, "ok", "")
+        except Exception as e:  # noqa: BLE001
+            result = (None, "parse_error", str(e))
         self._file_cache[key] = result
         return result
 
-    def exports(self, install_name: str, arch: str, _stack=None) -> dict | None:
-        """Return {symbol: {"origin": path, "kind": ..., "via": [...]}} or None."""
+    def slice_status(self, install_name: str, arch: str) -> tuple[str, dict | None, str]:
+        path = self.resolve_path(install_name)
+        if not path:
+            return "missing_file", None, "file not installed"
+        sl, status, detail = self._load(path, arch)
+        return status, sl, detail
+
+    def exports_status(self, install_name: str, arch: str, _stack=None):
+        """Return (status, exports_dict_or_None, detail).
+
+        status: ok | missing_file | arch_missing | parse_error
+        """
         key = (install_name, arch)
         if _stack is None and key in self._exports_cache:
             return self._exports_cache[key]
         if _stack is None:
             _stack = []
         if install_name in _stack:
-            return {}
+            return "ok", {}, "cycle"
         path = self.resolve_path(install_name)
         if not path:
+            res = ("missing_file", None, "file not installed")
             if _stack == []:
-                self._exports_cache[key] = None
-            return None
-        sl = self._load(path, arch)
-        if not sl:
+                self._exports_cache[key] = res
+            return res
+        sl, status, detail = self._load(path, arch)
+        if status != "ok":
+            res = (status, None, detail)
             if _stack == []:
-                self._exports_cache[key] = None
-            return None
+                self._exports_cache[key] = res
+            return res
         out: dict[str, dict] = {}
         for e in sl.get("exports", []):
             sym = e["symbol"]
@@ -669,11 +1133,10 @@ class DarlingIndex:
             if e.get("kind") == "reexport":
                 target_lib = e.get("reexport_library")
                 entry["reexport_library"] = target_lib
-                # Resolve re-exported symbol from the target library if possible.
                 if target_lib and not target_lib.startswith("@"):
-                    target_ex = self.exports(target_lib, arch, _stack + [install_name])
+                    tstatus, target_ex, _td = self.exports_status(target_lib, arch, _stack + [install_name])
                     imported_name = e.get("reexport_name", sym)
-                    if target_ex and imported_name in target_ex:
+                    if tstatus == "ok" and target_ex and imported_name in target_ex:
                         te = target_ex[imported_name]
                         via = [install_name] + te.get("via", [target_lib])
                         if len(via) > 1 and via[1] == install_name:
@@ -684,15 +1147,14 @@ class DarlingIndex:
                                     "reexport_library": target_lib}
                         continue
             out.setdefault(sym, entry)
-        # Follow LC_REEXPORT_DYLIB load commands.
         for d in sl.get("dylibs", []):
             if d["load_type"] != "reexport":
                 continue
             target = d["install_name"]
             if target.startswith("@"):
                 continue
-            sub = self.exports(target, arch, _stack + [install_name])
-            if not sub:
+            tstatus, sub, _td = self.exports_status(target, arch, _stack + [install_name])
+            if tstatus != "ok" or not sub:
                 continue
             for sym, e in sub.items():
                 if sym not in out:
@@ -702,9 +1164,17 @@ class DarlingIndex:
                     out[sym] = {"origin": e.get("origin", path),
                                 "kind": e.get("kind", "regular"),
                                 "via": via}
+        res = ("ok", out, "")
         if _stack == []:
-            self._exports_cache[key] = out
-        return out
+            self._exports_cache[key] = res
+        return res
+
+    def exports(self, install_name: str, arch: str, _stack=None) -> dict | None:
+        """Backward-compatible helper: returns exports dict or None."""
+        status, ex, _detail = self.exports_status(install_name, arch, _stack)
+        if status != "ok":
+            return None
+        return ex
 
 
 def default_darling_root() -> str:
@@ -724,7 +1194,7 @@ def default_darling_root() -> str:
 
 
 # ---------------------------------------------------------------------------
-# Analysis
+# Analysis helpers
 # ---------------------------------------------------------------------------
 SYSTEM_PREFIXES = ("/System/", "/usr/lib/", "/usr/local/lib/")
 
@@ -733,9 +1203,39 @@ def is_system_library(name: str) -> bool:
     return name.startswith(SYSTEM_PREFIXES)
 
 
+SPECIAL_TOKENS = {"@dynamic_lookup", "@self", "@flat_namespace", "@executable", "@unbound"}
+
+
+def is_special_token(name: str) -> bool:
+    return name in SPECIAL_TOKENS or name.startswith("@ordinal_")
+
+
+def framework_name_from_path(path: str) -> str | None:
+    m = re.search(r"/([^/]+)\.framework/", "/" + path.lstrip("/"))
+    return m.group(1) if m else None
+
+
+def _norm_abs(p: str) -> str:
+    return os.path.normpath(os.path.abspath(p))
+
+
+def _real_abs(p: str) -> str:
+    return os.path.realpath(os.path.abspath(p))
+
+
+def _is_macho_file(path: str) -> bool:
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+        return _is_macho_magic(head)
+    except OSError:
+        return False
+
+
 def collect_macho_files(target: str, arch_filter: set[str] | None):
     files = []
     errors = []
+    stats = {"macho_files_seen": 0, "parse_failures": 0}
     if os.path.isfile(target):
         candidates = [(target, os.path.basename(target))]
     else:
@@ -753,76 +1253,346 @@ def collect_macho_files(target: str, arch_filter: set[str] | None):
                 head = f.read(64)
         except OSError as e:
             errors.append({"path": rel, "error": f"unreadable: {e}"})
+            stats["parse_failures"] += 1
             continue
         if not _is_macho_magic(head):
             continue
+        stats["macho_files_seen"] += 1
         slices, err = parse_macho_file(p, rel, arch_filter)
         if err:
             errors.append({"path": rel, "error": err})
+            stats["parse_failures"] += 1
             continue
         for s in slices:
-            if s.get("error"):
-                errors.append({"path": rel, "arch": s.get("arch"), "error": s["error"]})
+            if s.get("errors"):
+                for e in s["errors"]:
+                    errors.append({"path": rel, "arch": s.get("arch"), "error": e})
+                if s.get("parse_status") == "error":
+                    stats["parse_failures"] += 1
             files.append(s)
-    return files, errors
+    return files, errors, stats
+
+
+def discover_bundles(target: str):
+    """Find .app bundles (including target itself) and parse Contents/Info.plist."""
+    bundles = []
+    if not os.path.isdir(target):
+        return bundles
+    roots = []
+    if target.endswith(".app") and os.path.isdir(os.path.join(target, "Contents")):
+        roots.append(target)
+    for root, dirs, names in os.walk(target):
+        dirs.sort()
+        if root == target:
+            continue
+        if root.endswith(".app") and os.path.isdir(os.path.join(root, "Contents")):
+            roots.append(root)
+        # avoid walking into deep irrelevant trees but keep nested .app discovery
+        if len(roots) > 400:
+            break
+    seen = set()
+    for b in roots:
+        b = os.path.normpath(b)
+        if b in seen:
+            continue
+        seen.add(b)
+        info = {
+            "path": os.path.relpath(b, target) if b != target else ".",
+            "abs_path": _norm_abs(b),
+            "identifier": None,
+            "name": None,
+            "executable": None,
+            "executable_path": None,
+            "version": None,
+            "short_version": None,
+            "minimum_os": None,
+            "supported_platforms": [],
+            "error": None,
+        }
+        plist = os.path.join(b, "Contents", "Info.plist")
+        try:
+            with open(plist, "rb") as f:
+                data = plistlib.load(f)
+            info["identifier"] = data.get("CFBundleIdentifier")
+            info["name"] = data.get("CFBundleName") or data.get("CFBundleDisplayName")
+            info["executable"] = data.get("CFBundleExecutable")
+            info["version"] = data.get("CFBundleVersion")
+            info["short_version"] = data.get("CFBundleShortVersionString")
+            info["minimum_os"] = data.get("LSMinimumSystemVersion")
+            info["supported_platforms"] = data.get("CFBundleSupportedPlatforms", []) or []
+            if info["executable"]:
+                ep = os.path.join(b, "Contents", "MacOS", info["executable"])
+                if os.path.isfile(ep):
+                    info["executable_path"] = _norm_abs(ep)
+        except Exception as e:  # noqa: BLE001
+            info["error"] = str(e)
+        bundles.append(info)
+    return bundles
+
+
+def _expand_rpath(rp: str, image_path: str, main_exe_dir: str | None) -> str:
+    image_dir = os.path.dirname(_norm_abs(image_path))
+    if rp.startswith("@loader_path"):
+        return os.path.normpath(os.path.join(image_dir, rp[len("@loader_path"):].lstrip("/")))
+    if rp.startswith("@executable_path") and main_exe_dir:
+        return os.path.normpath(os.path.join(main_exe_dir, rp[len("@executable_path"):].lstrip("/")))
+    if rp.startswith("/"):
+        return os.path.normpath(rp)
+    return os.path.normpath(os.path.join(image_dir, rp))
+
+
+def _expand_rpaths(slice_obj: dict, main_exe_dir: str | None) -> list[str]:
+    out = []
+    for rp in slice_obj.get("rpaths", []):
+        out.append(_expand_rpath(rp, slice_obj["path"], main_exe_dir))
+    return out
 
 
 def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None) -> dict:
     root = darling_root or default_darling_root()
     index = DarlingIndex(root) if root else None
-    slices, errors = collect_macho_files(target, arch_filter)
-    slice_errors = list(errors)
-    # Rebuild clean error list (per-slice errors were already appended by caller).
-    errors = [e for e in slice_errors if e]
+    slices, errors, collect_stats = collect_macho_files(target, arch_filter)
+    bundles = discover_bundles(target)
 
-    # Map bundle library install names (LC_ID_DYLIB) to (file, slice) for @rpath deps.
-    bundle_ids: dict[str, dict] = {}
+    # Choose top-level main bundle and main executable.
+    main_bundle = None
+    if bundles:
+        for b in bundles:
+            if b["path"] == ".":
+                main_bundle = b
+                break
+        if main_bundle is None:
+            main_bundle = min(bundles, key=lambda b: (b["path"].count("/"), b["path"]))
+    main_exe_abs = None
+    if main_bundle and main_bundle.get("executable_path"):
+        main_exe_abs = _real_abs(main_bundle["executable_path"])
+    if main_exe_abs is None:
+        for s in slices:
+            if s.get("filetype") == 2:
+                main_exe_abs = _real_abs(s["path"])
+                break
+    main_exe_dir = os.path.dirname(main_exe_abs) if main_exe_abs else None
+    main_exe_rel = None
+    if main_exe_abs:
+        try:
+            main_exe_rel = os.path.relpath(main_exe_abs, os.path.abspath(target))
+        except ValueError:
+            main_exe_rel = main_exe_abs
+
+    # Index scanned slices by absolute path and arch.
+    abs_slices: dict[str, list[dict]] = defaultdict(list)
+    for s in slices:
+        abs_slices[_norm_abs(s["path"])].append(s)
+        rp = _real_abs(s["path"])
+        if rp != _norm_abs(s["path"]):
+            abs_slices[rp].append(s)
+    slice_by_key: dict[tuple[str, str], dict] = {}
+    for s in slices:
+        arch_k = s.get("arch", "?")
+        slice_by_key[(_norm_abs(s["path"]), arch_k)] = s
+        slice_by_key[(_real_abs(s["path"]), arch_k)] = s
+    # LC_ID_DYLIB map: install_name -> list of abs paths
+    bundle_ids: dict[str, list[str]] = defaultdict(list)
     for s in slices:
         if s.get("install_name"):
-            bundle_ids.setdefault(s["install_name"], s)
-            base = os.path.basename(s["install_name"])
-            bundle_ids.setdefault(base, s)
+            for p_abs in {_norm_abs(s["path"]), _real_abs(s["path"])}:
+                bundle_ids[s["install_name"]].append(p_abs)
+                bundle_ids[os.path.basename(s["install_name"])].append(p_abs)
 
-    # Resolve imports against Darling (system) or bundle (internal).
+    target_abs = _norm_abs(target) if os.path.isdir(target) else os.path.dirname(_norm_abs(target))
+    target_abs_dir = _real_abs(target) if os.path.isdir(target) else _real_abs(os.path.dirname(_norm_abs(target)))
+
+    def is_inside_target(path: str) -> bool:
+        try:
+            p = _real_abs(path)
+            return p == target_abs_dir or p.startswith(target_abs_dir + os.sep)
+        except Exception:
+            return False
+
+    # Resolve dependencies per slice, with rpath inheritance along the load chain.
+    resolution_cache: dict[tuple[str, str], dict] = {}
+
+    def resolve_dependency(name: str, from_slice: dict, rpath_chain: list[str]) -> dict:
+        res = {
+            "name": name,
+            "status": "unresolved",
+            "resolved_path": None,
+            "resolved_relative_path": None,
+            "resolved_via": None,
+            "rpath_used": None,
+            "candidates_tried": [],
+        }
+        if is_system_library(name):
+            res["status"] = "system"
+            return res
+        if name.startswith("@") and name in ("@self", "@dynamic_lookup", "@executable",
+                                              "@flat_namespace", "@unbound") or name.startswith("@ordinal_"):
+            res["status"] = "special"
+            return res
+        from_path = _real_abs(from_slice["path"])
+        candidates = []
+        if name.startswith("@loader_path/"):
+            candidates.append(("loader_path", os.path.normpath(
+                os.path.join(os.path.dirname(from_path), name[len("@loader_path/"):]))))
+        elif name.startswith("@executable_path/"):
+            if main_exe_dir:
+                candidates.append(("executable_path", os.path.normpath(
+                    os.path.join(main_exe_dir, name[len("@executable_path/"):]))))
+        elif name.startswith("@rpath/"):
+            suffix = name[len("@rpath/"):]
+            for rp in rpath_chain:
+                candidates.append((f"rpath:{rp}", os.path.normpath(os.path.join(rp, suffix))))
+        elif name.startswith("/"):
+            candidates.append(("absolute", os.path.normpath(name)))
+        else:
+            candidates.append(("relative_loader", os.path.normpath(
+                os.path.join(os.path.dirname(from_path), name))))
+            candidates.append(("relative_target", os.path.normpath(
+                os.path.join(target_abs_dir, name))))
+        # Fallback: LC_ID_DYLIB match for @rpath / @loader_path / bare names.
+        id_paths = bundle_ids.get(name) or bundle_ids.get(os.path.basename(name))
+        if id_paths:
+            for p in id_paths:
+                candidates.append(("lc_id_match", p))
+        for via, cand in candidates:
+            res["candidates_tried"].append(cand)
+            if os.path.isfile(cand) and _is_macho_file(cand):
+                real_cand = _real_abs(cand)
+                res["status"] = "bundle_resolved" if is_inside_target(real_cand) else "external_resolved"
+                res["resolved_path"] = real_cand
+                res["resolved_relative_path"] = os.path.relpath(real_cand, target_abs_dir) \
+                    if is_inside_target(real_cand) else real_cand
+                res["resolved_via"] = via
+                if via.startswith("rpath:"):
+                    res["rpath_used"] = via.split(":", 1)[1]
+                return res
+        # Unresolved @rpath is explicitly recorded; never silently dropped.
+        res["status"] = "bundle_unresolved" if name.startswith("@") else "external_unresolved"
+        return res
+
+    # BFS from every bundle executable, carrying inherited rpaths.
+    reachable_roles: dict[tuple[str, str], str] = {}
+    for b in bundles:
+        exe = b.get("executable_path")
+        if not exe:
+            continue
+        exe = _real_abs(exe)
+        exe_slices = abs_slices.get(exe, [])
+        for exe_s in exe_slices:
+            arch = exe_s.get("arch", "?")
+            key = (exe, arch)
+            if key in resolution_cache:
+                continue
+            exe_rpaths = _expand_rpaths(exe_s, main_exe_dir)
+            is_top = (exe == main_exe_abs)
+            reachable_roles.setdefault(key, "main_executable" if is_top else "nested_app_executable")
+            queue = deque([(exe_s, exe_rpaths)])
+            visited = {key}
+            while queue:
+                cur_s, cur_rpaths = queue.popleft()
+                cur_abs = _real_abs(cur_s["path"])
+                ckey = (cur_abs, cur_s.get("arch", "?"))
+                if ckey in resolution_cache:
+                    dep_res_list = resolution_cache[ckey]["dylibs"]
+                else:
+                    dep_res_list = []
+                    for d in cur_s.get("dylibs", []):
+                        r = resolve_dependency(d["install_name"], cur_s, cur_rpaths)
+                        d.update({
+                            "resolved_status": r["status"],
+                            "resolved_path": r["resolved_path"],
+                            "resolved_relative_path": r["resolved_relative_path"],
+                            "resolved_via": r["resolved_via"],
+                            "rpath_used": r["rpath_used"],
+                            "candidates_tried": r["candidates_tried"],
+                        })
+                        dep_res_list.append(d)
+                        if r["status"] in ("bundle_resolved", "external_resolved"):
+                            child_path = r["resolved_path"]
+                            child_s = slice_by_key.get((child_path, cur_s.get("arch", "?")))
+                            if child_s is None:
+                                # arch slice absent: record and continue
+                                continue
+                            child_key = (child_path, cur_s.get("arch", "?"))
+                            if child_key in visited:
+                                continue
+                            visited.add(child_key)
+                            reachable_roles.setdefault(
+                                child_key,
+                                "reachable_from_main" if is_top else "nested_app_dependency")
+                            child_own = _expand_rpaths(child_s, main_exe_dir)
+                            child_chain = child_own + [x for x in cur_rpaths if x not in child_own]
+                            queue.append((child_s, child_chain))
+                    resolution_cache[ckey] = {"dylibs": dep_res_list, "rpaths": cur_rpaths}
+
+    # Resolve any slices not reached by a bundle executable (helpers, plugins, standalone).
+    for s in slices:
+        abs_p = _real_abs(s["path"])
+        arch = s.get("arch", "?")
+        key = (abs_p, arch)
+        if key in resolution_cache:
+            continue
+        own = _expand_rpaths(s, main_exe_dir)
+        if main_exe_dir:
+            for rp in _expand_rpaths({"rpaths": [], "path": main_exe_abs or abs_p}, main_exe_dir):
+                if rp not in own:
+                    own.append(rp)
+        deps = []
+        for d in s.get("dylibs", []):
+            r = resolve_dependency(d["install_name"], s, own)
+            d.update({
+                "resolved_status": r["status"],
+                "resolved_path": r["resolved_path"],
+                "resolved_relative_path": r["resolved_relative_path"],
+                "resolved_via": r["resolved_via"],
+                "rpath_used": r["rpath_used"],
+                "candidates_tried": r["candidates_tried"],
+            })
+            deps.append(d)
+        resolution_cache[key] = {"dylibs": deps, "rpaths": own}
+
+    # Assign roles for all slices.
+    for s in slices:
+        abs_p = _real_abs(s["path"])
+        arch = s.get("arch", "?")
+        key = (abs_p, arch)
+        role = reachable_roles.get(key)
+        if role is None:
+            if s.get("filetype") == 8:
+                role = "plugin_or_bundle_unreachable"
+            elif s.get("filetype") == 6:
+                role = "bundled_dylib_unreachable"
+            elif s.get("filetype") == 2:
+                role = "other_executable_unreachable"
+            else:
+                role = "not_reachable_from_main"
+        s["role"] = role
+        s["reachable_from_main"] = role in ("main_executable", "reachable_from_main")
+        s["rpaths_expanded"] = _expand_rpaths(s, main_exe_dir)
+        s["effective_rpaths"] = resolution_cache.get(key, {}).get("rpaths", [])
+        # Per-file unresolved dependency list (explicit, not silently ignored).
+        unresolved = [d["install_name"] for d in s.get("dylibs", [])
+                      if d.get("resolved_status") in ("bundle_unresolved", "external_unresolved")]
+        s["unresolved_dependencies"] = unresolved
+        if s.get("chained_fixups"):
+            cf = s["chained_fixups"]
+            s["has_chained_fixups"] = bool(cf.get("present"))
+        else:
+            s["has_chained_fixups"] = False
+
     # Aggregate library usage.
     lib_users: dict[str, set[str]] = defaultdict(set)
     lib_imports: dict[str, dict[str, dict]] = defaultdict(dict)
-    # key: library -> symbol -> {weak_all: bool, strong_any: bool, users: set, archs: set}
     lib_meta: dict[str, dict] = {}
-    file_arch_import_status: dict[tuple[str, str, str, str], str] = {}
+    unresolved_deps: dict[str, dict] = {}
 
-    def resolve_bundle_lib(name: str, from_slice: dict):
-        if name in bundle_ids:
-            return bundle_ids[name]
-        base = os.path.basename(name)
-        if base in bundle_ids:
-            return bundle_ids[base]
-        # try relative to the importing file / @rpath / @loader_path
-        if name.startswith("@loader_path/"):
-            rel = name[len("@loader_path/"):]
-            cand = os.path.normpath(os.path.join(os.path.dirname(from_slice["path"]), rel))
-            for s in slices:
-                if os.path.normpath(s["path"]) == cand:
-                    return s
+    def dylib_for_ordinal(s: dict, ordinal: int):
+        for d in s.get("dylibs", []):
+            if d.get("ordinal") == ordinal:
+                return d
         return None
 
-    # Precompute Darling exports per (library, arch).
-    darling_cache: dict[tuple[str, str], dict | None] = {}
-    darling_file_exists: dict[str, str | None] = {}
-
-    def darling_lookup(lib: str, arch: str):
-        key = (lib, arch)
-        if key in darling_cache:
-            return darling_cache[key]
-        if lib not in darling_file_exists:
-            darling_file_exists[lib] = index.resolve_path(lib) if index else None
-        if not index or not darling_file_exists[lib]:
-            darling_cache[key] = None
-            return None
-        ex = index.exports(lib, arch)
-        darling_cache[key] = ex
-        return ex
-
+    # Determine per-import status.
     for s in slices:
         rel = s.get("relative_path") or s.get("path")
         arch = s.get("arch", "?")
@@ -830,9 +1600,12 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
             lib = d["install_name"]
             lib_meta.setdefault(lib, {"load_types": set()})["load_types"].add(d["load_type"])
             lib_users[lib].add(rel)
-            if not is_system_library(lib):
-                continue
-        # imports
+            if d.get("resolved_status") in ("bundle_unresolved", "external_unresolved"):
+                u = unresolved_deps.setdefault(lib, {"install_name": lib, "users": set(),
+                                                     "archs": set(), "resolved_status": d.get("resolved_status"),
+                                                     "candidates_tried": d.get("candidates_tried", [])})
+                u["users"].add(rel)
+                u["archs"].add(arch)
         for imp in s.get("imports", []):
             lib = imp["library"]
             sym = imp["symbol"]
@@ -841,59 +1614,105 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
             lib_users[lib].add(rel)
             entry = lib_imports[lib].get(sym)
             if entry is None:
-                entry = {"weak_all": True, "strong_any": False, "users": set(), "archs": set()}
+                entry = {"weak_all": True, "strong_any": False, "users": set(), "archs": set(),
+                         "statuses": set(), "reasons": set()}
                 lib_imports[lib][sym] = entry
             entry["weak_all"] = entry["weak_all"] and weak
             entry["strong_any"] = entry["strong_any"] or (not weak)
             entry["users"].add(rel)
             entry["archs"].add(arch)
 
-    # Determine per-import status.
-    for s in slices:
-        rel = s.get("relative_path") or s.get("path")
-        arch = s.get("arch", "?")
-        for imp in s.get("imports", []):
-            lib = imp["library"]
-            sym = imp["symbol"]
             if is_system_library(lib):
-                ex = darling_lookup(lib, arch)
-                if ex is None:
-                    status = "library_missing"
-                elif sym in ex:
-                    status = "ok"
-                    imp["darling_origin"] = ex[sym].get("origin", "")
-                    if ex[sym].get("via"):
-                        imp["darling_via"] = ex[sym]["via"]
+                if index:
+                    status, ex, detail = index.exports_status(lib, arch)
                 else:
-                    status = "symbol_missing"
+                    status, ex, detail = "missing_file", None, "no darling root"
+                if status == "ok" and ex is not None:
+                    if sym in ex:
+                        imp["status"] = "ok"
+                        imp["darling_origin"] = ex[sym].get("origin", "")
+                        if ex[sym].get("via"):
+                            imp["darling_via"] = ex[sym]["via"]
+                    else:
+                        imp["status"] = "symbol_missing"
+                elif status == "missing_file":
+                    imp["status"] = "library_missing"
+                elif status == "arch_missing":
+                    imp["status"] = "library_arch_missing"
+                else:
+                    imp["status"] = "library_parse_error"
+                    imp["darling_detail"] = detail
+            elif lib.startswith("@"):
+                if lib in ("@dynamic_lookup", "@self", "@flat_namespace", "@executable", "@unbound") \
+                        or lib.startswith("@ordinal_"):
+                    imp["status"] = "special"
+                else:
+                    dep = dylib_for_ordinal(s, imp["ordinal"])
+                    if dep and dep.get("resolved_status") in ("bundle_resolved", "external_resolved"):
+                        child_path = dep.get("resolved_path")
+                        child_s = slice_by_key.get((child_path, arch))
+                        if child_s is None:
+                            imp["status"] = "bundle_arch_missing"
+                        else:
+                            bex = {e["symbol"]: e for e in child_s.get("exports", [])}
+                            if sym in bex:
+                                imp["status"] = "ok"
+                                imp["bundle_origin"] = child_s.get("relative_path", child_path)
+                            else:
+                                imp["status"] = "symbol_missing"
+                    else:
+                        imp["status"] = "bundle_unresolved"
             else:
-                bs = resolve_bundle_lib(lib, s)
-                if bs is None:
-                    status = "bundle_unknown"
+                dep = dylib_for_ordinal(s, imp["ordinal"])
+                if dep and dep.get("resolved_status") in ("bundle_resolved", "external_resolved"):
+                    child_path = dep.get("resolved_path")
+                    child_s = slice_by_key.get((child_path, arch))
+                    if child_s is None:
+                        imp["status"] = "bundle_arch_missing"
+                    else:
+                        bex = {e["symbol"]: e for e in child_s.get("exports", [])}
+                        if sym in bex:
+                            imp["status"] = "ok"
+                            imp["bundle_origin"] = child_s.get("relative_path", child_path)
+                        else:
+                            imp["status"] = "symbol_missing"
                 else:
-                    bex = {e["symbol"]: e for e in bs.get("exports", [])}
-                    status = "ok" if sym in bex else "symbol_missing"
-                    if sym in bex:
-                        imp["bundle_origin"] = bs.get("relative_path", bs.get("path", ""))
-            imp["status"] = status
-            file_arch_import_status[(rel, arch, lib, sym)] = status
+                    imp["status"] = "bundle_unresolved"
+            imp["user_role"] = s.get("role")
+            file_status = imp["status"]
+            entry["statuses"].add(file_status)
+            if file_status != "ok":
+                entry["reasons"].add(file_status)
 
     # Aggregate library summaries.
     libraries = []
     all_libs = set(lib_users) | set(lib_imports)
     for lib in sorted(all_libs):
+        # Determine category from usage/resolution.
+        resolved_paths = []
+        for s in slices:
+            for d in s.get("dylibs", []):
+                if d["install_name"] == lib and d.get("resolved_path"):
+                    resolved_paths.append(d["resolved_path"])
         if is_system_library(lib):
             category = "system"
-        elif lib.startswith("@"):
+        elif is_special_token(lib):
             category = "special"
+        elif resolved_paths and all(is_inside_target(p) for p in resolved_paths):
+            category = "bundle"
+        elif resolved_paths:
+            category = "external"
         else:
             category = "bundle_or_other"
         meta = lib_meta.get(lib, {"load_types": set()})
         summary = {
             "install_name": lib,
             "category": category,
+            "framework": framework_name_from_path(lib) or framework_name_from_path(resolved_paths[0] if resolved_paths else ""),
             "load_types": sorted(meta.get("load_types", [])),
             "users": sorted(lib_users.get(lib, set())),
+            "users_startup": [],
+            "users_optional": [],
             "imports_total": 0,
             "satisfied": 0,
             "missing_strong": [],
@@ -901,70 +1720,101 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
             "status": "unknown",
             "present": None,
             "darling_path": None,
+            "darling_status": None,
             "darling_arch_available": None,
             "export_origins": [],
+            "resolved_paths": sorted(set(resolved_paths)),
         }
+        # startup/optional split
+        startup_users = set()
+        for s in slices:
+            rel = s.get("relative_path") or s.get("path")
+            if rel in lib_users.get(lib, set()) and s.get("role") in (
+                    "main_executable", "reachable_from_main"):
+                startup_users.add(rel)
+        summary["users_startup"] = sorted(startup_users)
+        summary["users_optional"] = sorted(set(lib_users.get(lib, set())) - startup_users)
+
         if category == "system":
             if index:
-                if lib not in darling_file_exists:
-                    darling_file_exists[lib] = index.resolve_path(lib)
-                summary["darling_path"] = darling_file_exists.get(lib)
+                if lib not in getattr(index, "_resolved_cache", {}):
+                    index.resolve_path(lib)
+                summary["darling_path"] = index.resolve_path(lib)
                 if summary["darling_path"] is None:
                     summary["present"] = False
                     summary["status"] = "missing"
+                    summary["darling_status"] = "missing_file"
                 else:
                     summary["present"] = True
+                    # status filled after per-symbol evaluation
+            else:
+                summary["present"] = False
+                summary["status"] = "missing"
+                summary["darling_status"] = "missing_file"
         elif category == "special":
             summary["status"] = "special"
-        else:
-            bs = bundle_ids.get(lib) or bundle_ids.get(os.path.basename(lib))
-            if bs is not None:
+        elif category in ("bundle", "bundle_or_other"):
+            if resolved_paths:
                 summary["present"] = True
-                summary["status"] = "bundle"
-                summary["bundle_path"] = bs.get("relative_path") or bs.get("path")
+                summary["bundle_path"] = resolved_paths[0]
+                summary["status"] = "ok"
             else:
-                summary["status"] = "bundle_unknown"
+                summary["present"] = False
+                summary["status"] = "bundle_unresolved"
+        else:
+            if resolved_paths:
+                summary["present"] = True
+                summary["status"] = "ok"
+            else:
+                summary["present"] = False
+                summary["status"] = "unresolved"
+
         syms = lib_imports.get(lib, {})
         summary["imports_total"] = len(syms)
         origins = set()
         for sym, info in sorted(syms.items()):
             archs = sorted(info["archs"])
-            # Evaluate per-arch: a symbol counts satisfied only if all archs that
-            # import it have it; we report missing if any arch lacks it.
-            missing_archs = []
+            missing_items = []
             for arch in archs:
                 if category == "system":
-                    ex = darling_lookup(lib, arch)
-                    if ex is None:
-                        missing_archs.append(arch)
-                    elif sym not in ex:
-                        missing_archs.append(arch)
-                    else:
-                        if ex[sym].get("origin"):
+                    status, ex, detail = (index.exports_status(lib, arch) if index
+                                          else ("missing_file", None, "no darling root"))
+                    if status == "ok" and ex is not None:
+                        if sym not in ex:
+                            missing_items.append((arch, "symbol_missing"))
+                        elif ex[sym].get("origin"):
                             origins.add(ex[sym]["origin"])
-                elif category == "special":
-                    missing_archs.append(arch)
-                else:
-                    # bundle: check file slice of matching arch
-                    bs = bundle_ids.get(lib) or bundle_ids.get(os.path.basename(lib))
-                    if bs is None:
-                        missing_archs.append(arch)
+                    elif status == "missing_file":
+                        missing_items.append((arch, "library_missing"))
+                    elif status == "arch_missing":
+                        missing_items.append((arch, "arch_missing"))
                     else:
-                        # only have one slice object per arch; compare its exports
-                        if arch != bs.get("arch") or sym not in {e["symbol"] for e in bs.get("exports", [])}:
-                            # look for same file other slice
-                            found = None
-                            for s2 in slices:
-                                if s2.get("path") == bs.get("path") and s2.get("arch") == arch:
-                                    found = s2
+                        missing_items.append((arch, "parse_error"))
+                elif category in ("bundle", "bundle_or_other", "external"):
+                    child = None
+                    for s in slices:
+                        for d in s.get("dylibs", []):
+                            if d["install_name"] == lib and d.get("resolved_path"):
+                                child = slice_by_key.get((d["resolved_path"], arch))
+                                if child:
                                     break
-                            if not found or sym not in {e["symbol"] for e in found.get("exports", [])}:
-                                missing_archs.append(arch)
-            if missing_archs:
+                        if child:
+                            break
+                    if child is None:
+                        missing_items.append((arch, "bundle_unresolved"))
+                    else:
+                        bex = {e["symbol"] for e in child.get("exports", [])}
+                        if sym not in bex:
+                            missing_items.append((arch, "symbol_missing"))
+                elif category == "special":
+                    missing_items.append((arch, "special"))
+            if missing_items:
+                reasons = sorted({r for _a, r in missing_items})
                 item = {
                     "symbol": sym,
                     "users": sorted(info["users"]),
-                    "archs": missing_archs,
+                    "archs": sorted({a for a, _r in missing_items}),
+                    "reason": reasons[0] if len(reasons) == 1 else ",".join(reasons),
                 }
                 if info["strong_any"]:
                     summary["missing_strong"].append(item)
@@ -973,37 +1823,123 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
             else:
                 summary["satisfied"] += 1
         summary["export_origins"] = sorted(origins)
+
         # Arch availability for system library.
-        if category == "special":
-            pass
-        elif category == "system" and index and summary.get("darling_path"):
-            arches = set()
-            for s in slices:
-                arches.add(s.get("arch"))
-            # check which archs are requested by imports
+        if category == "system" and index and summary.get("darling_path"):
             needed_arches = set()
-            for sym, info in syms.items():
+            for _sym, info in syms.items():
                 needed_arches |= info["archs"]
+            if not needed_arches:
+                needed_arches = {s.get("arch") for s in slices}
             available = {}
-            for arch in sorted(needed_arches or arches):
-                ex = index.exports(lib, arch)
-                available[arch] = ex is not None
+            statuses = {}
+            for arch in sorted(needed_arches):
+                st, _sl, _detail = index.slice_status(lib, arch)
+                statuses[arch] = st
+                available[arch] = (st == "ok")
             summary["darling_arch_available"] = available
-            if needed_arches and not any(available.values()):
+            if all(st == "ok" for st in statuses.values()):
+                if summary["missing_strong"] or summary["missing_weak"]:
+                    summary["status"] = "incomplete"
+                    summary["darling_status"] = "ok"
+                else:
+                    summary["status"] = "ok"
+                    summary["darling_status"] = "ok"
+            elif any(st == "parse_error" for st in statuses.values()):
+                summary["status"] = "parse_error"
+                summary["darling_status"] = "parse_error"
+            elif any(st == "arch_missing" for st in statuses.values()):
                 summary["status"] = "arch_missing"
-            elif summary["missing_strong"] or summary["missing_weak"]:
-                summary["status"] = "incomplete"
+                summary["darling_status"] = "arch_missing"
             else:
-                summary["status"] = "ok"
-        elif category == "system":
+                summary["status"] = "missing"
+                summary["darling_status"] = "missing_file"
+        elif category == "system" and summary.get("status") != "missing":
             summary["status"] = "missing"
+        elif category == "system":
+            summary["darling_status"] = "missing_file"
+
+        # Bundle library status refinement.
+        if category in ("bundle", "bundle_or_other", "external"):
+            if summary["status"] != "bundle_unresolved":
+                if summary["missing_strong"] or summary["missing_weak"]:
+                    reasons = {i.get("reason") for i in summary["missing_strong"] + summary["missing_weak"]}
+                    if "bundle_unresolved" in reasons or "bundle_arch_missing" in reasons:
+                        summary["status"] = "bundle_unresolved" if "bundle_unresolved" in reasons else "arch_missing"
+                    else:
+                        summary["status"] = "incomplete"
+                else:
+                    summary["status"] = "ok"
         libraries.append(summary)
 
-    # Sort libraries: missing first, then most missing strong, then name.
     def lib_sort_key(r):
-        return (r["status"] == "ok", r["status"] == "bundle", r["status"] == "special",
+        return (r["status"] == "ok", r["status"] in ("bundle", "special"),
                 -len(r["missing_strong"]), -len(r["missing_weak"]), r["install_name"])
     libraries.sort(key=lib_sort_key)
+
+    # Dependency closure from the main executable (direct + recursive).
+    def compute_closure():
+        closure = {"main_executable": main_exe_rel, "direct": [], "recursive": [],
+                   "depths": {}, "unresolved": [], "load_types": {}}
+        if not main_exe_abs:
+            return closure
+        exe_slices = abs_slices.get(main_exe_abs, [])
+        if not exe_slices:
+            return closure
+        arch = exe_slices[0].get("arch", "?")
+        exe_s = exe_slices[0]
+        direct_names = [d["install_name"] for d in exe_s.get("dylibs", [])]
+        closure["direct"] = direct_names
+        queue = deque()
+        for d in exe_s.get("dylibs", []):
+            queue.append((d["install_name"], 1, d))
+            closure["load_types"].setdefault(d["install_name"], set()).add(d["load_type"])
+        seen = set()
+        unresolved = set()
+        while queue:
+            name, depth, dep = queue.popleft()
+            if name in seen:
+                continue
+            seen.add(name)
+            closure["depths"][name] = min(closure["depths"].get(name, depth), depth)
+            if depth > 32:
+                continue
+            child_s = None
+            if is_system_library(name) and index:
+                st, sl, _detail = index.slice_status(name, arch)
+                if st == "ok":
+                    child_s = sl
+                else:
+                    unresolved.add(name)
+            elif dep.get("resolved_path"):
+                child_s = slice_by_key.get((dep["resolved_path"], arch))
+            if child_s is not None:
+                for cd in child_s.get("dylibs", []):
+                    cname = cd["install_name"]
+                    closure["load_types"].setdefault(cname, set()).add(cd["load_type"])
+                    if cname not in seen:
+                        # For bundle deps use resolved path from child if available
+                        queue.append((cname, depth + 1, cd))
+            else:
+                if not is_system_library(name) and not name.startswith("@"):
+                    unresolved.add(name)
+        closure["recursive"] = sorted(seen)
+        closure["unresolved"] = sorted(unresolved)
+        closure["load_types"] = {k: sorted(v) for k, v in closure["load_types"].items()}
+        return closure
+
+    dependency_closure = compute_closure()
+
+    # Unresolved dependency list (bundle resolution failures).
+    unresolved_deps_list = []
+    for lib, u in sorted(unresolved_deps.items()):
+        unresolved_deps_list.append({
+            "install_name": lib,
+            "users": sorted(u["users"]),
+            "archs": sorted(u["archs"]),
+            "resolved_status": u["resolved_status"],
+            "candidates_tried": u["candidates_tried"][:20],
+        })
 
     # Global summary.
     arch_count = defaultdict(int)
@@ -1011,23 +1947,28 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
         arch_count[s.get("arch", "?")] += 1
     imports_total = sum(len(s.get("imports", [])) for s in slices)
     imports_ok = imports_missing_strong = imports_missing_weak = imports_unknown = 0
+    imports_parse_errors = imports_arch_missing = imports_bundle_unresolved = 0
     for s in slices:
         for imp in s.get("imports", []):
             st = imp.get("status", "unknown")
             if st == "ok":
                 imports_ok += 1
-            elif st == "library_missing":
-                if imp.get("weak"):
-                    imports_missing_weak += 1
-                else:
-                    imports_missing_strong += 1
-            elif st == "symbol_missing":
+            elif st in ("library_missing", "symbol_missing"):
                 if imp.get("weak"):
                     imports_missing_weak += 1
                 else:
                     imports_missing_strong += 1
             else:
                 imports_unknown += 1
+                if st == "library_parse_error":
+                    imports_parse_errors += 1
+                elif st in ("library_arch_missing", "bundle_arch_missing"):
+                    imports_arch_missing += 1
+                elif st == "bundle_unresolved":
+                    imports_bundle_unresolved += 1
+
+    files_with_parse_errors = len({e.get("path") for e in errors if e.get("path")})
+    unsupported_all = sorted({u for s in slices for u in s.get("unsupported", [])})
 
     summary = {
         "files_scanned": len({s.get("path") for s in slices}),
@@ -1038,17 +1979,29 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
         "libraries_missing": sum(1 for l in libraries if l["status"] == "missing"),
         "libraries_incomplete": sum(1 for l in libraries if l["status"] == "incomplete"),
         "libraries_ok": sum(1 for l in libraries if l["status"] == "ok"),
-        "libraries_bundle": sum(1 for l in libraries if l["status"] == "bundle"),
-        "libraries_bundle_unknown": sum(1 for l in libraries if l["status"] == "bundle_unknown"),
+        "libraries_bundle": sum(1 for l in libraries if l["category"] == "bundle"),
+        "libraries_bundle_unknown": sum(1 for l in libraries if l["status"] == "bundle_unresolved"),
+        "libraries_parse_error": sum(1 for l in libraries if l["status"] == "parse_error"),
+        "libraries_arch_missing": sum(1 for l in libraries if l["status"] == "arch_missing"),
         "imports_total": imports_total,
         "imports_satisfied": imports_ok,
         "imports_missing_strong": imports_missing_strong,
         "imports_missing_weak": imports_missing_weak,
         "imports_unknown": imports_unknown,
+        "imports_parse_errors": imports_parse_errors,
+        "imports_arch_missing": imports_arch_missing,
+        "imports_bundle_unresolved": imports_bundle_unresolved,
+        "parse_failures": len(errors),
+        "files_with_parse_errors": files_with_parse_errors,
+        "unsupported_features": unsupported_all,
         "errors": len(errors),
+        "bundle_unresolved_dependencies": len(unresolved_deps_list),
+        "main_executable": main_exe_rel,
+        "bundle_identifier": main_bundle.get("identifier") if main_bundle else None,
+        "dependency_closure_direct": len(dependency_closure["direct"]),
+        "dependency_closure_recursive": len(dependency_closure["recursive"]),
     }
 
-    # Strip helper internal fields for output cleanliness.
     out_files = []
     for s in slices:
         fs = dict(s)
@@ -1056,7 +2009,7 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
         fs.pop("fat_size", None)
         out_files.append(fs)
 
-    return {
+    report = {
         "schema": SCHEMA,
         "tool": "macho_scan.py",
         "tool_version": TOOL_VERSION,
@@ -1064,11 +2017,16 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
         "target": os.path.abspath(target),
         "arch_filter": sorted(arch_filter) if arch_filter else ["all"],
         "darling_root": root,
+        "bundle": main_bundle,
+        "bundles": bundles,
         "summary": summary,
+        "dependency_closure": dependency_closure,
+        "unresolved_dependencies": unresolved_deps_list,
         "files": out_files,
         "libraries": libraries,
         "errors": errors,
     }
+    return report
 
 
 # ---------------------------------------------------------------------------
@@ -1093,16 +2051,28 @@ def write_tsv(report: dict, path: str):
             row("file", rel, arch, s.get("install_name", ""), "", s.get("filetype_name", ""), "",
                 f"min_os={s.get('min_os') or ''};sdk={s.get('sdk') or ''};"
                 f"platform={s.get('platform') or ''};bits={s.get('bits')};"
-                f"cputype={s.get('cputype')}")
+                f"cputype={s.get('cputype')};two_level={s.get('two_level')};"
+                f"role={s.get('role', '')};parse_status={s.get('parse_status', '')};"
+                f"chained_fixups={s.get('has_chained_fixups', False)}")
             for d in s.get("dylibs", []):
-                row("dylib", rel, arch, d["install_name"], "", d["load_type"], "",
-                    f"ordinal={d.get('ordinal', '')}")
+                detail = f"ordinal={d.get('ordinal', '')};resolved_status={d.get('resolved_status', '')}"
+                if d.get("resolved_path"):
+                    detail += f";resolved_path={d['resolved_path']}"
+                if d.get("resolved_via"):
+                    detail += f";resolved_via={d['resolved_via']}"
+                if d.get("rpath_used"):
+                    detail += f";rpath_used={d['rpath_used']}"
+                row("dylib", rel, arch, d["install_name"], "", d["load_type"], "", detail)
+            for rp in s.get("rpaths", []):
+                row("rpath", rel, arch, rp, "", "LC_RPATH", "", "")
             for imp in s.get("imports", []):
-                detail = f"ordinal={imp.get('ordinal', '')}"
+                detail = f"ordinal={imp.get('ordinal', '')};source={imp.get('source', '')}"
                 if imp.get("darling_origin"):
                     detail += f";origin={imp['darling_origin']}"
                 if imp.get("darling_via"):
                     detail += f";via={'/'.join(imp['darling_via'])}"
+                if imp.get("objc_kind"):
+                    detail += f";objc_kind={imp['objc_kind']};objc_name={imp['objc_name']}"
                 row("import", rel, arch, imp.get("library", ""), imp.get("symbol", ""),
                     imp.get("ref_kind", ""), imp.get("status", ""), detail)
             for e in s.get("exports", []):
@@ -1110,13 +2080,17 @@ def write_tsv(report: dict, path: str):
                 if e.get("kind") == "reexport":
                     detail = f"reexport_library={e.get('reexport_library', '')};" \
                              f"reexport_name={e.get('reexport_name', '')}"
+                if e.get("objc_kind"):
+                    detail += f";objc_kind={e['objc_kind']};objc_name={e['objc_name']}"
                 row("export", rel, arch, s.get("install_name", ""), e["symbol"],
                     e.get("kind", ""), "", detail)
         for lib in report["libraries"]:
             detail = (f"imports={lib['imports_total']};satisfied={lib['satisfied']};"
                       f"missing_strong={len(lib['missing_strong'])};"
                       f"missing_weak={len(lib['missing_weak'])};"
-                      f"users={len(lib['users'])};load_types={','.join(lib['load_types'])}")
+                      f"users={len(lib['users'])};"
+                      f"users_startup={len(lib.get('users_startup', []))};"
+                      f"load_types={','.join(lib['load_types'])};category={lib['category']}")
             if lib.get("darling_path"):
                 detail += f";darling_path={lib['darling_path']}"
             if lib.get("bundle_path"):
@@ -1126,16 +2100,20 @@ def write_tsv(report: dict, path: str):
             for item in lib["missing_strong"]:
                 row("missing", ",".join(item["users"]), ",".join(item["archs"]),
                     lib["install_name"], item["symbol"], "strong", lib["status"],
-                    f"users={len(item['users'])}")
+                    f"users={len(item['users'])};reason={item.get('reason', '')}")
             for item in lib["missing_weak"]:
                 row("missing", ",".join(item["users"]), ",".join(item["archs"]),
                     lib["install_name"], item["symbol"], "weak", lib["status"],
-                    f"users={len(item['users'])}")
+                    f"users={len(item['users'])};reason={item.get('reason', '')}")
+        for u in report.get("unresolved_dependencies", []):
+            row("unresolved_dep", ",".join(u["users"]), ",".join(u["archs"]),
+                u["install_name"], "", u["resolved_status"], "",
+                f"candidates={','.join(u['candidates_tried'][:5])}")
 
 
 def write_tsv_libraries(report: dict, path: str):
-    cols = ["library", "category", "status", "present", "load_types", "users",
-            "imports_total", "satisfied", "missing_strong", "missing_weak",
+    cols = ["library", "category", "status", "present", "framework", "load_types", "users",
+            "users_startup", "imports_total", "satisfied", "missing_strong", "missing_weak",
             "darling_path", "export_origins"]
     with open(path, "w", encoding="utf-8") as f:
         f.write("\t".join(cols) + "\n")
@@ -1143,7 +2121,9 @@ def write_tsv_libraries(report: dict, path: str):
             vals = [
                 lib["install_name"], lib["category"], lib["status"],
                 "" if lib["present"] is None else ("yes" if lib["present"] else "no"),
+                lib.get("framework") or "",
                 ",".join(lib["load_types"]), ",".join(lib["users"]),
+                ",".join(lib.get("users_startup", [])),
                 lib["imports_total"], lib["satisfied"],
                 len(lib["missing_strong"]), len(lib["missing_weak"]),
                 lib.get("darling_path") or "", ",".join(lib.get("export_origins", [])),
@@ -1197,35 +2177,49 @@ def main(argv=None):
         s = report["summary"]
         print(f"target: {report['target']}")
         print(f"darling root: {report['darling_root']}")
+        if report.get("bundle"):
+            b = report["bundle"]
+            print(f"bundle: {b.get('identifier')} name={b.get('name')} "
+                  f"version={b.get('short_version')} min_os={b.get('minimum_os')} "
+                  f"executable={b.get('executable')}")
         print(f"Mach-O slices: {s['macho_slices']} from {s['files_scanned']} files; "
               f"architectures: {s['architectures']}")
         print(f"libraries: {s['libraries_total']} total, {s['libraries_present']} present in Darling, "
               f"{s['libraries_missing']} missing, {s['libraries_incomplete']} incomplete, "
-              f"{s['libraries_ok']} fully satisfied, {s['libraries_bundle']} bundle")
+              f"{s['libraries_ok']} fully satisfied, {s['libraries_bundle']} bundle, "
+              f"{s['libraries_parse_error']} parse_error, {s['libraries_arch_missing']} arch_missing")
         print(f"imports: {s['imports_total']} total, {s['imports_satisfied']} satisfied, "
               f"{s['imports_missing_strong']} missing strong, "
-              f"{s['imports_missing_weak']} missing weak, {s['imports_unknown']} unknown")
-        if s["errors"]:
-            print(f"errors: {s['errors']}")
+              f"{s['imports_missing_weak']} missing weak, {s['imports_unknown']} unknown "
+              f"(parse_errors={s['imports_parse_errors']}, arch_missing={s['imports_arch_missing']}, "
+              f"bundle_unresolved={s['imports_bundle_unresolved']})")
+        print(f"parse failures: {s['parse_failures']} (files={s['files_with_parse_errors']}); "
+              f"unsupported: {s['unsupported_features']}")
+        if s.get("main_executable"):
+            print(f"main executable: {s['main_executable']}; "
+                  f"direct deps={s['dependency_closure_direct']}, "
+                  f"recursive deps={s['dependency_closure_recursive']}")
         for lib in report["libraries"]:
-            if lib["status"] in ("ok",):
+            if lib["status"] == "ok":
                 continue
-            if lib["category"] != "system" and lib["status"] == "bundle":
+            if lib["category"] in ("special",) and lib["status"] == "special":
                 continue
             ms, mw = len(lib["missing_strong"]), len(lib["missing_weak"])
-            if lib["status"] == "bundle_unknown" and not ms and not mw:
+            if lib["status"] == "bundle_unresolved" and not ms and not mw:
                 continue
             print(f"  [{lib['status']:13s}] {lib['install_name']} "
-                  f"(users={len(lib['users'])}, imports={lib['imports_total']}, "
-                  f"missing strong={ms}, weak={mw})")
+                  f"(users={len(lib['users'])}, startup={len(lib.get('users_startup', []))}, "
+                  f"imports={lib['imports_total']}, missing strong={ms}, weak={mw})")
             for item in lib["missing_strong"][:8]:
                 print(f"      strong {item['symbol']}  ({item['users'][0]}"
-                      + (f", +{len(item['users'])-1}" if len(item['users']) > 1 else "") + ")")
+                      + (f", +{len(item['users'])-1}" if len(item['users']) > 1 else "")
+                      + (f", {item.get('reason')}" if item.get('reason') else "") + ")")
             for item in lib["missing_weak"][:4]:
                 print(f"      weak   {item['symbol']}  ({item['users'][0]})")
+        for u in report.get("unresolved_dependencies", [])[:10]:
+            print(f"  [unresolved] {u['install_name']} ({u['resolved_status']}, "
+                  f"users={len(u['users'])})")
     if a.json_path:
-        return 0
-    if not a.quiet:
         return 0
     return 0
 

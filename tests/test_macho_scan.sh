@@ -64,7 +64,7 @@ python3 "$ROOT/tools/macho_scan.py" Test.app --darling-root "$TMP/darling-root" 
 python3 - <<'EOF'
 import json
 d = json.load(open('scan.json'))
-assert d['schema'] == 'darlingoffice.macho_scan/1'
+assert d['schema'] == 'darlingoffice.macho_scan/2'
 s = d['summary']
 assert s['macho_slices'] == 1, s
 assert s['architectures'] == {'x86_64': 1}, s
