@@ -5,6 +5,23 @@
 #include <string.h>
 #include <stdlib.h>
 #include <sys/resource.h>
+#include <mach/mach.h>
+
+/* The current resident set size. getrusage() reports the peak (ru_maxrss), which
+   never falls and so cannot show whether repeated calls grow. */
+static long resident_kb(void)
+{
+#if defined(__APPLE__)
+    mach_task_basic_info_data_t info;
+    mach_msg_type_number_t count = MACH_TASK_BASIC_INFO_COUNT;
+    if (task_info(mach_task_self(), MACH_TASK_BASIC_INFO, (task_info_t) &info, &count) == KERN_SUCCESS)
+        return (long)(info.resident_size / 1024);
+#endif
+    struct rusage ru;
+    memset(&ru, 0, sizeof(ru));
+    getrusage(RUSAGE_SELF, &ru);
+    return ru.ru_maxrss;
+}
 
 static int failures = 0;
 
@@ -104,28 +121,33 @@ int main(void)
         }
         if (names) CFRelease(names);
 
-        /* Repeated calls / release stability and rough memory check. */
+        /* Repeated calls and release stability.
+           The memory check measures a second window of calls, not the first: the
+           first listing builds the fontconfig face list and sorts 1119 names with
+           ICU collation, which allocate their caches once (~13 MB) and are then
+           reused. A first-window measurement therefore reports that one-time
+           warm-up as growth; the steady state is what a leak would show in. */
         CFArrayRef warm = CTFontManagerCopyAvailablePostScriptNames();
         CFIndex warm_count = warm ? CFArrayGetCount(warm) : -1;
         if (warm) CFRelease(warm);
-        struct rusage ru_before, ru_after;
-        memset(&ru_before, 0, sizeof(ru_before));
-        memset(&ru_after, 0, sizeof(ru_after));
-        getrusage(RUSAGE_SELF, &ru_before);
         int stable = 1;
-        for (int i = 0; i < 30; i++) {
-            @autoreleasepool {
-                CFArrayRef arr = CTFontManagerCopyAvailablePostScriptNames();
-                if (!arr || CFArrayGetCount(arr) != warm_count) stable = 0;
-                if (arr) CFRelease(arr);
+        for (int pass = 0; pass < 2; pass++) {
+            long before_kb = resident_kb();
+            for (int i = 0; i < 30; i++) {
+                @autoreleasepool {
+                    CFArrayRef arr = CTFontManagerCopyAvailablePostScriptNames();
+                    if (!arr || CFArrayGetCount(arr) != warm_count) stable = 0;
+                    if (arr) CFRelease(arr);
+                }
+            }
+            long delta_kb = resident_kb() - before_kb;
+            printf("INFO repeated calls=30 pass=%d count=%ld resident_delta_kb=%ld\n",
+                   pass, (long)warm_count, delta_kb);
+            if (pass == 1) {
+                CHECK(delta_kb < 4096, "no obvious memory growth over 30 calls (steady state)");
             }
         }
-        getrusage(RUSAGE_SELF, &ru_after);
-        long delta_kb = ru_after.ru_maxrss - ru_before.ru_maxrss;
-        printf("INFO repeated calls=30 count=%ld maxrss_delta_kb=%ld\n",
-               (long)warm_count, delta_kb);
         CHECK(stable, "30 repeated calls return same count");
-        CHECK(delta_kb < 16384, "no obvious memory growth over 30 calls");
     }
 
     printf("CORETEXT_FONT_NAMES_TEST_%s fails=%d\n", failures ? "FAIL" : "OK", failures);
