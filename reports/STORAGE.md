@@ -1,153 +1,176 @@
-# STORAGE.md — DarlingOffice 项目磁盘占用审计
+# Storage Audit and Safe Slimming
 
-> 审计时间：2026-12-19 09:54 UTC（M2 `build-m2` 正在编译中的快照；随后 `build-m2` 仍在增长）
-> 主机文件系统：`/dev/sda2` btrfs，`/home/mf/MSOffice4Linux` 位于同一 btrfs 文件系统（支持 CoW/reflink）
-> 原始审计输出：`logs/m2/00-storage-audit.txt`
-> 结论：**当前项目占用约 26.27 GiB（Btrfs 实际独占 15.35 GiB），远低于常态目标 50 GiB 与预警阈值 65 GiB；宿主剩余 381 GiB，远高于 100 GiB 下限。本轮未删除任何 M0/M1 文件，仅做审计并给出可回收清单。**
+Audit date: 2026-12-19 (CachyOS x86_64, Btrfs `/home`, mount options
+`compress=zstd:3,ssd,discard=async,space_cache=v2`).
 
-## 1. 总占用与文件系统余量
+## 1. Baseline audit (before cleanup)
 
-| 指标 | 数值 | 说明 |
-|---|---:|---|
-| `du -xhd1 .` 项目总占用 | **28 GiB**（实际块大小） | 含源码/构建/样本/日志/prefix |
-| Btrfs `filesystem du -s /home/mf/MSOffice4Linux` | **Total 26.27 GiB / Exclusive 15.35 GiB / Set shared 2.30 GiB** | 共享数据块只计一次即为独占；`Shared` 为跨目录 CoW 共享部分 |
-| `du -s --apparent-size` | 约 28 GiB 量级 | 与块占用接近，未见稀疏大文件异常 |
-| 宿主 `df -h .` | 已用 95 GiB / 可用 **381 GiB** / 20% | 宿主剩余远大于 100 GiB 下限 |
-| 项目 Git 对象（项目仓库） | `150 objects`，**2.08 MiB**（无 pack） | 主要是代码/报告/小日志；未提交任何 Office 包或构建产物 |
+Measurements were taken after `sync` so Btrfs extent accounting is stable.
 
-### 顶层目录（`du -xhd1 .` 与 Btrfs 实际占用）
+### 1.1 Filesystem baseline
 
-| 目录 | `du` 逻辑/块显示 | Btrfs Total | Btrfs Exclusive | Btrfs Set shared | 说明 |
-|---|---:|---:|---:|---:|---|
-| `upstream/` | 8.6 GiB | 7.48 GiB | **7.34 GiB** | 61.31 MiB | Darling 单一源码树 + 子模块 + `.git` + 本地工具链 |
-| `samples/` | 12 GiB | 11.64 GiB | **3.73 GiB** | 2.06 GiB | Office 原始 pkg（1.70 GiB 独占）+ xar（1.74 GiB 独占）+ raw + installed |
-| `build/` | 2.9 GiB | 2.83 GiB | **2.51 GiB** | 196.29 MiB | M0/M1 构建目录（完整增量构建，当前非活跃） |
-| `build-m2/` | 1.6–2.0 GiB（审计时 1.53 GiB，编译中增长） | 1.53 GiB+ | **1.53 GiB+** | 108 KiB | M2 独立构建目录（审计时正在编译，预计完成约 3–4 GiB） |
-| `logs/` | 237 MiB | 239.54 MiB | **239.54 MiB** | 0 | 原始日志，其中 `logs/m1` 占 218 MiB（大 JSON/TSV 未压缩） |
-| `opt/` | 523 MiB | 483.91 MiB | **0** | 256.95 MiB | M0 安装 `opt/darling`；与 build 共享 CoW 块 |
-| `dprefix-m1/` | 2.2 GiB | 2.07 GiB | **988 KiB** | 1.63 GiB | M1 Word 测试 prefix；应用副本大部分与 `samples/installed` CoW 共享 |
-| `dprefix-m0/` | 4.3 MiB | 4.03 MiB | 4.03 MiB | 0 | M0 测试 prefix |
-| `dprefix-m0.workdir/`、`dprefix-m1.workdir/` | 0 | 无法读取 `private/work`（权限 000，属 overlay 工作目录） | — | — | 非业务数据；不删除 |
-| `.venv/` | 17 MiB | — | — | — | PyYAML 构建依赖 |
-| `.git/` + 报告/工具/测试 | 约 2.5 MiB | — | — | — | 项目代码与报告 |
+`df -h /home`:
 
-> 注：Btrfs `du` 对 dprefix 不可读的 `private/work` 报 `Permission denied`；`du` 无法统计该子项但 `dprefix-m0/m1` 主体可统计。该目录属于 overlayfs work 目录，不可手工清理。
+```
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda2       477G   92G  384G  20% /home
+```
 
-## 2. 各构建目录与 Git 子模块/对象库
+`btrfs filesystem usage -h /home`:
 
-### 2.1 构建目录
+```
+Device size:      476.44GiB
+Device allocated: 153.02GiB
+Device unallocated: 323.41GiB
+Used:              90.79GiB
+Free (estimated): 383.53GiB (min: 221.82GiB)
+Data,single: Size 147.01GiB, Used 86.89GiB (59.11%)
+Metadata,DUP: Size 3.00GiB, Used 1.95GiB (64.94%)
+```
 
-| 目录 | 实际占用（`du -sh`） | Btrfs 独占 | 备注 |
-|---|---:|---:|---|
-| `build/`（M0/M1） | 2.9 GiB | 2.51 GiB | 生成文件 `build.ninja` 单个约 171 MiB；目标文件约 2.5 GiB 独占 |
-| `build-m2/`（M2 进行中） | 审计时 1.53 GiB，编译中持续增长（当前约 2 GiB） | 1.53 GiB+ | M2 独立构建；JSC ExternalProject 产物也会落在其下（`build-m2/src/external/WebKit/darling/x86_64`） |
-| 未来策略 | — | — | **撤销每里程碑必须保留完整独立构建目录的要求**：M2 完成后以 `build-m2` 作为唯一增量构建目录；后续里程碑不新建 `build-m3/...`，通过 Git 分支/提交保留历史；`build/`（M0/M1）仅在确认后回收 |
+`btrfs filesystem du -s --raw .` (project root):
 
-### 2.2 Darling 源码与 Git 对象库
+- **Total (logical)**: 38,859,997,184 B = **36.19 GiB**
+- **Exclusive (physical, unique to this tree)**: 20,572,983,296 B = **19.16 GiB**
+- **Set shared (physical, shared extents counted once)**: 2,782,453,760 B = **2.59 GiB**
+- Sum of top-level apparent sizes: 38,667,090,146 B = **36.01 GiB**
+- Unique physical extents = Exclusive + Set shared = **21.75 GiB** (Btrfs zstd
+  compression accounts for the rest of the logical-vs-physical difference; reflinked
+  copies and shared extents are not double counted).
 
-- `upstream/darling` 总计 8.5 GiB（`du`），其中 `.git` 3.0 GiB、`src` 5.5 GiB、`Developer` 18 MiB。
-- `git -C upstream/darling count-objects -vH`：1 个 pack，**76.69 MiB**（另有大量子模块对象库位于 `upstream/darling/.git/modules/`）。
-- 主要子模块对象库（pack 大小）：
-  - `src/external/WebKit`：243,461 对象，**741.78 MiB**（`upstream/darling/.git` 中最大 pack 约 735 MiB）
-  - `src/external/openjdk`：1,014,365 对象，**314.64 MiB**（pack 约 288 MiB）
-  - `src/external/tinyusdz` 约 172 MiB、`python_modules` 约 135 MiB、`perl` 约 131 MiB、`icu` 约 96 MiB、`cocotron` 约 77 MiB 等
-- 子模块对象库合计使 `upstream/darling/.git` 实际占 2.94 GiB 独占；这些是完整历史/对象，**不能在保留历史且不重写 Git 历史的前提下安全回收**（要求明确“不改写 Git 历史”）。若未来需要压缩，只能由维护者决定改用 shallow clone（会改变对象库，需确认）。
-- 本地第三方工具（`upstream/third-party`）：Vulkan-Headers 45 MiB、wayland-protocols 2 MiB、toolroot（ruby-erb/gperf/unifdef 等本地工具）30 MiB、toolpkgs 5 MiB；总计 82 MiB，属于 M1/M2 构建必需，保留。
+Note: `btrfs filesystem du` "Total" is logical size, while Exclusive/Set shared are
+physical allocated extents. The `.workdir/private/work` paths are root-only and are not
+accessible as the normal user; their visible entries are 0 bytes.
 
-## 3. Office 重复副本与 Btrfs CoW 共享
+### 1.2 Top-level directories and share
 
-M1 解包结构（单源多视图，均在同一 btrfs）：
+Percentages are relative to the logical sum (36.01 GiB) and the exclusive physical sum
+(19.16 GiB).
 
-| 路径 | `du` 大小 | Btrfs Total | Exclusive | Shared | 性质 |
-|---|---:|---:|---:|---:|---|
-| `samples/office2016/Microsoft_Office_16.16.20101200_Installer.pkg` | 1.70 GiB | 1.70 GiB | **1.70 GiB** | 0 | 原始下载包（不可重新获得时不得删除；若可从微软 CDN 重下则保留优先） |
-| `samples/office2016/xar/` | 1.8 GiB | 1.74 GiB | **1.74 GiB** | 0 | 从原始 pkg 解出的嵌套 pkg/Payload（可由原始 pkg 重新提取） |
-| `samples/office2016/raw/` | 3.2 GiB | 3.01 GiB | **302.50 MiB** | 2.06 GiB | 各 Payload 静态解包结果（可直接从 xar/payload 重建） |
-| `samples/office2016/installed/` | 5.4 GiB | 5.20 GiB | **0** | 2.06 GiB | 按 postinstall 映射重建的安装布局；**与 raw 完全 CoW 共享**（btrfs `filesystem du` 实测 exclusive 0） |
-| `dprefix-m1/Applications/Microsoft Word.app` | 2.2 GiB | 2.07 GiB | **0**（prefix 统计 988 KiB） | 1.63 GiB | M1 启动测试副本；**与 installed CoW 共享**，不构成实际重复占用 |
-| `dprefix-m2*`（未来） | 预计 0.01 GiB/prefix | — | 约等于元数据 | — | M2 起复制 app 时必须使用 `cp -a --reflink=always`，避免新增数据块 |
+| Directory / group | Logical (apparent) | btrfs Total | Exclusive physical | Set shared physical | Logical share | Exclusive share |
+|---|---:|---:|---:|---:|---:|---:|
+| build (old M0/M1) | 2.78 GiB | 2.83 GiB | 2.51 GiB | 0.19 GiB | 7.7% | 13.1% |
+| build-m2 (current) | 5.63 GiB | 5.69 GiB | 5.30 GiB | 0.29 GiB | 15.6% | 27.7% |
+| dprefix-m0 | 0.004 GiB | 0.004 GiB | 0.004 GiB | 0 | 0.0% | 0.0% |
+| dprefix-m1 | 2.06 GiB | 2.07 GiB | 0.00 GiB | 1.63 GiB | 5.7% | 0.0% |
+| dprefix-m2 (shared tests) | 0.002 GiB | 0.002 GiB | 0.002 GiB | 0 | 0.0% | 0.0% |
+| dprefix-m2-word | 2.07 GiB | 2.08 GiB | 0.01 GiB | 1.63 GiB | 5.7% | 0.1% |
+| dprefix-m2-excel | 1.61 GiB | 1.63 GiB | 0.00 GiB | 1.24 GiB | 4.5% | 0.0% |
+| dprefix-m2-powerpoint | 1.51 GiB | 1.52 GiB | 0.01 GiB | 1.14 GiB | 4.2% | 0.1% |
+| opt (darling + darling-m2) | 0.99 GiB | 0.99 GiB | 0.00 GiB | 0.53 GiB | 2.7% | 0.0% |
+| samples | 11.56 GiB | 11.64 GiB | 3.73 GiB | 2.06 GiB | 32.1% | 19.5% |
+| logs | 0.24 GiB | 0.24 GiB | 0.24 GiB | 0.00 GiB | 0.7% | 1.3% |
+| upstream | 7.55 GiB | 7.48 GiB | 7.32 GiB | 0.07 GiB | 21.0% | 38.2% |
+| .git | 1.8 MiB | 1.8 MiB | 1.8 MiB | 0 | 0.0% | 0.0% |
+| .venv | 0.014 GiB | 0.015 GiB | 0.015 GiB | 0.00 GiB | 0.0% | 0.1% |
+| reports / tests / tools | < 1 MiB each | < 1 MiB | < 1 MiB | 0 | 0.0% | 0.0% |
+| **build 合计 (build + build-m2)** | **8.40 GiB** | **8.52 GiB** | **7.82 GiB** | **0.48 GiB** | **23.3%** | **40.8%** |
+| **dprefix 合计** | **7.25 GiB** | **7.30 GiB** | **0.03 GiB** | **5.63 GiB** | **20.1%** | **0.2%** |
+| **opt 合计** | **0.99 GiB** | **0.99 GiB** | **0.00 GiB** | **0.53 GiB** | **2.7%** | **0.0%** |
+| **samples 合计** | **11.56 GiB** | **11.64 GiB** | **3.73 GiB** | **2.06 GiB** | **32.1%** | **19.5%** |
+| **logs 合计** | **0.24 GiB** | **0.24 GiB** | **0.24 GiB** | **0.00 GiB** | **0.7%** | **1.3%** |
+| **upstream 合计** | **7.55 GiB** | **7.48 GiB** | **7.32 GiB** | **0.07 GiB** | **21.0%** | **38.2%** |
 
-**实测结论**：同一文件系统上的重复副本已通过 CoW 共享数据块——`installed/` 独占为 0、`dprefix-m1/Applications` 独占为 0、`opt/darling` 独占为 0（与 `build/` 共享 256.95 MiB）。M0/M1 遗留的重复副本**没有造成相同规模的双份独占占用**；真正独占的主要是 `samples/office2016/xar` 的 1.74 GiB 和原始 pkg 的 1.70 GiB。
+Breakdown notes:
 
-**后续复制策略（已遵守/将遵守）**：
-- 对所有同文件系统副本使用 `cp -a --reflink=always`（如 `dprefix-m2` 部署三应用）；不使用硬链接共享可变文件。
-- 不重复解包 Office：M2 直接复用 `samples/office2016/installed/` 与原始 `raw/`/`xar/`；不再生成新解包副本。
-- 如需验证 CoW 共享，使用 `btrfs filesystem du -s <目录>`（见 `logs/m2/00-storage-audit.txt`）。
+- **build**: old `build` is 2.83 GiB total / 2.51 GiB exclusive; `build-m2` is 5.69 GiB
+  total / 5.30 GiB exclusive. `build-m2` is the single retained incremental build tree.
+- **opt**: `opt/darling` (old M0/M1) = 0.47 GiB logical, 0 exclusive / 0.25 GiB shared;
+  `opt/darling-m2` (current) = 0.52 GiB logical, 0 exclusive / 0.34 GiB shared. Both
+  installs are reflink-shared with their build outputs (filefrag shows `shared` extents),
+  so deleting old `opt/darling` together with old `build` releases the physical extents.
+- **dprefix**: logical total 7.25 GiB but only 0.03 GiB exclusive physical because all
+  Office app deployments are reflink-shared with `samples/office2016/installed` and each
+  other. Old `dprefix-m0` (4.2 MiB) and `dprefix-m1` (2.07 GiB logical, 1 MiB exclusive)
+  are M0/M1 leftovers; M2 prefixes are `dprefix-m2`, `dprefix-m2-word`,
+  `dprefix-m2-excel`, `dprefix-m2-powerpoint`.
+- **samples**: original `samples/office2016` must be kept:
+  - `installed`: 5.16 GiB logical, 0 exclusive, 2.06 GiB shared (reflinked from raw and
+    used as reflink source for dprefix app copies)
+  - `raw`: 2.97 GiB logical, 0.30 GiB exclusive, 2.06 GiB shared
+  - `xar`: 1.74 GiB exclusive (compressed package payload)
+  - `Microsoft_Office_16.16.20101200_Installer.pkg`: 1.70 GiB exclusive (original PKG)
+- **logs**: 0.24 GiB all exclusive:
+  - `logs/m1` = 217.1 MiB (uncompressed large JSON/TSV scans, see below)
+  - `logs/m2` = 13.6 MiB (already zstd-compressed)
+  - `logs/m0` directory does not exist; M0 logs are the large files directly under
+    `logs/` (`15-build.txt` 12.2 MB, `16-icu-data-build.txt` 2.2 MB, `17-install.txt`
+    1.4 MB, etc.).
+- **upstream**: 7.48 GiB total / 7.32 GiB exclusive; contains Darling source, WebKit
+  source and submodules required for `build-m2`; not removed in this cleanup.
 
-## 4. 日志、扫描 JSON/TSV 与超大文件
+### 1.3 Project `.git` and top-20 historical objects
 
-| 文件 | 大小 | 处理建议 |
-|---|---:|---|
-| `logs/m1/20-scan-word.json` | 41.8 MiB | 已完成阶段；zstd 压缩估算约 1.7 MiB（约 25×） |
-| `logs/m1/22-scan-powerpoint.json` | 41.1 MiB | 同上 |
-| `logs/m1/21-scan-excel.json` | 37.8 MiB | 同上 |
-| `logs/m1/20-scan-word.tsv` / `22-*.tsv` / `21-*.tsv` | 32.5 / 32.1 / 30.3 MiB | zstd 压缩估算单个约 1.5 MiB |
-| `logs/15-build.txt`（M0 构建日志） | 11.6 MiB | 已提交到 Git（历史不可改写）；当前为未压缩文本 |
-| `logs/16-icu-data-build.txt`、`logs/17-install.txt` | 2.1 / 1.4 MiB | 同上 |
-| `logs/m2/02-build.txt`（M2 构建日志，进行中） | 审计时 3.7 MiB，持续增长 | 完成后再压缩（避免压缩活动日志） |
-| `logs/m1` 总计 | **218 MiB exclusive** | 其中大型 JSON/TSV 约 215 MiB，可通过 zstd 回收约 200 MiB |
-| `logs` 总计 | 239.54 MiB exclusive | 无其他大文件 |
+- `.git` apparent size: **1,851,489 B (1.77 MiB)**; `du -sh` = 2.4M.
+- `git count-objects -vH`: 185 loose objects, 0 packs, size 2.24 MiB, garbage 0.
+- All blobs in history: 153 blobs, 17,578,600 B (16.77 MiB); of those, **98 blobs
+  (16,746,301 B = 15.97 MiB, 95.3%) are under `logs/`**.
+- Local-only check: `git remote -v` is empty (no remotes), branches are linear
+  (`m0` -> `m1` -> `m2`); safe for a local history rewrite after backup.
 
-**Git 提交控制**：
-- `.gitignore` 已忽略 `upstream/`、`build/`、`opt/`、`.venv/`、`dprefix-m*`、`samples/`、`tests/bin*`、`logs/m1/*.json`、`logs/m1/*.tsv`；**Office 安装包、解包内容、构建产物均不在 Git 中**。
-- 当前项目仓库 `git count-objects -vH` 仅 2.08 MiB；M0 提交中已存在的 `logs/15-build.txt` 等历史文件不重写历史，保留。
-- 后续 M2 生成的大型扫描 JSON/TSV 仍应写入 `logs/m2/`，并沿用 ignore 规则（`logs/m2/*.json`、`logs/m2/*.tsv` 不提交），完成后可 zstd 压缩；报告及 TSV（`reports/`）保留文本以便评审。
+Top 20 blobs by size in project history:
 
-**未压缩保留原因**：本轮为审计优先，未删除/移动任何 M0/M1 文件；zstd 压缩可安全回收约 200 MiB（M1 大 JSON/TSV 压缩后约 10–30 MiB，`m2_diff.py` 可读取 `.json.zst` 或临时解压），待确认后执行，并同步更新报告路径引用。
+| # | Blob | Size (bytes) | Path |
+|---:|---|---:|---|
+| 1 | 4ccf5b15a01dafa4181d0a675b057c45864d3c0c | 12,158,338 | `logs/15-build.txt` |
+| 2 | dbe0f0484a1654a7ef491b6e860100a0765304cd | 2,235,220 | `logs/16-icu-data-build.txt` |
+| 3 | 5dd2bf42cef6ab239c2cbff381e3310cd6d43008 | 1,442,649 | `logs/17-install.txt` |
+| 4 | fb038d0817a8005e38da42bc95e9ab7a8b54945c | 108,191 | `logs/19-macho-scan-textedit.json` |
+| 5 | 43dc084674bad9be72fc7194682227d06e628bd0 | 106,954 | `reports/M1-MISSING-SYMBOLS.tsv` |
+| 6 | 6da11ccac54072bc8c70515dbbee77d5c9f87b56 | 106,229 | `logs/20-macho-scan-finder.json` |
+| 7 | c21aee7595b4a3e42ef0cace61b69398c0793d66 | 96,924 | `tools/macho_scan.py` |
+| 8 | b29f49a957f525499992b8cb80eb0dcc4af198a6 | 95,337 | `logs/m1/09-xar-toc.xml` |
+| 9 | 5c4f838f092cb5726dfabbd69d3c41e921188608 | 77,011 | `reports/M2-SYMBOL-DIFF.tsv` |
+| 10 | af82db6c7caf03ef1913ca19329c3e96cf53c9bd | 76,711 | `logs/19-macho-scan-textedit.tsv` |
+| 11 | 3e3b31551b9c5bba4fa4f9a37c4794b62432465e | 72,434 | `logs/20-macho-scan-finder.tsv` |
+| 12 | 7fe0424cb281d35738abf8beaadbc23cc50f1773 | 65,853 | `tools/__pycache__/macho_scan.cpython-314.pyc` |
+| 13 | eabdef008806934ae6df151afd1eb553d36d3f62 | 58,769 | `logs/13-cmake-configure.txt` |
+| 14 | a1e76ab5c1dd05ea97c4597cca8a6f7622f2a3b6 | 55,741 | `logs/m1/07-pkg-7z-list.txt` |
+| 15 | 7a5711ae24a29c2c5a0136677ed77e1562d73ec2 | 54,169 | `logs/08-build-instructions.html` |
+| 16 | 74272446ee906f450f4334e8400805ddf8420139 | 51,073 | `tools/macho_scan.py` |
+| 17 | 0bb3bdb671d25db5786480e4a98d28b406781c57 | 47,943 | `reports/M1-SHARED-GAPS.tsv` |
+| 18 | 8752498554ba55346dbf7d4fe9f102f42aa762e4 | 32,695 | `reports/M1-BLOCKERS.md` |
+| 19 | 9d228c9c511671778c4d1ebf4326412199434fd8 | 32,405 | `logs/07-clone-darling.txt` |
+| 20 | 9ae64031a2f260f5f325904835ceeaf0a6043c57 | 25,953 | `logs/08-build-instructions.txt` |
 
-## 5. 已删除但仍被进程占用的文件
+### 1.4 Duplicate Office copies / reflink audit
 
-- `lsof +L1` 检查：未发现项目目录（`/home/mf/MSOffice4Linux`、`build-m2`）相关的 deleted-open 文件。
-- 仅发现用户桌面会话的系统/桌面进程占用已删除的共享文件（例如 `ksecretd/kded6` 的 icon-theme.cache、`dbus-broker`/`kded6`/`plasmashell` 的 memfd 日志/pulseaudio 缓冲），不属于项目数据，按“不执行全局系统清理”要求未处理。
-- 正在进行的 `build-m2` 占用其自身构建文件，属正常活动文件，非已删除占用。
+`btrfs filesystem du -s --raw` on each Office copy:
 
-## 6. 构建策略与缓存（按补充约束）
+| Copy | Logical Total | Exclusive | Set shared | Inode / links (main executable) |
+|---|---:|---:|---:|---|
+| `samples/office2016/installed/Applications/Microsoft Word.app` | 2.219 GB | 0 | 1.749 GB | 4597867 / 1 |
+| `samples/office2016/raw/word/Microsoft Word.app` | 2.219 GB | 0 | 1.749 GB | 4515537 / 1 |
+| `dprefix-m1/Applications/Microsoft Word.app` | 2.219 GB | 0 | 1.749 GB | 4693932 / 1 |
+| `dprefix-m2-word/Applications/Microsoft Word.app` | 2.219 GB | 0 | 1.749 GB | 4844963 / 1 |
+| `samples/office2016/installed/Applications/Microsoft Excel.app` | 1.744 GB | 0 | 1.326 GB | 4620756 / 1 |
+| `dprefix-m2-excel/Applications/Microsoft Excel.app` | 1.744 GB | 0 | 1.326 GB | 4885024 / 1 |
+| `samples/office2016/installed/Applications/Microsoft PowerPoint.app` | 1.614 GB | 0 | 1.219 GB | 4632486 / 1 |
+| `dprefix-m2-powerpoint/Applications/Microsoft PowerPoint.app` | 1.614 GB | 0 | 1.219 GB | 4913270 / 1 |
 
-- **单一源码树**：`upstream/darling` 为唯一 Darling 源码树；后续只在 Git 分支/提交上切换，不再克隆新源码树。
-- **单一增量构建目录**：M2 完成并验证后，将 `build-m2` 作为后续里程碑唯一增量构建目录；不再为 M3/M4 创建新 build 目录。M0/M1 的 `build/` 保留到确认可回收为止（见 §7）。
-- **构建类型**：沿用 `RelWithDebInfo`（不是全量 Debug），与 M0/M1 一致；未使用 Debug 构建。
-- **编译器缓存**：当前系统无 ccache/sccache（`command -v ccache sccache` 为空），M2 构建未使用缓存。后续二选一选择 **ccache**（Arch 包可解到项目隔离 `upstream/third-party/toolroot`，不装系统），配置 `CCACHE_DIR=$HOME/MSOffice4Linux/.ccache`，`max_size = 5G`，并在 CMake 配置时使用 `-DCMAKE_C_COMPILER_LAUNCHER=ccache` / `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache`；缓存上限严格 5 GiB。当前 `build-m2` 已开始的全量编译无法中途切换（切缓存会导致重复编译），从下一轮/之后的增量构建起启用。
-- **JSC 构建并发限制**：已设置外部 WebKit/JSC 构建 `CMAKE_BUILD_PARALLEL_LEVEL=4`、外层 `ninja -j8`，控制峰值内存（避免 OOM）；日志 `logs/m2/02-build.txt` 保留。
+- All Office app copies have **Exclusive = 0** and identical Set shared physical sizes
+  per app; inode numbers differ and `links = 1`; `filefrag -v` on the Office binaries
+  reports extents flagged `shared` (not hardlinks). Conclusion: **all Office copies in
+  `dprefix-m1` and `dprefix-m2-*` are already reflink-shared** with
+  `samples/office2016/installed` (and `raw`); **no un-reflinked duplicate Office copies
+  were found**. Whole-prefix exclusive values (3.5–12.3 MB) are prefix metadata/system
+  state, not Office app data.
+- `dprefix-m2-excel` and `dprefix-m2-powerpoint` were created by `tests/run_m2.sh` using
+  `cp -a --reflink=always`; `dprefix-m2-word` and old `dprefix-m1` are likewise shared.
+  No re-copy is needed; old `dprefix-m1` will be removed as an old prefix.
 
-## 7. 可安全回收空间（待确认，本轮未执行删除）
+## 2. Cleanup actions (to be recorded after execution)
 
-| 项目 | 可回收量（约） | 安全依据 | 风险/前置条件 |
-|---|---:|---|---|
-| `build/`（M0/M1 构建目录） | **2.51 GiB** Btrfs 独占（`du` 2.83 GiB） | M0/M1 安装 `opt/darling`、源码树、Git 提交与报告均已保留；`build-m2` 后续作为唯一增量构建 | 若需对 M0/M1 做增量重编译/复跑构建需重建；需确认后再删 |
-| `logs/m1` 大 JSON/TSV zstd 压缩 | **约 200 MiB**（215 MiB → 约 10–30 MiB） | 已完成阶段日志；可恢复为原文本（解压） | 需保留/更新报告与工具对 `.json.zst` 的读取；确认后执行 |
-| `samples/office2016/xar/` 嵌套 `Payload` | **1.74 GiB** | 原始 `.pkg` 仍在（1.70 GiB）；可由 `bsdtar` 重新提取 xar | 若保留 xar 以便快速复核则不删；需确认；`raw/` 与 `installed/` 已保留 |
-| `samples/office2016/raw/` | 302.5 MiB 独占（3.01 GiB 总，2.06 GiB 与 installed CoW 共享） | 可由 xar 重建 | 删除后 `installed/` 仍可独立工作但失去从 raw 直接核对能力；仅回收 302 MiB；需确认 |
-| `logs/15-build.txt` 等已入 Git 的 M0 日志 | 15 MiB（压缩后约 1–2 MiB） | 已提交 Git 历史，保留压缩副本即可 | 改写历史禁止；仅工作区压缩需改报告路径；需确认 |
-| `dprefix-m0/`、`dprefix-m1/` | 几乎 0 独占（dprefix-m1 988 KiB；dprefix-m0 4 MiB） | CoW 与 `installed` 共享 | 保留 M0/M1 运行环境要求，不回收 |
-| `upstream/darling/.git` | 2.94 GiB 独占 | 完整历史所需 | 禁止改写 Git 历史；若未来允许 shallow 需另行评估，不在本轮回收 |
-| `build-m2/build.ninja` | 179 MiB（生成物） | 由 CMake 重新生成 | 活动构建中，不可删除；构建完成后保留以便增量 |
+Planned per instructions:
 
-**合计可安全回收（确认后）**：最大约 **4.4 GiB**（`build/` 2.51 + `xar` 1.74 + M1 日志压缩 0.2 + raw 0.3），其中不删除任何原始安装包/源码/历史。
-
-## 8. 预期峰值与预算对照
-
-估算基于当前状态（审计快照 26.27 GiB total / 15.35 GiB exclusive）与 M2 剩余步骤：
-
-| 项目 | 现状 | 预计 M2 完成时 | 备注 |
-|---|---:|---:|---|
-| `build-m2/` | 1.53 GiB（编译中） | **3.5–4.5 GiB** | JSC 外部构建产物（含 ExternalProject 构建目录）预计增加 1.5–3 GiB |
-| `opt/darling-m2/` | 未创建 | 约 0.55 GiB（Total），CoW 共享一部分 | 与 M0 相同组件 + JSC framework |
-| `dprefix-m2*` | 未创建 | < 20 MiB exclusive（app 副本用 reflink） | 3 应用副本逻辑 5.5 GiB，但共享 `installed/` 块，独占仅元数据/偏好 |
-| `logs/m2/` | 3.1 MiB（含构建日志） | < 200 MiB（未压缩）；压缩后 < 50 MiB | 扫描 JSON/TSV 按 M1 规模估算；完成后 zstd |
-| 项目总独占 | 15.35 GiB | **约 20–23 GiB** | 含 build-m2 增长，不删 M0/M1 |
-| 项目总逻辑/Total | 26.27 GiB | **约 31–35 GiB** | 仍低于常态目标 50 GiB |
-| 宿主可用 | 381 GiB | > 370 GiB | 远高于 100 GiB 下限 |
-
-- 常态目标 50 GiB：预计峰值 ~35 GiB，**满足**。
-- 预警阈值 65 GiB：**不接近**。
-- 临时编译预算 80 GiB：**不接近**。
-- 宿主剩余磁盘下限 100 GiB：当前 381 GiB，预计完成后 > 370 GiB，**满足**。
-- 若确认回收 `build/` 与压缩 M1 日志/删除 xar 副本，最终可降至约 24–27 GiB Total（exclusive 约 12–13 GiB）。
-
-## 9. 本轮审计结论与未执行项
-
-- 已执行全部要求的空间统计命令（`du -xhd1 .`、`du -xhd2 upstream/opt/samples/logs`、`git count-objects -vH`、`df -h .`、`btrfs filesystem du -s`、`lsof +L1`），原始输出保存于 `logs/m2/00-storage-audit.txt`。
-- 当前磁盘状态健康：项目 26.27 GiB Total / 15.35 GiB Exclusive；预算目标全部满足。
-- 已确认 Office 重复副本通过 Btrfs CoW 共享：`samples/installed`、`dprefix-m1`、`opt/darling` 的 exclusive 为 0/极小；后续 M2 复制将强制 `cp -a --reflink=always`。
-- **未删除任何已有 M0/M1 成果或原始数据**；未执行全局清理；未改写 Git 历史。可回收项见 §7，待确认后执行。
-- M2 构建继续使用 `build-m2`，后续按单一增量构建目录、ccache(≤5 GiB)、RelWithDebInfo、zstd 日志压缩策略执行。
+1. Remove old `build` and `opt/darling`, old `dprefix-m0` and `dprefix-m1` (+ workdirs);
+   keep `build-m2`, `opt/darling-m2`, `dprefix-m2`, M2 app prefixes, `samples/office2016`
+   and committed reports.
+2. Verify/reflink duplicate Office deployments in dprefix (audit shows already reflinked;
+   no data copy needed).
+3. zstd-compress large uncompressed text/JSON logs in `logs/m1` and M0 root logs
+   (`logs/m0` does not exist).
+4. Add `logs/` to `.gitignore`; run `git filter-repo --path logs/ --invert-paths` after
+   backup and `git gc --prune=now --aggressive` (project repo is local-only, no remotes).
+5. Tag `m0`/`m1`/`m2` and keep a single current development branch in project and
+   Darling repositories.
