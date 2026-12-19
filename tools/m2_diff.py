@@ -16,6 +16,10 @@ APPS = [("word", "20-scan-word"), ("excel", "21-scan-excel"), ("powerpoint", "22
 
 
 def load(path):
+    if not os.path.exists(path) and os.path.exists(path + ".zst"):
+        import subprocess
+        data = subprocess.check_output(["zstd", "-dc", path + ".zst"])
+        return json.loads(data)
     return json.load(open(path))
 
 
