@@ -6,6 +6,7 @@ opt/
 dprefix-m*/
 tests/bin/
 tests/bin-m2/
+tests/bin-m3/
 tests/fixtures/
 samples/
 __pycache__/
