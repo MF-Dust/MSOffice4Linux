@@ -198,8 +198,10 @@ Top 20 blobs by size in project history (before rewrite):
    - Removed 98 log blobs (16,746,301 B logical) from history; `git rev-list --objects
      --all | grep ' logs/'` returns 0.
    - `.git` size: **1,851,489 B (1.77 MiB) apparent / 2.4M disk -> 259,697 B (254 KiB)
-     apparent / 360K disk**; `git count-objects -vH`: 0 loose, 1 pack, 85 objects,
-     218.58 KiB pack size, garbage 0.
+     apparent / 360K disk** immediately after `filter-repo` + first gc; after the final
+     cleanup commit and second gc: **263,820 B (~258 KiB) apparent / 372K disk**,
+     `git count-objects -vH`: 0 loose, 1 pack, 91 objects, 222.06 KiB pack size,
+     garbage 0.
    - Old commit hashes were rewritten; mapping:
      - M0 `642bb84` -> `d61d7ff` (old log-only M0 final sanity commit `39f3fcb` became
        empty after removing `logs/` and was pruned)
@@ -255,7 +257,7 @@ Before/after comparison:
 | Project root `btrfs du` Exclusive | 19.16 GiB | 16.42 GiB | **-2.74 GiB** |
 | Project root `btrfs du` Set shared | 2.59 GiB | 2.40 GiB | -0.19 GiB |
 | `logs` btrfs Total | 246.4 MiB | 24.2 MiB | **-222.2 MiB** |
-| `.git` apparent size | 1.77 MiB | 254 KiB | **-1.52 MiB** |
+| `.git` apparent size | 1.77 MiB | ~258 KiB | **~-1.52 MiB** |
 
 Exact project root `btrfs filesystem du -s --raw .`:
 
@@ -279,7 +281,7 @@ Exact project root `btrfs filesystem du -s --raw .`:
 | samples | 11.56 GiB | 11.64 GiB | 3.73 GiB | 2.06 GiB | 37.9% | 22.7% |
 | logs | 0.02 GiB | 0.02 GiB | 0.02 GiB | 0.00 GiB | 0.1% | 0.1% |
 | upstream | 7.55 GiB | 7.48 GiB | 7.32 GiB | 0.07 GiB | 24.8% | 44.6% |
-| .git | 254 KiB | 244 KiB | 244 KiB | 0 | 0.0% | 0.0% |
+| .git | ~258 KiB | ~249 KiB | ~249 KiB | 0 | 0.0% | 0.0% |
 | .venv | 0.014 GiB | 0.015 GiB | 0.015 GiB | 0.00 GiB | 0.0% | 0.1% |
 | reports / tests / tools | < 1 MiB each | < 1 MiB | < 1 MiB | 0 | 0.0% | 0.0% |
 | **build 合计 (build-m2)** | **5.63 GiB** | **5.69 GiB** | **5.30 GiB** | **0.29 GiB** | **18.5%** | **32.3%** |
@@ -301,7 +303,7 @@ Exact project root `btrfs filesystem du -s --raw .`:
 - Remaining dprefix Office copies: Word/Excel/PowerPoint app directories all
   `Exclusive = 0` (reflink shared); no un-reflinked duplicate.
 - `zstd -t` on all 63 `.zst` logs: PASS.
-- Project repo: history has no `logs/` blobs, `.git` 254 KiB apparent, single branch
+- Project repo: history has no `logs/` blobs, `.git` ~258 KiB apparent, single branch
   `m2`; tags `m0`, `m1`, `m2`.
 - Darling repo: single local branch `darlingoffice/m2`; tags `m0`, `m1`, `m2`.
 - Rollback safety backup retained outside project:
