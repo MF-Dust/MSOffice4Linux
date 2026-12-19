@@ -6,11 +6,11 @@
 
 | Commit | Description |
 |---|---|
-| `5886397` | Add storage audit for M2 with Btrfs CoW analysis and space budget (existing M2 baseline) |
-| `c7f3a1c` | M2: add JSC/framework verification tests, symbol diff tool and regression driver |
-| M2 reports commit | M2 reports and `reports/M2-SYMBOL-DIFF.tsv` |
+| `d533609` | Add storage audit for M2 with Btrfs CoW analysis and space budget (rewritten from pre-filter-repo `5886397`) |
+| `32bd68e` | M2: add JSC/framework verification tests, symbol diff tool and regression driver (rewritten from `c7f3a1c`) |
+| `c8b4700` | M2 reports and `reports/M2-SYMBOL-DIFF.tsv` (rewritten from `d07fbf4`) |
 
-Project tests/tools added by `c7f3a1c`:
+Project tests/tools added by `32bd68e`:
 
 - `tools/m2_jsc_verify.py` — framework structure, Mach-O arch/install_name, exports,
   Office JS symbols, recursive dependency closure

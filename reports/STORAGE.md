@@ -42,7 +42,7 @@ Note: `btrfs filesystem du` "Total" is logical size, while Exclusive/Set shared 
 physical allocated extents. The `.workdir/private/work` paths are root-only and are not
 accessible as the normal user; their visible entries are 0 bytes.
 
-### 1.2 Top-level directories and share
+### 1.2 Top-level directories and share (before)
 
 Percentages are relative to the logical sum (36.01 GiB) and the exclusive physical sum
 (19.16 GiB).
@@ -77,14 +77,14 @@ Breakdown notes:
   total / 5.30 GiB exclusive. `build-m2` is the single retained incremental build tree.
 - **opt**: `opt/darling` (old M0/M1) = 0.47 GiB logical, 0 exclusive / 0.25 GiB shared;
   `opt/darling-m2` (current) = 0.52 GiB logical, 0 exclusive / 0.34 GiB shared. Both
-  installs are reflink-shared with their build outputs (filefrag shows `shared` extents),
+  installs are reflink-shared with their build outputs (`filefrag` shows `shared` extents),
   so deleting old `opt/darling` together with old `build` releases the physical extents.
 - **dprefix**: logical total 7.25 GiB but only 0.03 GiB exclusive physical because all
   Office app deployments are reflink-shared with `samples/office2016/installed` and each
   other. Old `dprefix-m0` (4.2 MiB) and `dprefix-m1` (2.07 GiB logical, 1 MiB exclusive)
   are M0/M1 leftovers; M2 prefixes are `dprefix-m2`, `dprefix-m2-word`,
   `dprefix-m2-excel`, `dprefix-m2-powerpoint`.
-- **samples**: original `samples/office2016` must be kept:
+- **samples**: original `samples/office2016` is kept:
   - `installed`: 5.16 GiB logical, 0 exclusive, 2.06 GiB shared (reflinked from raw and
     used as reflink source for dprefix app copies)
   - `raw`: 2.97 GiB logical, 0.30 GiB exclusive, 2.06 GiB shared
@@ -99,16 +99,16 @@ Breakdown notes:
 - **upstream**: 7.48 GiB total / 7.32 GiB exclusive; contains Darling source, WebKit
   source and submodules required for `build-m2`; not removed in this cleanup.
 
-### 1.3 Project `.git` and top-20 historical objects
+### 1.3 Project `.git` and top-20 historical objects (before)
 
 - `.git` apparent size: **1,851,489 B (1.77 MiB)**; `du -sh` = 2.4M.
 - `git count-objects -vH`: 185 loose objects, 0 packs, size 2.24 MiB, garbage 0.
 - All blobs in history: 153 blobs, 17,578,600 B (16.77 MiB); of those, **98 blobs
-  (16,746,301 B = 15.97 MiB, 95.3%) are under `logs/`**.
-- Local-only check: `git remote -v` is empty (no remotes), branches are linear
+  (16,746,301 B = 15.97 MiB, 95.3%) were under `logs/`**.
+- Local-only check: `git remote -v` was empty (no remotes), branches were linear
   (`m0` -> `m1` -> `m2`); safe for a local history rewrite after backup.
 
-Top 20 blobs by size in project history:
+Top 20 blobs by size in project history (before rewrite):
 
 | # | Blob | Size (bytes) | Path |
 |---:|---|---:|---|
@@ -133,7 +133,7 @@ Top 20 blobs by size in project history:
 | 19 | 9d228c9c511671778c4d1ebf4326412199434fd8 | 32,405 | `logs/07-clone-darling.txt` |
 | 20 | 9ae64031a2f260f5f325904835ceeaf0a6043c57 | 25,953 | `logs/08-build-instructions.txt` |
 
-### 1.4 Duplicate Office copies / reflink audit
+### 1.4 Duplicate Office copies / reflink audit (before)
 
 `btrfs filesystem du -s --raw` on each Office copy:
 
@@ -151,26 +151,160 @@ Top 20 blobs by size in project history:
 - All Office app copies have **Exclusive = 0** and identical Set shared physical sizes
   per app; inode numbers differ and `links = 1`; `filefrag -v` on the Office binaries
   reports extents flagged `shared` (not hardlinks). Conclusion: **all Office copies in
-  `dprefix-m1` and `dprefix-m2-*` are already reflink-shared** with
+  `dprefix-m1` and `dprefix-m2-*` were already reflink-shared** with
   `samples/office2016/installed` (and `raw`); **no un-reflinked duplicate Office copies
   were found**. Whole-prefix exclusive values (3.5–12.3 MB) are prefix metadata/system
   state, not Office app data.
 - `dprefix-m2-excel` and `dprefix-m2-powerpoint` were created by `tests/run_m2.sh` using
   `cp -a --reflink=always`; `dprefix-m2-word` and old `dprefix-m1` are likewise shared.
-  No re-copy is needed; old `dprefix-m1` will be removed as an old prefix.
+  No re-copy was needed; old `dprefix-m1` was removed as an old prefix.
 
-## 2. Cleanup actions (to be recorded after execution)
+## 2. Cleanup executed
 
-Planned per instructions:
+### 2.1 Actions performed
 
-1. Remove old `build` and `opt/darling`, old `dprefix-m0` and `dprefix-m1` (+ workdirs);
-   keep `build-m2`, `opt/darling-m2`, `dprefix-m2`, M2 app prefixes, `samples/office2016`
-   and committed reports.
-2. Verify/reflink duplicate Office deployments in dprefix (audit shows already reflinked;
-   no data copy needed).
-3. zstd-compress large uncompressed text/JSON logs in `logs/m1` and M0 root logs
-   (`logs/m0` does not exist).
-4. Add `logs/` to `.gitignore`; run `git filter-repo --path logs/ --invert-paths` after
-   backup and `git gc --prune=now --aggressive` (project repo is local-only, no remotes).
-5. Tag `m0`/`m1`/`m2` and keep a single current development branch in project and
-   Darling repositories.
+1. **Removed stale M0/M1 build, install and prefixes**:
+   - `rm -rf build opt/darling dprefix-m0 dprefix-m1 dprefix-m0.workdir dprefix-m1.workdir`
+   - Stopped the leftover M0 `darlingserver` process before removal.
+   - Kept: `build-m2`, `opt/darling-m2`, `dprefix-m2`, `dprefix-m2-word`,
+     `dprefix-m2-excel`, `dprefix-m2-powerpoint`, `samples/office2016`, and all
+     committed reports.
+2. **Reflink duplicate Office deployments**: audit showed all dprefix Office app copies
+   already had `Exclusive = 0` and shared extents; no un-reflinked copy existed, so no
+   data copy was required. After removing `dprefix-m1`, the remaining M2 app copies were
+   re-verified: Word/Excel/PowerPoint app directories still report `Exclusive = 0` and
+   Set shared 1.749 / 1.326 / 1.219 GB respectively.
+3. **Compressed large logs with zstd**:
+   - `logs/m0` does not exist; M0 logs are directly under `logs/`. Compressed large
+     root M0 logs and `logs/m1` JSON/TSV scans >100 KB with `zstd -q -T0 --rm`.
+   - 16 large files compressed (root: `15-build.txt`, `16-icu-data-build.txt`,
+     `17-install.txt`, `19-macho-scan-textedit.json`, `20-macho-scan-finder.json`;
+     `logs/m1`: Word/Excel/PowerPoint scan JSON + TSV + libs TSV, postinstall copy-map
+     JSON, 50-m1-analysis JSON).
+   - `logs/m2` was already zstd-compressed in M2. All 63 `.zst` files pass `zstd -t`.
+   - `logs` total: **258,314,240 B (246.4 MiB) -> 25,362,432 B (24.2 MiB)**,
+     saving **232,951,808 B (222.2 MiB)**:
+     - `logs/m1`: 227,622,912 -> 9,940,992 B
+     - `logs/m2`: 14,217,216 -> 14,217,216 B (already compressed)
+     - root M0 logs: ~16.5 MiB -> ~1.2 MiB
+4. **Git history cleanup**:
+   - Added `logs/` to `.gitignore`.
+   - Project repo had no remotes (local-only), linear `m0 -> m1 -> m2` history; backed up
+     `.git` and logs to `/home/mf/MSOffice4Linux-slim-backup/` (`project-pre-filter-repo.bundle`
+     1.2 MB, `project-git-dir-pre.tar.gz` 1.7 MB).
+   - Ran `git filter-repo --force --path logs/ --invert-paths` using official
+     `git-filter-repo` script (31ebad4c8fb3), then
+     `git gc --prune=now --aggressive`.
+   - Removed 98 log blobs (16,746,301 B logical) from history; `git rev-list --objects
+     --all | grep ' logs/'` returns 0.
+   - `.git` size: **1,851,489 B (1.77 MiB) apparent / 2.4M disk -> 259,697 B (254 KiB)
+     apparent / 360K disk**; `git count-objects -vH`: 0 loose, 1 pack, 85 objects,
+     218.58 KiB pack size, garbage 0.
+   - Old commit hashes were rewritten; mapping:
+     - M0 `642bb84` -> `d61d7ff` (old log-only M0 final sanity commit `39f3fcb` became
+       empty after removing `logs/` and was pruned)
+     - M1 `5cf3c68` -> `aec8016`
+     - M2 storage audit `5886397` -> `d533609`
+     - M2 tests/tools `c7f3a1c` -> `32bd68e`
+     - M2 reports `d07fbf4` -> `c8b4700`
+     - Storage baseline audit `ce03b69` -> `7e48e19`
+   - Updated `reports/M2-PATCHES.md` project commit references to the rewritten hashes.
+5. **Branch/tag consolidation**:
+   - Project repo:
+     - Tags: `m0` -> `d61d7ff`, `m1` -> `aec8016`, `m2` -> `c8b4700`
+     - Deleted local branches `m0`, `m1`; kept single current development branch `m2`
+       (cleanup commit on top of `m2`; tag `m2` marks the M2 milestone commit `c8b4700`).
+   - Darling repo (`upstream/darling`):
+     - Tags: `m0` -> `9d3e7fc33`, `m1` -> `9d3e7fc33` (M0/M1 used the same baseline),
+       `m2` -> `5cb242cf7`
+     - Deleted local branches `darlingoffice/m0`, `darlingoffice/m1`, `master`; kept
+       single current development branch `darlingoffice/m2`. (`origin/master` remote
+       tracking ref remains; no history rewrite in Darling.)
+
+### 2.2 Filesystem after cleanup
+
+`df -h /home`:
+
+```
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/sda2       477G   91G  385G  19% /home
+```
+
+`btrfs filesystem usage -h /home`:
+
+```
+Device size:      476.44GiB
+Device allocated: 153.02GiB
+Device unallocated: 323.41GiB
+Used:              89.78GiB
+Free (estimated): 384.40GiB (min: 222.69GiB)
+Data,single: Size 147.01GiB, Used 86.02GiB (58.51%)
+Metadata,DUP: Size 3.00GiB, Used 1.88GiB (62.59%)
+```
+
+Before/after comparison:
+
+| Metric | Before | After | Delta |
+|---|---:|---:|---:|
+| `df -h` Used | 92G | 91G | -1G (rounded) |
+| `df -h` Avail | 384G | 385G | +1G (rounded) |
+| `btrfs usage` Used | 90.79 GiB | 89.78 GiB | -1.01 GiB |
+| Data Used | 86.89 GiB | 86.02 GiB | -0.87 GiB |
+| Metadata Used | 1.95 GiB | 1.88 GiB | -0.07 GiB |
+| Project root `btrfs du` Total | 36.19 GiB | 30.59 GiB | **-5.60 GiB** |
+| Project root `btrfs du` Exclusive | 19.16 GiB | 16.42 GiB | **-2.74 GiB** |
+| Project root `btrfs du` Set shared | 2.59 GiB | 2.40 GiB | -0.19 GiB |
+| `logs` btrfs Total | 246.4 MiB | 24.2 MiB | **-222.2 MiB** |
+| `.git` apparent size | 1.77 MiB | 254 KiB | **-1.52 MiB** |
+
+Exact project root `btrfs filesystem du -s --raw .`:
+
+- Before: Total `38,859,997,184` (36.19 GiB), Exclusive `20,572,983,296` (19.16 GiB),
+  Set shared `2,782,453,760` (2.59 GiB)
+- After: Total `32,846,950,400` (30.59 GiB), Exclusive `17,633,902,592` (16.42 GiB),
+  Set shared `2,581,499,904` (2.40 GiB)
+- Delta: Total `-6,013,046,784` (-5.60 GiB), Exclusive `-2,939,080,704` (-2.74 GiB),
+  Set shared `-200,953,856` (-0.19 GiB).
+
+### 2.3 Top-level directories after cleanup
+
+| Directory / group | Logical (apparent) | btrfs Total | Exclusive physical | Set shared physical | Logical share | Exclusive share |
+|---|---:|---:|---:|---:|---:|---:|
+| build-m2 | 5.63 GiB | 5.69 GiB | 5.30 GiB | 0.29 GiB | 18.5% | 32.3% |
+| dprefix-m2 | 0.00 GiB | 0.00 GiB | 0.00 GiB | 0.00 GiB | 0.0% | 0.0% |
+| dprefix-m2-word | 2.07 GiB | 2.08 GiB | 0.01 GiB | 1.63 GiB | 6.8% | 0.1% |
+| dprefix-m2-excel | 1.61 GiB | 1.63 GiB | 0.00 GiB | 1.24 GiB | 5.3% | 0.0% |
+| dprefix-m2-powerpoint | 1.51 GiB | 1.52 GiB | 0.01 GiB | 1.14 GiB | 4.9% | 0.1% |
+| opt (darling-m2 only) | 0.52 GiB | 0.51 GiB | 0.00 GiB | 0.34 GiB | 1.7% | 0.0% |
+| samples | 11.56 GiB | 11.64 GiB | 3.73 GiB | 2.06 GiB | 37.9% | 22.7% |
+| logs | 0.02 GiB | 0.02 GiB | 0.02 GiB | 0.00 GiB | 0.1% | 0.1% |
+| upstream | 7.55 GiB | 7.48 GiB | 7.32 GiB | 0.07 GiB | 24.8% | 44.6% |
+| .git | 254 KiB | 244 KiB | 244 KiB | 0 | 0.0% | 0.0% |
+| .venv | 0.014 GiB | 0.015 GiB | 0.015 GiB | 0.00 GiB | 0.0% | 0.1% |
+| reports / tests / tools | < 1 MiB each | < 1 MiB | < 1 MiB | 0 | 0.0% | 0.0% |
+| **build 合计 (build-m2)** | **5.63 GiB** | **5.69 GiB** | **5.30 GiB** | **0.29 GiB** | **18.5%** | **32.3%** |
+| **dprefix 合计** | **5.19 GiB** | **5.23 GiB** | **0.03 GiB** | **4.00 GiB** | **17.0%** | **0.2%** |
+| **opt 合计** | **0.52 GiB** | **0.51 GiB** | **0.00 GiB** | **0.34 GiB** | **1.7%** | **0.0%** |
+| **samples 合计** | **11.56 GiB** | **11.64 GiB** | **3.73 GiB** | **2.06 GiB** | **37.9%** | **22.7%** |
+| **logs 合计** | **0.02 GiB** | **0.02 GiB** | **0.02 GiB** | **0.00 GiB** | **0.1%** | **0.1%** |
+| **upstream 合计** | **7.55 GiB** | **7.48 GiB** | **7.32 GiB** | **0.07 GiB** | **24.8%** | **44.6%** |
+
+### 2.4 Verification
+
+- Old paths removed: `build`, `opt/darling`, `dprefix-m0`, `dprefix-m1`.
+- Retained artifacts present: `build-m2`, `opt/darling-m2`, `dprefix-m2*`,
+  `samples/office2016`, committed reports.
+- `tools/m2_jsc_verify.py`: JSC x86_64, install_name correct, exports 22521,
+  closure 22521, Office JS symbols 57/57 present, missing `[]`, recursive deps 81
+  unresolved `[]`.
+- Guest smoke test: `tests/bin-m2/hello` -> `HELLO_MACHO_OK`.
+- Remaining dprefix Office copies: Word/Excel/PowerPoint app directories all
+  `Exclusive = 0` (reflink shared); no un-reflinked duplicate.
+- `zstd -t` on all 63 `.zst` logs: PASS.
+- Project repo: history has no `logs/` blobs, `.git` 254 KiB apparent, single branch
+  `m2`; tags `m0`, `m1`, `m2`.
+- Darling repo: single local branch `darlingoffice/m2`; tags `m0`, `m1`, `m2`.
+- Rollback safety backup retained outside project:
+  `/home/mf/MSOffice4Linux-slim-backup/project-pre-filter-repo.bundle` and
+  `project-git-dir-pre.tar.gz` (~2.9 MB); raw logs backup was removed after compressed
+  logs passed integrity checks.

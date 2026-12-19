@@ -12,13 +12,8 @@ __pycache__/
 *.pyc
 .ovltest/
 
-# Logs are kept for M0 evidence; see reports/ and logs/. Uncomment to exclude from git.
-# logs/
-# Large M1 generated scan artifacts stay in the workspace but are not committed:
-logs/m1/*.json
-logs/m1/*.tsv
-logs/m2/*.json
-logs/m2/*.tsv
+# Logs are workspace evidence only (see reports/STORAGE.md); large logs are zstd-compressed.
+logs/
 
 # Editor / OS noise
 *.swp
