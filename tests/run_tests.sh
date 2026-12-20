@@ -183,6 +183,7 @@ run_warm_tests() {
     compile_if_needed fontconfig_mt_test "$ROOT/tests/m5/fontconfig_mt_test.m" -g -framework AppKit -framework CoreText -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed xim_text_input_test "$ROOT/tests/m6/xim_text_input_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed webkit_smoke_test "$ROOT/tests/m6/webkit_smoke_test.m" -g -framework AppKit -framework WebKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed webkit_delegate_queue_test "$ROOT/tests/m7/webkit_delegate_queue_test.m" -g -framework AppKit -framework QuartzCore -framework WebKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -249,6 +250,7 @@ run_one m5_cfcalendar_mt "$GBIN/cfcalendar_mt_test"
 run_one m5_fontconfig_mt "$GBIN/fontconfig_mt_test"
 run_one m6_xim_text_input "$GBIN/xim_text_input_test"
 run_one m6_webkit_smoke "$GBIN/webkit_smoke_test"
+run_one m7_webkit_delegate_queue "$GBIN/webkit_delegate_queue_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do

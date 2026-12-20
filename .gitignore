@@ -13,6 +13,7 @@ tests/bin-m4/
 tests/bin-m4_5/
 tests/bin-m5/
 tests/bin-m6/
+tests/bin-m7/
 tests/fixtures/
 samples/
 __pycache__/
