@@ -189,18 +189,38 @@ static int collect_frames(void **frames, int max_frames, ucontext_t *uc)
 #if defined(__x86_64__)
         uintptr_t rip = (uintptr_t)uc->uc_mcontext->__ss.__rip;
         uintptr_t rbp = (uintptr_t)uc->uc_mcontext->__ss.__rbp;
+        uintptr_t rsp = (uintptr_t)uc->uc_mcontext->__ss.__rsp;
         if (rip != 0 && count < max_frames)
             frames[count++] = (void *)rip;
-        /* Walk frame pointers as a best-effort fallback; the captured RBP/RSP are
-           also emitted verbatim in the register section.  Guard reads with the
-           kernel-provided stack bounds when possible. */
+        /* Walk frame pointers, but only inside the faulting thread's own stack: the
+           captured RBP belongs to the crashed code, and that code may have crashed
+           precisely because it is not a valid frame chain (Office passes a small
+           integer, 0x8, in RBP).  Reading fp[0]/fp[1] from such a value faults
+           inside the handler and loses the real report, so every candidate frame
+           must lie in [stack_low, stack_high) first.  The stack bounds come from
+           pthread_get_stackaddr_np/pthread_get_stacksize_np for the current thread,
+           and the walk never goes above the interrupted RSP. */
+        uintptr_t stack_high = (uintptr_t) pthread_get_stackaddr_np(pthread_self());
+        uintptr_t stack_low = stack_high - (uintptr_t) pthread_get_stacksize_np(pthread_self());
+        if (rsp != 0) {
+            /* The handler runs on the alternate stack; the interrupted stack is the
+               thread's own stack, which the bounds above describe. */
+            if (rsp < stack_low || rsp > stack_high) {
+                /* Not the thread's stack (a signal taken on the altstack already, or a
+                   different stack): skip the walk rather than guess. */
+                rbp = 0;
+            }
+        }
         for (int i = 0; i < max_frames - 1 && rbp != 0; i++) {
             if ((rbp & 7u) != 0)
+                break;
+            /* Both words the walk reads must be inside the stack. */
+            if (rbp < stack_low || rbp + 16 > stack_high)
                 break;
             uintptr_t *fp = (uintptr_t *)rbp;
             uintptr_t next_rbp = fp[0];
             uintptr_t ret = fp[1];
-            if (ret < 0x1000 || next_rbp <= rbp)
+            if (ret < 0x1000 || next_rbp <= rbp || next_rbp > stack_high)
                 break;
             frames[count++] = (void *)ret;
             rbp = next_rbp;
@@ -454,6 +474,13 @@ __attribute__((constructor)) static void m3_crash_harness_init(void)
     sigaction(SIGABRT, &sa, NULL);
     sigaction(SIGILL, &sa, NULL);
     sigaction(SIGFPE, &sa, NULL);
+    /* SIGTRAP is only reported on request: AppKit and Office use int3 as their own
+       abort path (NSUnimplementedFunction, Merp's exception handler), and taking it
+       over changes how those processes die.  M3_CATCH_TRAP=1 enables it for the
+       debugging sessions that need the trap's backtrace. */
+    const char *catchTrap = getenv("M3_CATCH_TRAP");
+    if (catchTrap != NULL && catchTrap[0] == '1')
+        sigaction(SIGTRAP, &sa, NULL);
 
     NSSetUncaughtExceptionHandler(objc_uncaught_exception_handler);
     std::set_terminate(cpp_terminate_handler);

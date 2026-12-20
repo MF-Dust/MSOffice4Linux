@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# M4: open a locally built .docx with Word and record what happens.
+# Reported as evidence; a failure here is the M4 document-opening result.
+set -uo pipefail
+ROOT=/home/mf/MSOffice4Linux
+export DARLING_ROOT=$ROOT/opt/darling-m2/libexec/darling
+export PATH=$ROOT/opt/darling-m2/bin:$PATH
+export DARLING_ROOTLESS=1 DARLING_DISABLE_PTRAUTH=1
+export DPREFIX=$ROOT/dprefix-m4 DISPLAY=:98 DARLING_APPKIT_BACKEND=x11
+LOGS=$ROOT/logs/m4
+RESULT=${M4_DOC_RESULT:-$LOGS/doc-open-result.tsv}
+echo "== document opening (local .docx sample) =="
+timeout -s KILL 20 darling shutdown >/dev/null 2>&1 || true
+for p in $(pgrep -f '^Xvfb :98 ' 2>/dev/null); do kill "$p" 2>/dev/null || true; done
+sleep 0.5
+Xvfb :98 -screen 0 1280x800x24 -nolisten tcp > "$LOGS/regress-xvfb.txt" 2>&1 &
+XVFB_PID=$!
+trap 'kill $XVFB_PID 2>/dev/null || true; timeout -s KILL 10 darling shutdown >/dev/null 2>&1 || true' EXIT
+sleep 1
+
+rm -f "$LOGS/doc-open-crash.log" "$LOGS/doc-open-run.txt" "$LOGS/doc-open.png"
+(timeout -s KILL 40 darling shell env DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+    DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$ROOT/tests/bin-m3/libm3crash.dylib \
+    M3_CRASH_OUT=/Volumes/SystemRoot$LOGS/doc-open-crash.log \
+    "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word" \
+    "/Volumes/SystemRoot$ROOT/samples/m4/sample.docx" </dev/null > "$LOGS/doc-open-run.txt" 2>&1) &
+DOC_PID=$!
+doc_window=0
+for i in $(seq 1 20); do
+    python3 "$ROOT/tools/x11_list_windows.py" :98 > "$LOGS/doc-open-windows.txt" 2>&1
+    if grep -q 'map_state=2' "$LOGS/doc-open-windows.txt"; then doc_window=1; break; fi
+    sleep 1
+done
+if [ $doc_window -eq 1 ]; then
+    ffmpeg -hide_banner -loglevel error -f x11grab -video_size 1280x800 -i :98 -frames:v 1 \
+        -y "$LOGS/doc-open.png" > /dev/null 2>&1 || true
+fi
+wait $DOC_PID 2>/dev/null
+doc_crashed=0
+if [ -f "$LOGS/doc-open-crash.log" ] && grep -qE '^=== (CRASH_SIGNAL|UNCAUGHT_OBJECTIVE_C_EXCEPTION|CXX_TERMINATE) ===' "$LOGS/doc-open-crash.log"; then
+    doc_crashed=1
+fi
+# Opening a document is the M4 goal; it is reported, not required to pass yet.
+if [ $doc_window -eq 1 ] && [ $doc_crashed -eq 0 ]; then
+    printf 'doc_open_word\tPASS\twindow=1 crash=0 screenshot=%s\n' "$LOGS/doc-open.png" >> "$RESULT"
+else
+    printf 'doc_open_word\tFAIL\twindow=%s crash=%s log=%s\n' "$doc_window" "$doc_crashed" "$LOGS/doc-open-run.txt" >> "$RESULT"
+fi
+timeout -s KILL 20 darling shutdown >/dev/null 2>&1 || true
+
