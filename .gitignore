@@ -5,11 +5,13 @@ opt/
 .venv/
 dprefix-m*/
 dprefix-slim/
+dprefix-*.workdir/
 tests/bin/
 tests/bin-m2/
 tests/bin-m3/
 tests/bin-m4/
 tests/bin-m4_5/
+tests/bin-m5/
 tests/fixtures/
 samples/
 __pycache__/

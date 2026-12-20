@@ -1,0 +1,471 @@
+#!/usr/bin/env bash
+# Unified flat high-speed regression runner for DarlingOffice (M0 through M5).
+#
+# Modes:
+#   --fast  (default) Warm-container M0-M5 guest tests + loginkeychain + hostcerts
+#                     + 3-app fast startup smoke (target: < 60s wall clock)
+#   --full            --fast + Mach-O static scans + M1/M2 diff + opt/darling-slim smoke
+#   --soak            Word 10x open .docx + PowerPoint 10x launch stress test
+#
+# Optional flags:
+#   --rebuild         Force recompiling guest test binaries even if up to date
+set -uo pipefail
+
+MODE=fast
+REBUILD=0
+for arg in "$@"; do
+    case "$arg" in
+        --fast) MODE=fast ;;
+        --full) MODE=full ;;
+        --soak) MODE=soak ;;
+        --rebuild) REBUILD=1 ;;
+        -h|--help)
+            sed -n '2,12p' "$0"
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $arg" >&2
+            exit 2
+            ;;
+    esac
+done
+
+ROOT=/home/mf/MSOffice4Linux
+export DARLING_SRC=$ROOT/upstream/darling
+export DARLING_BUILD=$ROOT/build-m2
+export DARLING_ROOT=$ROOT/opt/darling-m2/libexec/darling
+export PATH=$ROOT/opt/darling-m2/bin:$ROOT/upstream/third-party/bin:$PATH
+export DARLING_ROOTLESS=1
+export DARLING_DISABLE_PTRAUTH=1
+export GUEST_CC=$ROOT/upstream/darling-skills/darling-guest-testing/scripts/guest-cc.sh
+export PKG_CONFIG_PATH=$ROOT/upstream/third-party/pkgconfig
+export DISPLAY=:98
+export DARLING_APPKIT_BACKEND=x11
+
+PREFIX=$ROOT/dprefix-m5
+export DPREFIX=$PREFIX
+SLIM_ROOT=$ROOT/opt/darling-slim
+SLIM_PREFIX=$ROOT/dprefix-slim
+SAMPLES=$ROOT/samples/m5
+BIN=$ROOT/tests/bin-m5
+LOGS=$ROOT/logs/m5/$MODE
+mkdir -p "$BIN" "$LOGS"
+
+SUMMARY=$LOGS/run-summary.tsv
+printf 'test\tstatus\tdetail\n' > "$SUMMARY"
+FAILS=0
+T0=$(date +%s.%N)
+
+note() {
+    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$SUMMARY"
+    printf '[%s] %s: %s\n' "$1" "$2" "$3"
+    [ "$2" = FAIL ] && FAILS=$((FAILS + 1))
+}
+
+elapsed() {
+    python3 -c "import time; print(f'{time.time() - float($T0):.1f}s')"
+}
+
+# Wait until X11 maps a window matching optional regex (high-frequency 0.2s poll).
+# Usage: wait_for_window <pid> <max_seconds> <win_log> [title_regex]
+wait_for_window() {
+    local pid=$1 max_s=$2 wlog=$3 regex=${4:-}
+    local start_ns now_ns max_ns
+    start_ns=$(date +%s%N)
+    max_ns=$((max_s * 1000000000))
+    while true; do
+        python3 "$ROOT/tools/x11_list_windows.py" :98 > "$wlog" 2>&1 || true
+        if [ -n "$regex" ]; then
+            if grep -q 'map_state=2' "$wlog" && grep -qE "$regex" "$wlog"; then
+                return 0
+            fi
+        else
+            if grep -q 'map_state=2' "$wlog"; then
+                return 0
+            fi
+        fi
+        if ! kill -0 "$pid" 2>/dev/null; then
+            return 2
+        fi
+        now_ns=$(date +%s%N)
+        if [ $((now_ns - start_ns)) -ge $max_ns ]; then
+            return 1
+        fi
+        sleep 0.2
+    done
+}
+
+# Gracefully/fast kill a process tree started in our background subshell.
+stop_proc() {
+    local pid=$1
+    pkill -KILL -P "$pid" 2>/dev/null || true
+    kill -KILL "$pid" 2>/dev/null || true
+    wait "$pid" 2>/dev/null || true
+}
+
+# Terminate a specific guest Office app inside the current Darling container
+# without tearing down the warm container, and wait for its X11 windows to clear.
+stop_guest_app() {
+    local app=$1 pid=$2 doc=${3:-}
+    timeout -s KILL 8 darling shell /usr/bin/killall -9 "$app" </dev/null >/dev/null 2>&1 || true
+    stop_proc "$pid"
+    local i wtmp="$LOGS/.clear-win.txt"
+    for i in $(seq 1 15); do
+        python3 "$ROOT/tools/x11_list_windows.py" :98 > "$wtmp" 2>&1 || true
+        if ! grep -q 'map_state=2' "$wtmp"; then
+            break
+        fi
+        sleep 0.1
+    done
+    rm -f "$wtmp"
+    if [ -n "$doc" ]; then
+        rm -f "$(dirname "$doc")/~\$$(basename "$doc")" 2>/dev/null || true
+    fi
+}
+
+ensure_xvfb() {
+    for p in $(pgrep -f '^Xvfb :98 ' 2>/dev/null || true); do kill "$p" 2>/dev/null || true; done
+    Xvfb :98 -screen 0 1280x800x24 -nolisten tcp > "$LOGS/xvfb.txt" 2>&1 &
+    XVFB_PID=$!
+    trap 'kill $XVFB_PID 2>/dev/null || true; timeout -s KILL 10 darling shutdown >/dev/null 2>&1 || true' EXIT
+    sleep 0.6
+}
+
+# Compile a guest binary only if missing, --rebuild, or source is newer than binary.
+compile_if_needed() {
+    local name=$1 src=$2; shift 2
+    local out=$BIN/$name
+    if [ $REBUILD -eq 0 ] && [ -x "$out" ] && [ "$out" -nt "$src" ]; then
+        return 0
+    fi
+    "$GUEST_CC" -o "$out" "$src" "$@" > "$LOGS/compile-$name.txt" 2>&1
+    local rc=$?
+    if [ $rc -ne 0 ]; then
+        note "compile_$name" FAIL "rc=$rc log=$LOGS/compile-$name.txt"
+        tail -10 "$LOGS/compile-$name.txt"
+    fi
+    return $rc
+}
+
+run_warm_tests() {
+    echo "== Compile M0-M5 guest tests (incremental, parallel) =="
+    local t_comp=$(date +%s.%N)
+    local pids=()
+    compile_if_needed hello "$ROOT/tests/guest/hello.c" -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed foundation "$ROOT/tests/guest/foundation_test.m" -framework Foundation -fobjc-arc -fblocks -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed objc_runtime_test "$ROOT/tests/guest/objc_runtime_test.m" -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed appkit_window_test "$ROOT/tests/guest/appkit_window_test.m" -framework AppKit -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed framework_smoke "$ROOT/tests/guest/framework_smoke.m" -framework Foundation -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework QuartzCore -framework Security -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed jsc_test "$ROOT/tests/guest/jsc_test.c" -framework JavaScriptCore -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed coretext_font_names_test "$ROOT/tests/guest/coretext_font_names_test.m" -framework CoreText -framework CoreFoundation -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed coreimage_constants_test "$ROOT/tests/guest/coreimage_constants_test.m" -framework CoreImage -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed coregraphics_pdf_keys_test "$ROOT/tests/guest/coregraphics_pdf_keys_test.m" -framework CoreGraphics -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed addressbook_c_api_test "$ROOT/tests/guest/addressbook_c_api_test.m" -framework AddressBook -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed coremedia_textmarkup_test "$ROOT/tests/guest/coremedia_textmarkup_test.c" -framework CoreMedia -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed avfoundation_media_constants_test "$ROOT/tests/guest/avfoundation_media_constants_test.m" -framework AVFoundation -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed nsfontcollection_coretext_test "$ROOT/tests/guest/nsfontcollection_coretext_test.m" -framework AppKit -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed coreservices_symbols_test "$ROOT/tests/guest/coreservices_symbols_test.c" -framework CoreServices -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed cf_boundpair_url_test "$ROOT/tests/guest/cf_boundpair_url_test.c" -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed libm3crash.dylib "$ROOT/tests/m3/crash_harness.mm" -g -dynamiclib -fobjc-arc -framework Foundation -D_XOPEN_SOURCE=600 -lc++ -lc++abi -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed crash_selftest "$ROOT/tests/m3/crash_selftest.mm" -g -framework Foundation -fobjc-arc -D_XOPEN_SOURCE=600 -lc++ -lc++abi -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed tagged_pointer_atom_test "$ROOT/tests/m3/tagged_pointer_atom_test.m" -g -framework Foundation -Wl,-sdk_version,10.13 & pids+=($!)
+    compile_if_needed launchservices_schema_test "$ROOT/tests/m3/launchservices_schema_test.c" -g -lsqlite3 -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed cfhttp_remove_test "$ROOT/tests/m3/cfhttp_remove_test.c" -g -framework CoreFoundation -framework CFNetwork -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed cert_anchor_trust_test "$ROOT/tests/m3/cert_anchor_trust_test.c" -g -framework CoreFoundation -framework Security -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed keychain_test "$ROOT/tests/m4/keychain_test.c" -g -framework Security -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed vimage_ops_test "$ROOT/tests/m4/vimage_ops_test.c" -g -framework Accelerate -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed appkit_m4_test "$ROOT/tests/m4/appkit_m4_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed nsdrawparts_test "$ROOT/tests/m4/nsdrawparts_test.m" -g -framework AppKit -framework Foundation -fobjc-arc -fblocks -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed constant_color_uaf_test "$ROOT/tests/m4_5/constant_color_uaf_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed gstate_copy_test "$ROOT/tests/m4_5/gstate_copy_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed cfcalendar_mt_test "$ROOT/tests/m5/cfcalendar_mt_test.m" -g -framework CoreFoundation -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed fontconfig_mt_test "$ROOT/tests/m5/fontconfig_mt_test.m" -g -framework AppKit -framework CoreText -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+
+    local comp_fails=0
+    for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
+    note compile_all_guests "$([ $comp_fails -eq 0 ] && echo PASS || echo FAIL)" \
+        "count=${#pids[@]} fails=$comp_fails elapsed=$(python3 -c "import time; print(f'{time.time()-float($t_comp):.1f}s')")"
+
+    echo "== Boot ONE warm Darling container and run all M0-M5 guest tests =="
+    export DPREFIX=$PREFIX
+    local t_warm=$(date +%s.%N)
+    local GBIN=/Volumes/SystemRoot$BIN
+    local GLOGS=/Volumes/SystemRoot$LOGS
+
+    # Ensure container is booted once (and check loginkeychain agent)
+    timeout -s KILL 25 darling shell /bin/echo warm-ok </dev/null > "$LOGS/warm-boot.txt" 2>&1 || true
+
+    # Execute ALL guest unit tests inside ONE single darling shell invocation!
+    timeout -s KILL 120 darling shell /bin/sh -s -- "$GBIN" "$GLOGS" <<'GUEST_EOF' > "$LOGS/warm-suite.txt" 2>&1
+GBIN="$1"
+GLOGS="$2"
+export DISPLAY=:98
+export DARLING_APPKIT_BACKEND=x11
+
+run_one() {
+    name="$1"; shift
+    "$@" </dev/null > "$GLOGS/run-$name.txt" 2>&1
+    rc=$?
+    ok=PASS
+    [ $rc -ne 0 ] && ok=FAIL
+    if grep -q 'fails=' "$GLOGS/run-$name.txt"; then
+        grep -q 'fails=0' "$GLOGS/run-$name.txt" || ok=FAIL
+    fi
+    if grep -q 'TEST_FAIL' "$GLOGS/run-$name.txt"; then ok=FAIL; fi
+    echo "RESULT|$name|$ok|rc=$rc"
+}
+
+run_one m0_hello "$GBIN/hello"
+run_one m0_echo /bin/echo "M5_WARM_OK"
+run_one m0_foundation "$GBIN/foundation"
+run_one m0_objc "$GBIN/objc_runtime_test"
+run_one m0_smoke "$GBIN/framework_smoke"
+run_one m0_appkit env M0_HOLD=1 "$GBIN/appkit_window_test"
+run_one m2_jsc "$GBIN/jsc_test"
+run_one m2_coretext "$GBIN/coretext_font_names_test"
+run_one m2_coreimage "$GBIN/coreimage_constants_test"
+run_one m2_cgpdf_keys "$GBIN/coregraphics_pdf_keys_test"
+run_one m2_addressbook "$GBIN/addressbook_c_api_test"
+run_one m2_coremedia "$GBIN/coremedia_textmarkup_test"
+run_one m2_avfoundation "$GBIN/avfoundation_media_constants_test"
+run_one m2_nsfontcollection "$GBIN/nsfontcollection_coretext_test"
+run_one m2_coreservices "$GBIN/coreservices_symbols_test"
+run_one m2_cf_boundpair "$GBIN/cf_boundpair_url_test"
+run_one m3_tagged_pointer "$GBIN/tagged_pointer_atom_test"
+run_one m3_launchservices "$GBIN/launchservices_schema_test"
+run_one m3_cfhttp_remove "$GBIN/cfhttp_remove_test"
+run_one m3_cert_anchor "$GBIN/cert_anchor_trust_test"
+run_one m4_keychain "$GBIN/keychain_test"
+run_one m4_vimage "$GBIN/vimage_ops_test"
+run_one m4_appkit "$GBIN/appkit_m4_test"
+run_one m4_nsdrawparts "$GBIN/nsdrawparts_test"
+run_one m4_5_constant_color "$GBIN/constant_color_uaf_test"
+run_one m4_5_gstate_copy "$GBIN/gstate_copy_test"
+run_one m5_cfcalendar_mt "$GBIN/cfcalendar_mt_test"
+run_one m5_fontconfig_mt "$GBIN/fontconfig_mt_test"
+
+# M3 crash harness selftests (inside the same warm container!)
+for st in segv bus abort ill objc cpp; do
+    out="$GLOGS/selftest-$st.log"
+    rm -f "$out"
+    DYLD_INSERT_LIBRARIES="$GBIN/libm3crash.dylib" M3_CRASH_OUT="$out" "$GBIN/crash_selftest" "$st" </dev/null > "$GLOGS/selftest-$st.stdout" 2>&1
+    src=$?
+    ok=FAIL
+    if [ -s "$out" ] && grep -q 'M3_CRASH_HARNESS_REPORT v1' "$out"; then
+        ok=PASS
+    fi
+    echo "RESULT|selftest_$st|$ok|rc=$src"
+done
+
+# Check loginkeychain agent loaded
+/bin/launchctl list > "$GLOGS/launchctl-list.txt" 2>&1
+lk=FAIL
+grep -q 'org.darlinghq.loginkeychain' "$GLOGS/launchctl-list.txt" && lk=PASS
+echo "RESULT|m4_loginkeychain_agent|$lk|loaded=$([ $lk = PASS ] && echo 1 || echo 0)"
+GUEST_EOF
+
+    # Parse warm results
+    local warm_total=0 warm_fails=0
+    while IFS='|' read -r tag name status detail; do
+        [ "$tag" = "RESULT" ] || continue
+        warm_total=$((warm_total + 1))
+        [ "$status" = FAIL ] && warm_fails=$((warm_fails + 1))
+        note "guest_$name" "$status" "$detail"
+    done < "$LOGS/warm-suite.txt"
+    echo "Warm suite: $warm_total checks, $warm_fails fails in $(python3 -c "import time; print(f'{time.time()-float($t_warm):.1f}s')")"
+    if [ $warm_total -eq 0 ]; then
+        note warm_suite FAIL "no results produced; see $LOGS/warm-suite.txt"
+    fi
+    # Verify symbolization of segv selftest on host
+    if [ -s "$LOGS/selftest-segv.log" ]; then
+        python3 "$ROOT/tools/m3_symbolize.py" "$LOGS/selftest-segv.log" --prefix "$PREFIX" --darling-root "$DARLING_ROOT" \
+            > "$LOGS/selftest-segv.sym.txt" 2>&1
+        local sym_ok=FAIL
+        grep -q 'segv_inner' "$LOGS/selftest-segv.sym.txt" && sym_ok=PASS
+        note selftest_segv_symbolize "$sym_ok" "log=$LOGS/selftest-segv.sym.txt"
+    fi
+}
+
+run_app_smoke() {
+    local key=$1 app=$2 doc=$3 title_re=$4 max_s=$5
+    local clog="$LOGS/smoke-$key-crash.log"
+    local rlog="$LOGS/smoke-$key-run.txt"
+    local wlog="$LOGS/smoke-$key-windows.txt"
+    local png="$LOGS/smoke-$key.png"
+    rm -f "$clog" "$rlog" "$wlog" "$png"
+    local t_app=$(date +%s.%N)
+    if [ -n "$doc" ]; then
+        (darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+            DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
+            M3_CRASH_OUT=/Volumes/SystemRoot$clog \
+            "/Applications/$app.app/Contents/MacOS/$app" \
+            "/Volumes/SystemRoot$doc" </dev/null > "$rlog" 2>&1) &
+    else
+        (darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+            DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
+            M3_CRASH_OUT=/Volumes/SystemRoot$clog \
+            "/Applications/$app.app/Contents/MacOS/$app" </dev/null > "$rlog" 2>&1) &
+    fi
+    local pid=$!
+    wait_for_window "$pid" "$max_s" "$wlog" "$title_re"
+    local wrc=$?
+    local win=0
+    [ $wrc -eq 0 ] && win=1
+    if [ $win -eq 1 ]; then
+        sleep 0.6
+        ffmpeg -hide_banner -loglevel error -f x11grab -video_size 1280x800 -i :98 -frames:v 1 -y "$png" >/dev/null 2>&1 || true
+    fi
+    stop_guest_app "$app" "$pid" "$doc"
+    local crashed=0
+    if [ -s "$clog" ] && grep -qE '^=== (CRASH_SIGNAL|UNCAUGHT_OBJECTIVE_C_EXCEPTION|CXX_TERMINATE) ===' "$clog"; then
+        crashed=1
+    fi
+    local dt
+    dt=$(python3 -c "import time; print(f'{time.time()-float($t_app):.1f}s')")
+    note "smoke_$key" "$([ $win -eq 1 ] && [ $crashed -eq 0 ] && echo PASS || echo FAIL)" \
+        "window=$win crash=$crashed time=$dt png=$png"
+}
+
+run_full_extras() {
+    echo "== Full mode: static Mach-O scans, M1/M2 diff, opt/darling-slim smoke =="
+    bash "$ROOT/tests/test_macho_scan.sh" > "$LOGS/m0-test-macho-scan.txt" 2>&1
+    note m0_test_macho_scan "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "tests/test_macho_scan.sh"
+    bash "$ROOT/tests/test_macho_scan_m1.sh" > "$LOGS/m1-test-macho-scan.txt" 2>&1
+    note m1_test_macho_scan "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "tests/test_macho_scan_m1.sh"
+    python3 "$ROOT/tools/m2_jsc_verify.py" --root "$DARLING_ROOT" --json "$LOGS/jsc-verify.json" > "$LOGS/jsc-verify.txt" 2>&1
+    note jsc_framework_verify "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "$LOGS/jsc-verify.txt"
+
+    (python3 "$ROOT/tools/macho_scan.py" "$ROOT/samples/office2016/installed/Applications/Microsoft Word.app" --arch x86_64 --darling-root "$DARLING_ROOT" --json "$LOGS/20-scan-word.json" --tsv "$LOGS/20-scan-word.tsv" --tsv-libraries "$LOGS/20-scan-word-libs.tsv" > "$LOGS/20-scan-word.txt" 2>&1; echo "RC=$?" >> "$LOGS/20-scan-word.txt") &
+    local P1=$!
+    (python3 "$ROOT/tools/macho_scan.py" "$ROOT/samples/office2016/installed/Applications/Microsoft Excel.app" --arch x86_64 --darling-root "$DARLING_ROOT" --json "$LOGS/21-scan-excel.json" --tsv "$LOGS/21-scan-excel.tsv" --tsv-libraries "$LOGS/21-scan-excel-libs.tsv" > "$LOGS/21-scan-excel.txt" 2>&1; echo "RC=$?" >> "$LOGS/21-scan-excel.txt") &
+    local P2=$!
+    (python3 "$ROOT/tools/macho_scan.py" "$ROOT/samples/office2016/installed/Applications/Microsoft PowerPoint.app" --arch x86_64 --darling-root "$DARLING_ROOT" --json "$LOGS/22-scan-powerpoint.json" --tsv "$LOGS/22-scan-powerpoint.tsv" --tsv-libraries "$LOGS/22-scan-powerpoint-libs.tsv" > "$LOGS/22-scan-powerpoint.txt" 2>&1; echo "RC=$?" >> "$LOGS/22-scan-powerpoint.txt") &
+    local P3=$!
+    wait $P1 $P2 $P3
+    note scan_word "$(grep -q 'RC=0' "$LOGS/20-scan-word.txt" && echo PASS || echo FAIL)" "$LOGS/20-scan-word.txt"
+    note scan_excel "$(grep -q 'RC=0' "$LOGS/21-scan-excel.txt" && echo PASS || echo FAIL)" "$LOGS/21-scan-excel.txt"
+    note scan_powerpoint "$(grep -q 'RC=0' "$LOGS/22-scan-powerpoint.txt" && echo PASS || echo FAIL)" "$LOGS/22-scan-powerpoint.txt"
+
+    python3 "$ROOT/tools/m2_diff.py" --m1-dir "$ROOT/logs/m1" --m2-dir "$LOGS" --tsv "$ROOT/reports/M2-SYMBOL-DIFF.tsv" > "$LOGS/m1-m2-diff.txt" 2>&1
+    note m1_m2_diff "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "$ROOT/reports/M2-SYMBOL-DIFF.tsv"
+
+    # opt/darling-slim smoke test
+    timeout -s KILL 15 darling shutdown >/dev/null 2>&1 || true
+    if [ -d "$SLIM_ROOT/libexec/darling" ]; then
+        [ -d "$SLIM_PREFIX" ] || { cp -a --reflink=always "$PREFIX" "$SLIM_PREFIX" && rm -f "$SLIM_PREFIX/.darlingserver.sock"; }
+        (
+            export DARLING_ROOT=$SLIM_ROOT/libexec/darling
+            export PATH=$SLIM_ROOT/bin:$PATH
+            export DPREFIX=$SLIM_PREFIX
+            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
+            local st_rc=$?
+            local slog="$LOGS/slim-word-crash.log"
+            local swlog="$LOGS/slim-word-windows.txt"
+            rm -f "$slog" "$swlog" "$LOGS/slim-word.png"
+            (darling shell env DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+                DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
+                M3_CRASH_OUT=/Volumes/SystemRoot$slog \
+                "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word" \
+                "/Volumes/SystemRoot$SAMPLES/sample.docx" </dev/null > "$LOGS/slim-word-run.txt" 2>&1) &
+            local spid=$!
+            wait_for_window "$spid" 20 "$swlog" "sample "
+            local swrc=$?
+            local swin=0; [ $swrc -eq 0 ] && swin=1
+            [ $swin -eq 1 ] && { sleep 0.6; ffmpeg -hide_banner -loglevel error -f x11grab -video_size 1280x800 -i :98 -frames:v 1 -y "$LOGS/slim-word.png" >/dev/null 2>&1 || true; }
+            stop_guest_app "Microsoft Word" "$spid" "$SAMPLES/sample.docx"
+            local scrash=0
+            [ -s "$slog" ] && grep -qE '^=== (CRASH_SIGNAL|UNCAUGHT_OBJECTIVE_C_EXCEPTION|CXX_TERMINATE) ===' "$slog" && scrash=1
+            timeout -s KILL 15 darling shutdown >/dev/null 2>&1 || true
+            echo "$st_rc $swin $scrash" > "$LOGS/slim-status.txt"
+        )
+        read -r s_trc s_win s_crash < "$LOGS/slim-status.txt"
+        note slim_runtime_smoke \
+            "$([ "${s_trc:-1}" -eq 0 ] && [ "${s_win:-0}" -eq 1 ] && [ "${s_crash:-1}" -eq 0 ] && echo PASS || echo FAIL)" \
+            "tests_rc=$s_trc word_win=$s_win word_crash=$s_crash"
+    else
+        note slim_runtime_smoke FAIL "missing $SLIM_ROOT"
+    fi
+}
+
+run_soak() {
+    local tag=$1 app=$2 doc=$3 title_re=$4 max_s=$5
+    local tsv="$LOGS/soak-$tag.tsv"
+    printf 'run\twindow\tcrash\ttime_s\ttop_frame\tsignal\n' > "$tsv"
+    local wins=0 crashes=0
+    for i in $(seq 1 10); do
+        local clog="$LOGS/soak-$tag-$i-crash.log"
+        local rlog="$LOGS/soak-$tag-$i-run.txt"
+        local wlog="$LOGS/soak-$tag-$i-windows.txt"
+        rm -f "$clog" "$rlog" "$wlog"
+        timeout -s KILL 15 darling shutdown >/dev/null 2>&1 || true
+        local t_i=$(date +%s.%N)
+        if [ -n "$doc" ]; then
+            (darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+                DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
+                M3_CRASH_OUT=/Volumes/SystemRoot$clog \
+                "/Applications/$app.app/Contents/MacOS/$app" \
+                "/Volumes/SystemRoot$doc" </dev/null > "$rlog" 2>&1) &
+        else
+            (darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+                DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
+                M3_CRASH_OUT=/Volumes/SystemRoot$clog \
+                "/Applications/$app.app/Contents/MacOS/$app" </dev/null > "$rlog" 2>&1) &
+        fi
+        local pid=$!
+        wait_for_window "$pid" "$max_s" "$wlog" "$title_re"
+        local wrc=$?
+        local win=0
+        [ $wrc -eq 0 ] && { win=1; sleep 1.0; }
+        stop_guest_app "$app" "$pid" "$doc"
+        local dt
+        dt=$(python3 -c "import time; print(f'{time.time()-float($t_i):.1f}')")
+        local cr=0 sig=none top=none
+        if [ -s "$clog" ] && grep -qE '^=== (CRASH_SIGNAL|UNCAUGHT_OBJECTIVE_C_EXCEPTION|CXX_TERMINATE) ===' "$clog"; then
+            cr=1; crashes=$((crashes + 1))
+            local sym
+            sym=$(python3 "$ROOT/tools/m3_symbolize.py" "$clog" 2>/dev/null)
+            sig=$(echo "$sym" | awk '/^signal=/{print $1; exit}')
+            top=$(echo "$sym" | awk '/^#0 /{print $3, $4; exit}')
+        fi
+        [ $win -eq 1 ] && wins=$((wins + 1))
+        printf '%d\t%d\t%d\t%s\t%s\t%s\n' "$i" "$win" "$cr" "$dt" "$top" "$sig" >> "$tsv"
+        echo "  $tag[$i/10]: win=$win crash=$cr time=${dt}s sig=$sig top=$top"
+    done
+    note "soak_${tag}_10x" "$([ $wins -eq 10 ] && [ $crashes -eq 0 ] && echo PASS || echo FAIL)" \
+        "wins=${wins}/10 crashes=${crashes}/10 tsv=$tsv"
+}
+
+ensure_xvfb
+
+case "$MODE" in
+    fast)
+        run_warm_tests
+        echo "== 3-app fast startup smoke (single warm prefix, early exit) =="
+        run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "sample |Word 2016 for Mac" 20
+        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "Excel 2016 for Mac" 20
+        run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "PowerPoint|420x141|420x226" 20
+        ;;
+    full)
+        run_warm_tests
+        echo "== 3-app fast startup smoke =="
+        run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "sample |Word 2016 for Mac" 20
+        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "Excel 2016 for Mac" 20
+        run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "PowerPoint|420x141|420x226" 20
+        run_full_extras
+        ;;
+    soak)
+        echo "== Soak mode: Word 10x open .docx & PowerPoint 10x launch =="
+        run_soak word "Microsoft Word" "$SAMPLES/sample.docx" "sample |Word 2016 for Mac" 20
+        run_soak ppt "Microsoft PowerPoint" "" "PowerPoint 2016 for Mac" 20
+        ;;
+esac
+
+if command -v zstd >/dev/null 2>&1; then
+    find "$LOGS" -type f -size +1M ! -name '*.zst' -print0 | xargs -0 -r zstd -q -f --rm
+fi
+
+TOTAL_T=$(elapsed)
+echo "== summary ($MODE, total=$TOTAL_T) =="
+cat "$SUMMARY"
+echo "M5_${MODE^^}_RESULT $([ $FAILS -eq 0 ] && echo PASS || echo FAIL) failures=$FAILS wall=$TOTAL_T"
+exit $([ $FAILS -eq 0 ] && echo 0 || echo 1)
