@@ -15,7 +15,7 @@ word	metric				7	6					imports_missing_weak: 7 -> 6
 word	metric_same				0	0					imports_unknown: 0
 word	metric_same				0	0					parse_failures: 0
 word	metric_same				69	69					dependency_closure_direct: 69
-word	metric_same				249	249					dependency_closure_recursive: 249
+word	metric				249	263					dependency_closure_recursive: 249 -> 263
 word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageDilate_ARGBFFFF	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageHistogramCalculation_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImagePremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
@@ -165,7 +165,7 @@ excel	metric_same				6	6					imports_missing_weak: 6
 excel	metric_same				1	1					imports_unknown: 1
 excel	metric_same				0	0					parse_failures: 0
 excel	metric_same				69	69					dependency_closure_direct: 69
-excel	metric_same				242	242					dependency_closure_recursive: 242
+excel	metric				242	256					dependency_closure_recursive: 242 -> 256
 excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageDilate_ARGBFFFF	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageHistogramCalculation_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImagePremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
@@ -309,7 +309,7 @@ powerpoint	metric_same				7	7					imports_missing_weak: 7
 powerpoint	metric_same				0	0					imports_unknown: 0
 powerpoint	metric_same				0	0					parse_failures: 0
 powerpoint	metric_same				71	71					dependency_closure_direct: 71
-powerpoint	metric_same				236	236					dependency_closure_recursive: 236
+powerpoint	metric				236	252					dependency_closure_recursive: 236 -> 252
 powerpoint	missing_resolved	/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation	AVFoundation	_AVMediaCharacteristicContainsOnlyForcedSubtitles	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation	AVFoundation	_AVMediaCharacteristicLegible	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation	AVFoundation	_AVMediaTypeClosedCaption	symbol_missing	ok	1	0			refs_m1=1, users=1
