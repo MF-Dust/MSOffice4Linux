@@ -4,9 +4,12 @@ build/
 opt/
 .venv/
 dprefix-m*/
+dprefix-slim/
 tests/bin/
 tests/bin-m2/
 tests/bin-m3/
+tests/bin-m4/
+tests/bin-m4_5/
 tests/fixtures/
 samples/
 __pycache__/
