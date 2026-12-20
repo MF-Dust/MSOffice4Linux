@@ -41,6 +41,7 @@ export GUEST_CC=$ROOT/upstream/darling-skills/darling-guest-testing/scripts/gues
 export PKG_CONFIG_PATH=$ROOT/upstream/third-party/pkgconfig
 export DISPLAY=:98
 export DARLING_APPKIT_BACKEND=x11
+export XMODIFIERS=@im=none
 
 PREFIX=$ROOT/dprefix-m5
 export DPREFIX=$PREFIX
@@ -180,6 +181,8 @@ run_warm_tests() {
     compile_if_needed gstate_copy_test "$ROOT/tests/m4_5/gstate_copy_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed cfcalendar_mt_test "$ROOT/tests/m5/cfcalendar_mt_test.m" -g -framework CoreFoundation -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed fontconfig_mt_test "$ROOT/tests/m5/fontconfig_mt_test.m" -g -framework AppKit -framework CoreText -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed xim_text_input_test "$ROOT/tests/m6/xim_text_input_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed webkit_smoke_test "$ROOT/tests/m6/webkit_smoke_test.m" -g -framework AppKit -framework WebKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -201,6 +204,7 @@ GBIN="$1"
 GLOGS="$2"
 export DISPLAY=:98
 export DARLING_APPKIT_BACKEND=x11
+export XMODIFIERS=@im=none
 
 run_one() {
     name="$1"; shift
@@ -243,6 +247,8 @@ run_one m4_5_constant_color "$GBIN/constant_color_uaf_test"
 run_one m4_5_gstate_copy "$GBIN/gstate_copy_test"
 run_one m5_cfcalendar_mt "$GBIN/cfcalendar_mt_test"
 run_one m5_fontconfig_mt "$GBIN/fontconfig_mt_test"
+run_one m6_xim_text_input "$GBIN/xim_text_input_test"
+run_one m6_webkit_smoke "$GBIN/webkit_smoke_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do
@@ -357,7 +363,7 @@ run_full_extras() {
             export DARLING_ROOT=$SLIM_ROOT/libexec/darling
             export PATH=$SLIM_ROOT/bin:$PATH
             export DPREFIX=$SLIM_PREFIX
-            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
+            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test && /Volumes/SystemRoot$BIN/xim_text_input_test && /Volumes/SystemRoot$BIN/webkit_smoke_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
             local st_rc=$?
             local slog="$LOGS/slim-word-crash.log"
             local swlog="$LOGS/slim-word-windows.txt"
