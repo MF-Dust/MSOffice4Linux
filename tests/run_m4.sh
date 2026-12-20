@@ -55,6 +55,15 @@ run_guest_test() {
     tail -6 "$LOGS/run-$name.txt"
 }
 
+# One Xvfb for the whole run: the M3 app tests, the AppKit test (NSTextField asks
+# the default backend for a window server) and the document-open probe all use it.
+for p in $(pgrep -f '^Xvfb :98 ' 2>/dev/null); do kill "$p" 2>/dev/null || true; done
+sleep 0.5
+Xvfb :98 -screen 0 1280x800x24 -nolisten tcp > "$LOGS/run-xvfb.txt" 2>&1 &
+XVFB_PID=$!
+trap 'kill $XVFB_PID 2>/dev/null || true; timeout -s KILL 10 darling shutdown >/dev/null 2>&1 || true' EXIT
+sleep 1
+
 echo "== M3 regression (M0/M1/M2 + M3 harness, fixes and apps) =="
 bash "$ROOT/tests/run_m3.sh" > "$LOGS/m3-regression.txt" 2>&1
 m3_rc=$?
@@ -63,6 +72,15 @@ m3_total=$(awk -F'\t' 'NR > 1 {c++} END {print c+0}' "$ROOT/logs/m3/run-summary.
 note m3_full_regression \
     "$([ $m3_rc -eq 0 ] && [ "${m3_fails:-1}" -eq 0 ] && echo PASS || echo FAIL)" \
     "tests=${m3_total:-0} fails=${m3_fails:-unknown} rc=$m3_rc log=$LOGS/m3-regression.txt"
+
+# tests/run_m3.sh runs its own Xvfb on :98 and kills it on exit (its trap kills
+# whatever it finds there), so start ours again before the tests that need one.
+for p in $(pgrep -f '^Xvfb :98 ' 2>/dev/null); do kill "$p" 2>/dev/null || true; done
+sleep 0.5
+Xvfb :98 -screen 0 1280x800x24 -nolisten tcp > "$LOGS/run-xvfb.txt" 2>&1 &
+XVFB_PID=$!
+trap 'kill $XVFB_PID 2>/dev/null || true; timeout -s KILL 10 darling shutdown >/dev/null 2>&1 || true' EXIT
+sleep 1
 
 echo "== build M4 guest tests =="
 compile_guest keychain_test "$ROOT/tests/m4/keychain_test.c" -framework Security -framework CoreFoundation -Wl,-sdk_version,10.15
@@ -91,7 +109,17 @@ note loginkeychain_agent \
 echo "== M4 guest tests =="
 run_guest_test keychain "$GUEST_BIN/keychain_test"
 run_guest_test vimage_ops "$GUEST_BIN/vimage_ops_test"
-run_guest_test appkit_m4 "$GUEST_BIN/appkit_m4_test"
+# NSTextField asks AppKit for a window server on first use (the colour catalogue is
+# initialised from the default backend), so this one needs the display like the app
+# runs do.
+timeout -s KILL 60 darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+    "$GUEST_BIN/appkit_m4_test" </dev/null > "$LOGS/run-appkit_m4.txt" 2>&1
+appkit_rc=$?
+appkit_verdict=PASS
+[ $appkit_rc -ne 0 ] && appkit_verdict=FAIL
+grep -q 'fails=0' "$LOGS/run-appkit_m4.txt" || appkit_verdict=FAIL
+note runtime_appkit_m4 "$appkit_verdict" "rc=$appkit_rc"
+tail -4 "$LOGS/run-appkit_m4.txt"
 run_guest_test nsdrawparts "$GUEST_BIN/nsdrawparts_test"
 
 echo "== keychain persistence across container restarts =="
