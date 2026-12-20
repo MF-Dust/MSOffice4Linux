@@ -6,7 +6,7 @@
 #   tools/run_office_desktop.sh [word|excel|powerpoint] [options] [-- <doc_path>]
 #
 # Options:
-#   --prefix <dir>   Darling prefix (default: <repo>/dprefix-m6)
+#   --prefix <dir>   Darling prefix (default: <repo>/dprefix-m7)
 #   --slim           Use opt/darling-slim instead of opt/darling-m2
 #   --im <name>      Override XMODIFIERS @im= value (default: inherit host)
 #   --locale <loc>   Override LANG / LC_CTYPE (default: inherit host, fallback zh_CN.UTF-8)
@@ -23,7 +23,7 @@ if [ "$APP_KEY" = "-h" ] || [ "$APP_KEY" = "--help" ]; then
 fi
 shift || true
 
-PREFIX="$ROOT/dprefix-m6"
+PREFIX="$ROOT/dprefix-m7"
 RUNTIME="$ROOT/opt/darling-m2"
 IM_OVERRIDE=""
 LOCALE_OVERRIDE=""

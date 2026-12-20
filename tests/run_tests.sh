@@ -43,7 +43,7 @@ export DISPLAY=:98
 export DARLING_APPKIT_BACKEND=x11
 export XMODIFIERS=@im=none
 
-PREFIX=$ROOT/dprefix-m5
+PREFIX=$ROOT/dprefix-m7
 export DPREFIX=$PREFIX
 SLIM_ROOT=$ROOT/opt/darling-slim
 SLIM_PREFIX=$ROOT/dprefix-slim
