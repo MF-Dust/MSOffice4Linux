@@ -62,6 +62,42 @@ int main(void)
         [c1 release];
         [matrix release];
 
+        /* NSButton's border flag must not re-enter -updateTrackingAreas forever.
+           Office's ribbon buttons override -updateTrackingAreas and set this flag
+           from it; the setter used to ask for another update, which recursed
+           until the stack ran out (a 128-frame crash inside malloc). */
+        NSButton *tracked = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+        [tracked setBordered:YES];
+        [tracked setShowsBorderOnlyWhileMouseInside:YES];
+        CHECK([tracked respondsToSelector:@selector(setShowsBorderOnlyWhileMouseInside:)],
+              "NSButton responds to setShowsBorderOnlyWhileMouseInside:");
+        for (int i = 0; i < 200; i++)
+            [tracked setShowsBorderOnlyWhileMouseInside:(i % 2) ? YES : NO];
+        CHECK(1, "200 setShowsBorderOnlyWhileMouseInside: calls return (no recursion)");
+        [tracked release];
+
+        /* -updateTrackingAreas itself must return for a bordered button, which is
+           the entry point Office's subclass calls through -super. */
+        NSButton *sub = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 40, 20)];
+        [sub setBordered:YES];
+        [sub updateTrackingAreas];
+        CHECK(1, "updateTrackingAreas on a plain button returns");
+        [sub release];
+
+        /* NSControl carries the cell's base writing direction (Office sets it on its
+           text fields; without it -[CUINSTextField setBaseWritingDirection:] was an
+           unrecognized selector). */
+        NSTextField *field = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 80, 20)];
+        CHECK([field respondsToSelector:@selector(setBaseWritingDirection:)],
+              "NSControl responds to setBaseWritingDirection:");
+        [field setBaseWritingDirection:NSWritingDirectionRightToLeft];
+        CHECK([field baseWritingDirection] == NSWritingDirectionRightToLeft,
+              "baseWritingDirection round-trips through the cell");
+        [field setBaseWritingDirection:NSWritingDirectionLeftToRight];
+        CHECK([field baseWritingDirection] == NSWritingDirectionLeftToRight,
+              "baseWritingDirection stores the other direction too");
+        [field release];
+
         /* NSDateFormatter: a nil string has no date, and must not crash. */
         NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
         [fmt setDateStyle:NSDateFormatterShortStyle];
