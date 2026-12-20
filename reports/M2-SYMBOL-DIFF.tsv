@@ -3,19 +3,24 @@ word	metric_same				201	201					macho_slices: 201
 word	metric_same				201	201					files_scanned: 201
 word	metric_same				115	115					libraries_total: 115
 word	metric				1	0					libraries_missing: 1 -> 0
-word	metric				13	7					libraries_incomplete: 13 -> 7
-word	metric				101	108					libraries_ok: 101 -> 108
+word	metric				13	6					libraries_incomplete: 13 -> 6
+word	metric				101	109					libraries_ok: 101 -> 109
 word	metric_same				68	68					libraries_bundle: 68
 word	metric_same				0	0					libraries_parse_error: 0
 word	metric_same				0	0					libraries_arch_missing: 0
 word	metric_same				56737	56737					imports_total: 56737
-word	metric				56561	56713					imports_satisfied: 56561 -> 56713
-word	metric				169	18					imports_missing_strong: 169 -> 18
+word	metric				56561	56720					imports_satisfied: 56561 -> 56720
+word	metric				169	11					imports_missing_strong: 169 -> 11
 word	metric				7	6					imports_missing_weak: 7 -> 6
 word	metric_same				0	0					imports_unknown: 0
 word	metric_same				0	0					parse_failures: 0
 word	metric_same				69	69					dependency_closure_direct: 69
 word	metric_same				249	249					dependency_closure_recursive: 249
+word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageDilate_ARGBFFFF	symbol_missing	ok	1	0			refs_m1=1, users=1
+word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageHistogramCalculation_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
+word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImagePremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
+word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageUnpremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
+word	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageVerticalReflect_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyArrayOfAllGroups	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyArrayOfAllPeople	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyRecordForUniqueId	symbol_missing	ok	1	0			refs_m1=1, users=1
@@ -136,6 +141,7 @@ word	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/Web
 word	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_OBJC_CLASS_$_DOMHTMLLabelElement	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_OBJC_CLASS_$_DOMText	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_WebArchivePboardType	symbol_missing	ok	1	0			refs_m1=1, users=1
+word	library_change	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate		incomplete	ok	5	0			missing_strong 5 -> 0; missing_weak 0 -> 0
 word	library_change	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook		incomplete	ok	30	0			missing_strong 30 -> 0; missing_weak 0 -> 0
 word	library_change	/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit	AppKit		incomplete	ok	2	0			missing_strong 2 -> 0; missing_weak 0 -> 0
 word	library_change	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation		incomplete	ok	2	0			missing_strong 2 -> 0; missing_weak 1 -> 0
@@ -147,19 +153,24 @@ excel	metric_same				177	177					macho_slices: 177
 excel	metric_same				177	177					files_scanned: 177
 excel	metric_same				111	111					libraries_total: 111
 excel	metric				1	0					libraries_missing: 1 -> 0
-excel	metric				12	7					libraries_incomplete: 12 -> 7
-excel	metric				97	103					libraries_ok: 97 -> 103
+excel	metric				12	6					libraries_incomplete: 12 -> 6
+excel	metric				97	104					libraries_ok: 97 -> 104
 excel	metric_same				64	64					libraries_bundle: 64
 excel	metric_same				0	0					libraries_parse_error: 0
 excel	metric_same				0	0					libraries_arch_missing: 0
 excel	metric_same				48698	48698					imports_total: 48698
-excel	metric				48527	48673					imports_satisfied: 48527 -> 48673
-excel	metric				164	18					imports_missing_strong: 164 -> 18
+excel	metric				48527	48680					imports_satisfied: 48527 -> 48680
+excel	metric				164	11					imports_missing_strong: 164 -> 11
 excel	metric_same				6	6					imports_missing_weak: 6
 excel	metric_same				1	1					imports_unknown: 1
 excel	metric_same				0	0					parse_failures: 0
 excel	metric_same				69	69					dependency_closure_direct: 69
 excel	metric_same				242	242					dependency_closure_recursive: 242
+excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageDilate_ARGBFFFF	symbol_missing	ok	1	0			refs_m1=1, users=1
+excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageHistogramCalculation_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
+excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImagePremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
+excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageUnpremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
+excel	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageVerticalReflect_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyArrayOfAllGroups	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyArrayOfAllPeople	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyRecordForUniqueId	symbol_missing	ok	1	0			refs_m1=1, users=1
@@ -275,6 +286,7 @@ excel	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/We
 excel	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_OBJC_CLASS_$_DOMHTMLLabelElement	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_OBJC_CLASS_$_DOMText	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_WebArchivePboardType	symbol_missing	ok	1	0			refs_m1=1, users=1
+excel	library_change	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate		incomplete	ok	5	0			missing_strong 5 -> 0; missing_weak 0 -> 0
 excel	library_change	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook		incomplete	ok	30	0			missing_strong 30 -> 0; missing_weak 0 -> 0
 excel	library_change	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation		incomplete	ok	2	0			missing_strong 2 -> 0; missing_weak 0 -> 0
 excel	library_change	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices	CoreServices		incomplete	ok	6	0			missing_strong 6 -> 0; missing_weak 0 -> 0
@@ -285,14 +297,14 @@ powerpoint	metric_same				178	178					macho_slices: 178
 powerpoint	metric_same				178	178					files_scanned: 178
 powerpoint	metric_same				115	115					libraries_total: 115
 powerpoint	metric				1	0					libraries_missing: 1 -> 0
-powerpoint	metric				16	8					libraries_incomplete: 16 -> 8
-powerpoint	metric				98	107					libraries_ok: 98 -> 107
+powerpoint	metric				16	7					libraries_incomplete: 16 -> 7
+powerpoint	metric				98	108					libraries_ok: 98 -> 108
 powerpoint	metric_same				66	66					libraries_bundle: 66
 powerpoint	metric_same				0	0					libraries_parse_error: 0
 powerpoint	metric_same				0	0					libraries_arch_missing: 0
 powerpoint	metric_same				55560	55560					imports_total: 55560
-powerpoint	metric				55345	55530					imports_satisfied: 55345 -> 55530
-powerpoint	metric				208	23					imports_missing_strong: 208 -> 23
+powerpoint	metric				55345	55537					imports_satisfied: 55345 -> 55537
+powerpoint	metric				208	16					imports_missing_strong: 208 -> 16
 powerpoint	metric_same				7	7					imports_missing_weak: 7
 powerpoint	metric_same				0	0					imports_unknown: 0
 powerpoint	metric_same				0	0					parse_failures: 0
@@ -302,6 +314,11 @@ powerpoint	missing_resolved	/System/Library/Frameworks/AVFoundation.framework/Ve
 powerpoint	missing_resolved	/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation	AVFoundation	_AVMediaCharacteristicLegible	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation	AVFoundation	_AVMediaTypeClosedCaption	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation	AVFoundation	_AVMediaTypeSubtitle	symbol_missing	ok	1	0			refs_m1=1, users=1
+powerpoint	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageDilate_ARGBFFFF	symbol_missing	ok	1	0			refs_m1=1, users=1
+powerpoint	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageHistogramCalculation_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
+powerpoint	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImagePremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
+powerpoint	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageUnpremultiplyData_RGBA8888	symbol_missing	ok	2	0			refs_m1=2, users=2
+powerpoint	missing_resolved	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate	_vImageVerticalReflect_ARGB8888	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyArrayOfAllGroups	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyArrayOfAllPeople	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_ABCopyRecordForUniqueId	symbol_missing	ok	1	0			refs_m1=1, users=1
@@ -452,6 +469,7 @@ powerpoint	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions
 powerpoint	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_OBJC_CLASS_$_DOMText	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit	WebKit	_WebArchivePboardType	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	library_change	/System/Library/Frameworks/AVFoundation.framework/Versions/A/AVFoundation	AVFoundation		incomplete	ok	4	0			missing_strong 4 -> 0; missing_weak 0 -> 0
+powerpoint	library_change	/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate	Accelerate		incomplete	ok	5	0			missing_strong 5 -> 0; missing_weak 0 -> 0
 powerpoint	library_change	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook		incomplete	ok	30	0			missing_strong 30 -> 0; missing_weak 0 -> 0
 powerpoint	library_change	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation		incomplete	ok	2	0			missing_strong 2 -> 0; missing_weak 0 -> 0
 powerpoint	library_change	/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia	CoreMedia		incomplete	ok	33	0			missing_strong 33 -> 0; missing_weak 0 -> 0
