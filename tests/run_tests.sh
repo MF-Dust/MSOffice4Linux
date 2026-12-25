@@ -192,6 +192,8 @@ run_warm_tests() {
     compile_if_needed nsstackview_hugging_test "$ROOT/tests/m9_5/nsstackview_hugging_test.m" -g -framework AppKit -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed nsfilemanager_replace_exdev_test "$ROOT/tests/m9_5/nsfilemanager_replace_exdev_test.m" -g -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed coregraphics_m9_5_test "$ROOT/tests/m9_5/coregraphics_m9_5_test.m" -g -framework CoreGraphics -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed o2image_rgbx_test "$ROOT/tests/m9_5/o2image_rgbx_test.m" -g -framework CoreGraphics -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed calayer_remove_uaf_test "$ROOT/tests/m9_5/calayer_remove_uaf_test.m" -g -framework QuartzCore -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -267,6 +269,8 @@ run_one m9_appkit_launch_doc_open "$GBIN/appkit_launch_doc_open_test"
 run_one m9_5_nsstackview_hugging "$GBIN/nsstackview_hugging_test"
 run_one m9_5_nsfilemanager_replace_exdev "$GBIN/nsfilemanager_replace_exdev_test"
 run_one m9_5_coregraphics "$GBIN/coregraphics_m9_5_test"
+run_one m9_5_o2image_rgbx "$GBIN/o2image_rgbx_test"
+run_one m9_5_calayer_remove_uaf "$GBIN/calayer_remove_uaf_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do
