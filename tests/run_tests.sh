@@ -196,6 +196,7 @@ run_warm_tests() {
     compile_if_needed calayer_remove_uaf_test "$ROOT/tests/m9_5/calayer_remove_uaf_test.m" -g -framework QuartzCore -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed assetcatalog_lzvn_test "$ROOT/tests/m9_5/assetcatalog_lzvn_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed ppt_slideshow_fixes_test "$ROOT/tests/m9_5/ppt_slideshow_fixes_test.m" -g -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed window_drag_resize_icon_test "$ROOT/tests/m9_5/window_drag_resize_icon_test.m" -g -framework AppKit -framework CoreGraphics -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -275,6 +276,7 @@ run_one m9_5_o2image_rgbx "$GBIN/o2image_rgbx_test"
 run_one m9_5_calayer_remove_uaf "$GBIN/calayer_remove_uaf_test"
 run_one m9_5_assetcatalog_lzvn "$GBIN/assetcatalog_lzvn_test"
 run_one m9_5_ppt_slideshow_fixes "$GBIN/ppt_slideshow_fixes_test"
+run_one m9_5_window_drag_resize_icon "$GBIN/window_drag_resize_icon_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do
