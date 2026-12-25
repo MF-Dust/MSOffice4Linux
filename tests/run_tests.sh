@@ -184,6 +184,9 @@ run_warm_tests() {
     compile_if_needed xim_text_input_test "$ROOT/tests/m6/xim_text_input_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed webkit_smoke_test "$ROOT/tests/m6/webkit_smoke_test.m" -g -framework AppKit -framework WebKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed webkit_delegate_queue_test "$ROOT/tests/m7/webkit_delegate_queue_test.m" -g -framework AppKit -framework QuartzCore -framework WebKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed madvise_dontneed_test "$ROOT/tests/m8/madvise_dontneed_test.c" -g -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed wv_cache_heap_test "$ROOT/tests/m8/wv_cache_heap_test.m" -g -framework AppKit -framework WebKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed nsaccessibility_orientation_test "$ROOT/tests/m8/nsaccessibility_orientation_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -251,6 +254,9 @@ run_one m5_fontconfig_mt "$GBIN/fontconfig_mt_test"
 run_one m6_xim_text_input "$GBIN/xim_text_input_test"
 run_one m6_webkit_smoke "$GBIN/webkit_smoke_test"
 run_one m7_webkit_delegate_queue "$GBIN/webkit_delegate_queue_test"
+run_one m8_madvise_dontneed "$GBIN/madvise_dontneed_test"
+run_one m8_wv_cache_heap "$GBIN/wv_cache_heap_test"
+run_one m8_nsaccessibility_orientation "$GBIN/nsaccessibility_orientation_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do
@@ -365,7 +371,7 @@ run_full_extras() {
             export DARLING_ROOT=$SLIM_ROOT/libexec/darling
             export PATH=$SLIM_ROOT/bin:$PATH
             export DPREFIX=$SLIM_PREFIX
-            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test && /Volumes/SystemRoot$BIN/xim_text_input_test && /Volumes/SystemRoot$BIN/webkit_smoke_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
+            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test && /Volumes/SystemRoot$BIN/xim_text_input_test && /Volumes/SystemRoot$BIN/webkit_smoke_test && /Volumes/SystemRoot$BIN/madvise_dontneed_test && /Volumes/SystemRoot$BIN/wv_cache_heap_test && /Volumes/SystemRoot$BIN/nsaccessibility_orientation_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
             local st_rc=$?
             local slog="$LOGS/slim-word-crash.log"
             local swlog="$LOGS/slim-word-windows.txt"

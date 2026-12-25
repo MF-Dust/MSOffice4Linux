@@ -135,11 +135,8 @@ static void *http_server_thread(void *arg) {
             send_http(cfd, "200 OK", "text/plain",
                       "Cache-Control: public,max-age=3600\r\n", "SYNC_OK", 0);
         } else if (strncmp(req, "GET /async ", 11) == 0) {
-            /* Keep /async uncached in the deterministic regression gate; the
-             * img + cached-async-XHR tiny-heap corruption is tracked in
-             * reports/M7-BLOCKERS.md with standalone repro tests/m7/wv_cache_split.m. */
             send_http(cfd, "200 OK", "text/plain",
-                      "Cache-Control: no-store\r\n", "ASYNC_OK", 0);
+                      "Cache-Control: public,max-age=3600\r\n", "ASYNC_OK", 0);
         } else {
             send_http(cfd, "404 Not Found", "text/plain", NULL, "not found", 0);
         }
