@@ -157,6 +157,24 @@ static int test_window_resize_and_discard(void) {
     // discardEventsMatchingMask:beforeEvent: must succeed without throwing
     [win discardEventsMatchingMask: NSAnyEventMask beforeEvent: nil];
 
+    // Modal window performClose: must abort modal and close on the first click
+    NSWindow *modalWin = [[[NSWindow alloc] initWithContentRect: NSMakeRect(200, 200, 320, 200)
+                                                      styleMask: NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
+                                                        backing: NSBackingStoreBuffered
+                                                          defer: NO] autorelease];
+    [modalWin setReleasedWhenClosed: NO];
+    NSModalSession session = [NSApp beginModalSessionForWindow: modalWin];
+    if ([NSApp modalWindow] != modalWin || ![modalWin isVisible]) {
+        fprintf(stderr, "FAIL: modal window did not become modal/visible\n");
+        fails++;
+    }
+    [modalWin performClose: nil];
+    if ([modalWin isVisible]) {
+        fprintf(stderr, "FAIL: modal window remained visible after 1st performClose:\n");
+        fails++;
+    }
+    [NSApp endModalSession: session];
+
     fprintf(stderr, "window_resize_and_discard: fails=%d\n", fails);
     return fails;
 }
