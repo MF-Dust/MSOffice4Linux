@@ -189,6 +189,9 @@ run_warm_tests() {
     compile_if_needed nsaccessibility_orientation_test "$ROOT/tests/m8/nsaccessibility_orientation_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed coretext_font_fallback_test "$ROOT/tests/m9/coretext_font_fallback_test.m" -g -framework CoreText -framework CoreGraphics -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed appkit_launch_doc_open_test "$ROOT/tests/m9/appkit_launch_doc_open_test.m" -g -fblocks -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed nsstackview_hugging_test "$ROOT/tests/m9_5/nsstackview_hugging_test.m" -g -framework AppKit -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed nsfilemanager_replace_exdev_test "$ROOT/tests/m9_5/nsfilemanager_replace_exdev_test.m" -g -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed coregraphics_m9_5_test "$ROOT/tests/m9_5/coregraphics_m9_5_test.m" -g -framework CoreGraphics -framework CoreFoundation -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -261,6 +264,9 @@ run_one m8_wv_cache_heap "$GBIN/wv_cache_heap_test"
 run_one m8_nsaccessibility_orientation "$GBIN/nsaccessibility_orientation_test"
 run_one m9_coretext_font_fallback "$GBIN/coretext_font_fallback_test"
 run_one m9_appkit_launch_doc_open "$GBIN/appkit_launch_doc_open_test"
+run_one m9_5_nsstackview_hugging "$GBIN/nsstackview_hugging_test"
+run_one m9_5_nsfilemanager_replace_exdev "$GBIN/nsfilemanager_replace_exdev_test"
+run_one m9_5_coregraphics "$GBIN/coregraphics_m9_5_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do
@@ -312,12 +318,18 @@ run_app_smoke() {
     local png="$LOGS/smoke-$key.png"
     rm -f "$clog" "$rlog" "$wlog" "$png"
     local t_app=$(date +%s.%N)
+    local doc_use=""
     if [ -n "$doc" ]; then
+        local ext="${doc##*.}"
+        doc_use="$LOGS/smoke-$key.$ext"
+        cp -f "$doc" "$doc_use"
+    fi
+    if [ -n "$doc_use" ]; then
         (darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
             DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
             M3_CRASH_OUT=/Volumes/SystemRoot$clog \
             "/Applications/$app.app/Contents/MacOS/$app" \
-            "/Volumes/SystemRoot$doc" </dev/null > "$rlog" 2>&1) &
+            "/Volumes/SystemRoot$doc_use" </dev/null > "$rlog" 2>&1) &
     else
         (darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
             DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
@@ -375,7 +387,7 @@ run_full_extras() {
             export DARLING_ROOT=$SLIM_ROOT/libexec/darling
             export PATH=$SLIM_ROOT/bin:$PATH
             export DPREFIX=$SLIM_PREFIX
-            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test && /Volumes/SystemRoot$BIN/xim_text_input_test && /Volumes/SystemRoot$BIN/webkit_smoke_test && /Volumes/SystemRoot$BIN/madvise_dontneed_test && /Volumes/SystemRoot$BIN/wv_cache_heap_test && /Volumes/SystemRoot$BIN/nsaccessibility_orientation_test && /Volumes/SystemRoot$BIN/coretext_font_fallback_test && /Volumes/SystemRoot$BIN/appkit_launch_doc_open_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
+            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test && /Volumes/SystemRoot$BIN/xim_text_input_test && /Volumes/SystemRoot$BIN/webkit_smoke_test && /Volumes/SystemRoot$BIN/madvise_dontneed_test && /Volumes/SystemRoot$BIN/wv_cache_heap_test && /Volumes/SystemRoot$BIN/nsaccessibility_orientation_test && /Volumes/SystemRoot$BIN/coretext_font_fallback_test && /Volumes/SystemRoot$BIN/appkit_launch_doc_open_test && /Volumes/SystemRoot$BIN/nsstackview_hugging_test && /Volumes/SystemRoot$BIN/nsfilemanager_replace_exdev_test && /Volumes/SystemRoot$BIN/coregraphics_m9_5_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
             local st_rc=$?
             local slog="$LOGS/slim-word-crash.log"
             local swlog="$LOGS/slim-word-windows.txt"
@@ -459,16 +471,16 @@ case "$MODE" in
     fast)
         run_warm_tests
         echo "== 3-app fast startup smoke (single warm prefix, early exit) =="
-        run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "sample |Word 2016 for Mac" 20
-        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "Excel 2016 for Mac" 20
-        run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "PowerPoint|420x141|420x226" 20
+        run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "smoke-word|sample |Word 2016 for Mac" 20
+        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "smoke-excel|sample|Window|Excel 2016 for Mac" 20
+        run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "smoke-powerpoint|sample|PowerPoint|420x141|420x226" 20
         ;;
     full)
         run_warm_tests
         echo "== 3-app fast startup smoke =="
-        run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "sample |Word 2016 for Mac" 20
-        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "Excel 2016 for Mac" 20
-        run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "PowerPoint|420x141|420x226" 20
+        run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "smoke-word|sample |Word 2016 for Mac" 20
+        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "smoke-excel|sample|Window|Excel 2016 for Mac" 20
+        run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "smoke-powerpoint|sample|PowerPoint|420x141|420x226" 20
         run_full_extras
         ;;
     soak)

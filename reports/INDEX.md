@@ -1,4 +1,4 @@
-# DarlingOffice 报告总索引（M0 – M9）
+# DarlingOffice 报告总索引（M0 – M9.5）
 
 本文档按里程碑索引所有阶段报告、核心根因/成果与对应提交哈希。空间瘦身与前缀收口审计见顶层 [STORAGE.md](STORAGE.md)。
 
@@ -19,6 +19,7 @@
 | **M7** | `m7` / `3a88a41` | `efb44cd29` | 微软登录页 WebView 白屏/挂起根治、SVG/XHR 异步渲染验收与空间瘦身收口 |
 | **M8** | `m8` / `f9301d2` | `015816b48` | WebKit 缓存 XHR 堆损坏（`MADV_DONTNEED` → `MADV_COLD`）根治、PowerPoint `can't read`（`NSAccessibility` 属性）修复 |
 | **M9** | `m9` / `75dcd46` | `43a7be861` | Excel 首启门控定位（`SetupUI_HasAppCompletedFirstRun`）、CoreText 拉丁/中文/数学分层字体回退修复 |
+| **M9.5** | `m9.5` | `ed3422db8` | 激活态三应用验收：修复 `ATSApplicationFontsPath="Fonts/"` 乱码、`NSStackView` hugging、`NSStandardWindowButtonCell`、`_CGDisplayGetDrawingContext`、`O2Path NULL`、`NSFileManager EXDEV`；Word 中文+英文保存 XML 闭环通过 |
 
 ## 专项与顶层文档
 
@@ -102,3 +103,8 @@
 - [M9-RUNTIME.md](m9/M9-RUNTIME.md) — M9 `--fast`/`--full` 回归、精简同步与空间复核
 - [M9-PATCHES.md](m9/M9-PATCHES.md) — Darling 与项目仓库补丁汇总
 - [M9-BLOCKERS.md](m9/M9-BLOCKERS.md) — M9 遗留问题与合规边界
+
+### M9.5 — Office 2016 激活态全功能验收（[m9.5/](m9.5/)）
+- [M9.5-ACTIVATED-VERIFICATION.md](m9.5/M9.5-ACTIVATED-VERIFICATION.md) — 三应用激活态渲染截图、Word `.docx` 保存 XML 校验、`--fast` 51/51 回归与空间复核
+- [M9.5-PATCHES.md](m9.5/M9.5-PATCHES.md) — 6 项 Darling 补丁明细与 4 框架 SHA-256 校验
+- [M9.5-BLOCKERS.md](m9.5/M9.5-BLOCKERS.md) — Word `0x...391` 崩溃、Excel 恢复弹窗与 PowerPoint `(Read-Only)` 等 M10 输入

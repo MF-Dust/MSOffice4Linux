@@ -2,18 +2,18 @@
 
 在 Linux 上基于 [Darling](https://github.com/darlinghq/darling) 兼容层研究、调试与运行 **Microsoft Office 2016 for Mac（16.16.27，x86_64）** 的隔离实验仓库。
 
-> 项目当前基线：**M9**（标签 `m9` / `75dcd46`，Darling 分支 `darlingoffice/m9` / `43a7be861`）。详细阶段报告见 [reports/INDEX.md](reports/INDEX.md)。
+> 项目当前基线：**M9.5**（分支 `m9.5`，Darling 分支 `darlingoffice/m9.5`；前序标签 `m9` / `75dcd46`）。详细阶段报告见 [reports/INDEX.md](reports/INDEX.md)。
 
-## Office 2016 兼容现状（M9）
+## Office 2016 兼容现状（M9.5 激活态）
 
-| 应用 | 启动与主窗口 | 文档打开 / 解析 | 字体与排版 | 登录与激活边界 |
-|---|---|---|---|---|
-| **Microsoft Word** | 稳定点亮主窗口，冒烟 ~6.1s，无 UAF/SIGILL | 可正常打开 `cn_formula.docx` 创建 `800×600` 文档窗口 | `Helvetica Neue` 拉丁度量 + `Microsoft YaHei` 中文 + `Cambria Math` 数学回退 | 可通过真实 `WebKit.framework` 渲染微软登录页，未输入凭据 |
-| **Microsoft Excel** | 稳定点亮主窗口，冒烟 ~4.0s | 首启未完成时受自身 `SetupUI_HasAppCompletedFirstRun` 门控返回 `Code=3072`；点击 `"Get started >"` 后进入激活页 | 同上 | 同上 |
-| **Microsoft PowerPoint** | 稳定点亮主窗口，冒烟 ~5.6s | `sample.pptx` 与 `Office Theme.thmx` 正常打开（`1600×900`），无 `can't read` / Repair 弹窗 | 同上 | 同上 |
+| 应用 | 启动与主界面渲染 | 文档正文 / 公式 / 中文 | 编辑与保存 XML 校验 |
+|---|---|---|---|
+| **Microsoft Word** | 激活态全宽蓝色 Ribbon、工具栏、状态栏与圆形窗口按钮正常（无蓝条纹/无模态遮挡），冒烟 ~6.4s | 包内 487 MiB 字体（含 `Deng.ttf`）已加载，中英文与 OMML `x²+y²=r²` 全部锐利清晰 | 插入英文与粘贴中文后 `File -> Save` 原子落盘（`1,130 B → 11,844 B`），`word/document.xml` 完整保留新增内容与公式（偶发 `0x...391` 后台崩溃待 M10） |
+| **Microsoft Excel** | 激活态全宽绿色 Ribbon、工具栏、公式栏 **`A1 \| fx 项目`**、完整网格与状态栏正常，冒烟 ~4.3s | 中文表头、`苹果`/`10`、`香蕉`/`25`、`合计`/`35`（`SUM(B2:B3)`）正确显示 | 自动恢复 `NSAlert` 弹窗 `Cancel` 点击未关闭，阻塞本轮自动化保存校验（待 M10） |
+| **Microsoft PowerPoint** | 激活态全宽橙色 Ribbon、工具栏、缩略图、主画布、备注栏与 `File` 菜单正常，冒烟 ~6.4s | `DarlingOffice M9.5 中文测试` 与中英文混排清晰锐利；画布点击 `si_addr=0x8` 崩溃已修复 | `/Volumes/SystemRoot/...` 下打开仍为 `(Read-Only)`（`Save` 灰显），待 M10 排查文件锁/权限 |
 
-- **精简运行层**：`opt/darling-slim` 体积 **`375.47 MiB`**（1,338 文件，较 `opt/darling-m2` 的 `675.94 MiB` 节省 **`44.5%`**），通过 `--full` 冒烟。
-- **Btrfs 独占空间**：`12.52 GiB`（预算上限 `20 GiB`；详情见 [reports/STORAGE.md](reports/STORAGE.md)）。
+- **精简运行层**：`opt/darling-slim` 体积 **`375.48 MiB`**（1,338 文件，较 `opt/darling-m2` 的 `675.95 MiB` 节省 **`44.5%`**），4 个变更框架校验和一致。
+- **Btrfs 独占空间**：`12.54 GiB`（预算上限 `20 GiB`；详情见 [reports/STORAGE.md](reports/STORAGE.md)）。
 
 ## 核心 Darling 补丁汇总
 
@@ -28,6 +28,7 @@
 | M7 | `CFNetwork` / `cocotron` | 微软登录页 WebView 白屏/挂起根治（SVG + 异步 XHR 重绘） |
 | M8 | `xnu` / `cocotron` | macOS `MADV_DONTNEED` → Linux `MADV_COLD` 消除堆损坏；`NSAccessibility` 方向与单位属性修复 PowerPoint `can't read` |
 | M9 | `cocotron` (`Onyx2D`) | `O2Font_freetype.m` 拉丁/中文/数学分层字体回退，阻止 `zh_CN` locale 劫持拉丁标准字族 |
+| M9.5 | `cocotron` / `Foundation` | `ATSApplicationFontsPath` 尾部斜杠、`NSStackView` hugging、`NSStandardWindowButtonCell` `cellSize`、`_CGDisplayGetDrawingContext`、`O2Path NULL` 守卫、`NSFileManager` `EXDEV` 跨挂载点替换 |
 
 ## 目录结构
 
@@ -87,7 +88,7 @@ tools/run_office_desktop.sh word --kill
 统一扁平主入口为 [tests/run_tests.sh](tests/run_tests.sh)：
 
 ```bash
-tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（48/48，~39s）
+tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（51/51，~41s）
 tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟（56/56，~181s）
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
 tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制至 tests/build/
