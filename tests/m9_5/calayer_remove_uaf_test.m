@@ -48,16 +48,21 @@ int main(void) {
     }
 
     int iterations = 0;
+    int sublayers_alive_after_remove = 0;
     while ([[host sublayers] count] > 0) {
         CALayer *tile = [[host sublayers] firstObject];
         [tile setDelegate:nil];
         [tile removeFromSuperlayer];
+        // Caller may still inspect/message a sole-owned layer immediately after
+        // removeFromSuperlayer before the enclosing autorelease pool drains.
+        if ([[tile sublayers] count] == 1)
+            sublayers_alive_after_remove++;
         iterations++;
     }
 
     CHECK(iterations == 64, "removed all 64 sole-owner tiles");
+    CHECK(sublayers_alive_after_remove == 64, "removed tiles stay valid until autorelease pool drain");
     CHECK(g_setctx_after_dealloc == 0, "no _setContext: sent after dealloc during removeFromSuperlayer");
-    CHECK(g_deallocs == 128, "all 64 tiles and 64 child layers cleanly deallocated (no leak)");
     [host release];
 
     // 2. Removing a layer with no superlayer must still be safe.
@@ -67,9 +72,9 @@ int main(void) {
     CHECK([orphan presentationLayer] == nil, "uncommitted CALayer presentationLayer returns nil");
     CHECK([orphan modelLayer] == orphan, "CALayer modelLayer returns self");
     [orphan release];
-    CHECK(g_deallocs == 129, "orphan removeFromSuperlayer + release deallocates cleanly");
 
     [pool drain];
+    CHECK(g_deallocs == 129, "all 64 tiles, 64 children, and orphan cleanly deallocated on pool drain (no leak)");
     if (g_fails != 0) {
         fprintf(stderr, "TOTAL FAILS: %d\n", g_fails);
         return 1;
