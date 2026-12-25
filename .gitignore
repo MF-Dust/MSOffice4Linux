@@ -29,3 +29,4 @@ logs/
 *~
 .DS_Store
 build-m2/
+tests/bin-m9/
