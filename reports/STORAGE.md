@@ -310,3 +310,59 @@ Exact project root `btrfs filesystem du -s --raw .`:
   `/home/mf/MSOffice4Linux-slim-backup/project-pre-filter-repo.bundle` and
   `project-git-dir-pre.tar.gz` (~2.9 MB); raw logs backup was removed after compressed
   logs passed integrity checks.
+
+---
+
+## 3. M7 Storage Slimming & Prefix Consolidation (2026-12-20)
+
+### 3.1 Actions Performed
+1. **Consolidated runtime prefixes** (keeping only active `dprefix-m7` and slim `dprefix-slim`; updated default prefix in `tests/run_tests.sh` and `tools/run_office_desktop.sh` to `dprefix-m7` in commit `d7ea109`):
+   - Removed: `dprefix-m2`, `dprefix-m2-word`, `dprefix-m2-excel`, `dprefix-m2-powerpoint`, `dprefix-m3`, `dprefix-m4`, `dprefix-m4.5`, `dprefix-m5`, `dprefix-m6`, and all corresponding `.workdir` directories (including `dprefix-m4-fresh.workdir`).
+   - Kept: `dprefix-m7` (+ `.workdir`), `dprefix-slim` (+ `.workdir`).
+   - Policy going forward: reuse the single active runtime prefix rather than cloning a new `dprefix-mN` each milestone.
+2. **Removed WebKit / JSC intermediate `.o` files in `build-m2`**:
+   - Deleted **2,255** `.o` files (`22.68 GiB`) under `build-m2/src/external/WebKit/darling/x86_64/` (`WebCore` `14G`, `WebKit` `5.2G`, `JavaScriptCore` `2.6G`, `WebKitLegacy` `935M`, `WTF` `81M`, `bmalloc` `12M`).
+   - Installed `JavaScriptCore.framework` and `WebKit.framework` remain intact in `opt/darling-m2` and `opt/darling-slim`.
+   - High-frequency incremental build artifacts remain intact (`cocotron` `80M`, `cfnetwork` `5.6M`, `corefoundation` `15M`).
+3. **Removed intermediate `xar` unpack directory**:
+   - Removed `samples/office2016/xar` (`1.8G`).
+   - Retained `Microsoft_Office_16.16.20101200_Installer.pkg` (`1.7G`), `raw` (`3.2G`), and `installed` (`5.4G`).
+4. **Compressed remaining large logs (`> 1 MiB`)**:
+   - Compressed `logs/m5/build-nscgsim-fix.txt` (`1.5M`) → `.zst` (verified with `zstd -t`); `0` uncompressed logs `> 1 MiB` remain under `logs/`.
+5. **Consolidated Git branches** (all milestone history preserved via tags `m0`..`m6`):
+   - Project repo: deleted `m2`, `m3`, `m4`, `m4.5`, `m5`, `m6`; kept single branch **`m7`**.
+   - Darling repo: deleted local `darlingoffice/m2`, `m3`, `m4`, `m4.5`, `m5`, `m6`; kept single local branch **`darlingoffice/m7`**.
+
+### 3.2 Before / After Comparison
+
+| Metric | Before | After | Delta |
+|---|---:|---:|---:|
+| `df -h .` Used | 99G (21%) | **92G (20%)** | **-7G** |
+| `df -h .` Avail | 378G | **384G** | **+6G** |
+| `du -xhd1 .` total | 92G | **35G** | **-57G (-62.0%)** |
+| `btrfs filesystem du -s .` Total (logical) | 88.73 GiB | **32.59 GiB** | **-56.14 GiB (-63.3%)** |
+| `btrfs filesystem du -s .` Exclusive (physical) | 37.03 GiB | **12.41 GiB** | **-24.62 GiB (-66.5%)** |
+| `btrfs filesystem du -s .` Set shared (physical) | 2.58 GiB | **2.56 GiB** | -0.02 GiB |
+| `build-m2` (`du -sh`) | 27G | **3.6G** | **-23.4G** |
+| `build-m2/src/external/WebKit` | 24G | **644M** | **-23.4G** |
+| `samples` (`du -sh`) | 12G | **11G** | **-1.8G** (`xar`) |
+| `logs` (`du -sh`) | 56M | **55M** | -1M |
+
+Note: `dprefix-*.workdir/private/work` are root-only overlayfs work directories; `du` and `btrfs filesystem du` emit expected permission warnings for the two retained workdirs (`dprefix-m7.workdir`, `dprefix-slim.workdir`).
+
+### 3.3 Top-Level Breakdown After Cleanup (`du -xhd1 .`)
+
+| Directory | Size |
+|---|---:|
+| `samples` | 11G |
+| `upstream` | 8.6G |
+| `dprefix-m7` | 5.6G |
+| `dprefix-slim` | 5.5G |
+| `build-m2` | 3.6G |
+| `opt` | 1.1G |
+| `logs` | 55M |
+| `.venv` | 34M |
+| `tests` | 4.8M |
+| `.git` | 1.2M |
+| `reports` / `tools` | 660K / 436K |
+| **Total** | **35G** |
