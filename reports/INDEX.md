@@ -1,0 +1,104 @@
+# DarlingOffice 报告总索引（M0 – M9）
+
+本文档按里程碑索引所有阶段报告、核心根因/成果与对应提交哈希。空间瘦身与前缀收口审计见顶层 [STORAGE.md](STORAGE.md)。
+
+> 注：历史报告正文中提及的同阶段文件名（如 `M4-BLOCKERS.md`）均位于同一里程碑子目录内；跨阶段引用路径以本索引为准。
+
+## 里程碑总览
+
+| 里程碑 | 标签 / 项目提交 | Darling 提交 | 核心主题与关键成果 |
+|---|---|---|---|
+| **M0** | `m0` / `a517d7c` | `3f6e63790` | 环境普查、Darling 源码构建、运行时验证、目标框架清点与 `macho_scan.py` v1 |
+| **M1** | `m1` / `dc1c179` | `348b873f1` | Office 2016（16.16.27）样本解包、`macho_scan.py` v2、Word/Excel/PowerPoint 静态依赖分析 |
+| **M2** | `m2` / `4627ea9` | `5b616fdbc` | 真实 `JavaScriptCore.framework` 构建、CoreText 与 `CFStreamCreateBoundPair`/`CFURL` 符号补齐 |
+| **M3** | `m3` / `2f6e07e` | `6aa79ae34` | guest 崩溃采集器与离线符号化、`NSAtom`/tagged pointer、`LaunchServices`、`CFHTTPMessage` 与 `hostcerts` 修复 |
+| **M4** | `m4` / `251bd0f` | `3e8d5fc2e` | `login.keychain` 守护进程、`Accelerate vImage`、AppKit 追踪区域递归修复、三应用主窗口点亮与 WebKit 探测 |
+| **M4.5** | `m4.5` / `206251d` | `a1a07d17b` | nib `NSColor` UAF 与 `NSGraphicsContext`/`NSCopyObject` 下溢修复、文档打开验证、`opt/darling-slim` 裁剪原型 |
+| **M5** | `m5` / `1c7de8c` | `0dce211f1` | 扁平高速测试框架 `tests/run_tests.sh`、`CFCalendar` 与 `fontconfig` 多线程安全修复、标准 `sample.pptx` 替换 |
+| **M6** | `m6` / `69b6b74` | `c61c5db21` | X11/XIM 中文 UTF-8 输入修复、真实 `WebKit.framework` 构建接入、`tools/run_office_desktop.sh` 桌面启动器 |
+| **M7** | `m7` / `3a88a41` | `efb44cd29` | 微软登录页 WebView 白屏/挂起根治、SVG/XHR 异步渲染验收与空间瘦身收口 |
+| **M8** | `m8` / `f9301d2` | `015816b48` | WebKit 缓存 XHR 堆损坏（`MADV_DONTNEED` → `MADV_COLD`）根治、PowerPoint `can't read`（`NSAccessibility` 属性）修复 |
+| **M9** | `m9` / `75dcd46` | `43a7be861` | Excel 首启门控定位（`SetupUI_HasAppCompletedFirstRun`）、CoreText 拉丁/中文/数学分层字体回退修复 |
+
+## 专项与顶层文档
+
+- [STORAGE.md](STORAGE.md) — 磁盘占用审计、历史前缀清理、WebKit 中间产物回收与 Btrfs 独占空间记录
+
+## 分阶段报告目录
+
+### M0 — 环境基线与静态扫描（[m0/](m0/)）
+- [ENVIRONMENT.md](m0/ENVIRONMENT.md) — 宿主环境、内核、文件系统与隔离依赖清点
+- [BUILD.md](m0/BUILD.md) — Darling 初始编译与安装记录
+- [FRAMEWORK-STATUS.md](m0/FRAMEWORK-STATUS.md) — 目标框架实现度与 stub 状态
+- [COMPATIBILITY.md](m0/COMPATIBILITY.md) — Office 兼容性评估方法与后续路线
+- [BLOCKERS.md](m0/BLOCKERS.md) — M0 阻塞项与风险清单
+
+### M1 — Office 2016 静态分析（[m1/](m1/)）
+- [M1-SAMPLE.md](m1/M1-SAMPLE.md) — Office 2016（16.16.27）合法样本结构与解包记录
+- [M1-WORD.md](m1/M1-WORD.md) — Word 静态依赖与首次启动分析
+- [M1-EXCEL.md](m1/M1-EXCEL.md) — Excel 静态依赖分析
+- [M1-POWERPOINT.md](m1/M1-POWERPOINT.md) — PowerPoint 静态依赖分析
+- [M1-BLOCKERS.md](m1/M1-BLOCKERS.md) — M1 缺失符号与阻塞分级
+- 数据表：[M1-MISSING-SYMBOLS.tsv](m1/M1-MISSING-SYMBOLS.tsv)、[M1-SHARED-GAPS.tsv](m1/M1-SHARED-GAPS.tsv)
+
+### M2 — JSC 与关键符号补齐（[m2/](m2/)）
+- [M2-JSC.md](m2/M2-JSC.md) — `JavaScriptCore.framework` 隔离工具链构建与校验
+- [M2-CORETEXT.md](m2/M2-CORETEXT.md) — CoreText 字体枚举与接口补齐
+- [M2-RUNTIME.md](m2/M2-RUNTIME.md) — M2 三应用运行时进展
+- [M2-PATCHES.md](m2/M2-PATCHES.md) — Darling 补丁汇总
+- [M2-BLOCKERS.md](m2/M2-BLOCKERS.md) — M2 遗留问题
+- 数据表：[M2-SYMBOL-DIFF.tsv](m2/M2-SYMBOL-DIFF.tsv)（`tests/run_tests.sh --full` 持续刷新）
+
+### M3 — 崩溃采集与启动期修复（[m3/](m3/)）
+- [M3-CRASH-HARNESS.md](m3/M3-CRASH-HARNESS.md) — `libm3crash.dylib` 与 `m3_symbolize.py` 崩溃采集与符号化
+- [M3-CRASH-ANALYSIS.md](m3/M3-CRASH-ANALYSIS.md) — tagged pointer、`LaunchServices`、`CFHTTPMessage`、`hostcerts` 根因分析
+- [M3-RUNTIME.md](m3/M3-RUNTIME.md) — M3 运行时验证与三应用启动结果
+- [M3-PATCHES.md](m3/M3-PATCHES.md) — Darling 补丁汇总
+- [M3-BLOCKERS.md](m3/M3-BLOCKERS.md) — M3 遗留问题
+
+### M4 — Keychain 与主窗口点亮（[m4/](m4/)）
+- [M4-KEYCHAIN.md](m4/M4-KEYCHAIN.md) — `login.keychain` 与守护进程持久化修复
+- [M4-MAIN-WINDOW.md](m4/M4-MAIN-WINDOW.md) — AppKit 追踪区域递归修复与三应用主窗口点亮
+- [M4-WEBKIT-PROBE.md](m4/M4-WEBKIT-PROBE.md) — Sign In 登录页 WebKit 探测
+- [M4-PATCHES.md](m4/M4-PATCHES.md) — Darling 补丁汇总
+- [M4-BLOCKERS.md](m4/M4-BLOCKERS.md) — M4 遗留问题
+
+### M4.5 — UAF 修复与精简运行时（[m4.5/](m4.5/)）
+- [M4.5-UAF-ANALYSIS.md](m4.5/M4.5-UAF-ANALYSIS.md) — nib `NSColor` UAF 与 `NSCopyObject` 下溢根因与修复
+- [M4.5-DOC-RENDERING.md](m4.5/M4.5-DOC-RENDERING.md) — 三应用本地文档打开与渲染观察
+- [M4.5-RUNTIME-SLIM.md](m4.5/M4.5-RUNTIME-SLIM.md) — `tools/prune_runtime.py` 与 `opt/darling-slim` 审计
+- [M4.5-PATCHES.md](m4.5/M4.5-PATCHES.md) — Darling 补丁汇总
+- [M4.5-BLOCKERS.md](m4.5/M4.5-BLOCKERS.md) — M4.5 遗留问题
+
+### M5 — 扁平高速测试框架与偶发崩溃根治（[m5/](m5/)）
+- [M5-TEST-SPEEDUP.md](m5/M5-TEST-SPEEDUP.md) — `tests/run_tests.sh` 重构与提速对比
+- [M5-CRASH-FIXES.md](m5/M5-CRASH-FIXES.md) — `MsoReleasePDFObj`（`CFCalendar`）与 PowerPoint `si_addr=0x8`（`fontconfig`）多线程竞态修复
+- [M5-RUNTIME.md](m5/M5-RUNTIME.md) — 标准 `sample.pptx` 与精简运行时验证
+- [M5-PATCHES.md](m5/M5-PATCHES.md) — Darling 补丁汇总
+- [M5-BLOCKERS.md](m5/M5-BLOCKERS.md) — M5 遗留问题
+
+### M6 — XIM 中文输入与真实 WebKit（[m6/](m6/)）
+- [M6-XIM-INPUT.md](m6/M6-XIM-INPUT.md) — Cocotron X11/XIM UTF-8 中文输入修复
+- [M6-SIGNIN-WEBKIT.md](m6/M6-SIGNIN-WEBKIT.md) — 真实 `WebKit.framework` 构建与登录页加载
+- [M6-DESKTOP.md](m6/M6-DESKTOP.md) — `tools/run_office_desktop.sh` KDE Plasma 实机桌面启动
+- [M6-PATCHES.md](m6/M6-PATCHES.md) — Darling 补丁汇总
+- [M6-BLOCKERS.md](m6/M6-BLOCKERS.md) — M6 遗留问题
+
+### M7 — 登录页 WebView 白屏与挂起根治（[m7/](m7/)）
+- [M7-SIGNIN-RENDER.md](m7/M7-SIGNIN-RENDER.md) — 登录页白屏/挂起根因、修复与渲染截图结论
+- [M7-PATCHES.md](m7/M7-PATCHES.md) — Darling 补丁汇总
+- [M7-BLOCKERS.md](m7/M7-BLOCKERS.md) — M7 遗留问题
+
+### M8 — 堆损坏根治与 PowerPoint 文件解析打通（[m8/](m8/)）
+- [M8-HEAP-FIX.md](m8/M8-HEAP-FIX.md) — WebKit 缓存 XHR tiny 堆损坏根治（macOS `MADV_DONTNEED` → Linux `MADV_COLD`）
+- [M8-PPT-READ.md](m8/M8-PPT-READ.md) — PowerPoint `can't read` 根治（`NSAccessibility` 方向与单位属性）
+- [M8-RUNTIME.md](m8/M8-RUNTIME.md) — 回归验证、精简同步与 Word/Excel 字体审计
+- [M8-PATCHES.md](m8/M8-PATCHES.md) — Darling 补丁汇总
+- [M8-BLOCKERS.md](m8/M8-BLOCKERS.md) — M8 遗留问题
+
+### M9 — Excel 打开链路定位与 CoreText 字体回退（[m9/](m9/)）
+- [M9-EXCEL-OPEN.md](m9/M9-EXCEL-OPEN.md) — Excel `Code=3072` 首启门控（`SetupUI_HasAppCompletedFirstRun`）排查
+- [M9-FONT-FALLBACK.md](m9/M9-FONT-FALLBACK.md) — `O2Font_freetype.m` 拉丁/中文/数学分层字体回退修复
+- [M9-RUNTIME.md](m9/M9-RUNTIME.md) — M9 `--fast`/`--full` 回归、精简同步与空间复核
+- [M9-PATCHES.md](m9/M9-PATCHES.md) — Darling 与项目仓库补丁汇总
+- [M9-BLOCKERS.md](m9/M9-BLOCKERS.md) — M9 遗留问题与合规边界

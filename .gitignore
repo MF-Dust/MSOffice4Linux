@@ -1,25 +1,21 @@
 # Large / generated / upstream trees (kept in workspace, not committed)
 upstream/
 build/
+build-m2/
 opt/
 .venv/
 dprefix-m*/
 dprefix-slim/
 dprefix-*.workdir/
-tests/bin/
-tests/bin-m2/
-tests/bin-m3/
-tests/bin-m4/
-tests/bin-m4_5/
-tests/bin-m5/
-tests/bin-m6/
-tests/bin-m7/
-tests/bin-m8/
-tests/fixtures/
 samples/
 __pycache__/
 *.pyc
 .ovltest/
+
+# Unified guest test build output (and legacy bin* dirs if old scripts run)
+tests/build/
+tests/bin*/
+tests/fixtures/
 
 # Logs are workspace evidence only (see reports/STORAGE.md); large logs are zstd-compressed.
 logs/
@@ -28,5 +24,3 @@ logs/
 *.swp
 *~
 .DS_Store
-build-m2/
-tests/bin-m9/

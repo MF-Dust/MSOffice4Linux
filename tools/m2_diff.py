@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare M1 (baseline) and M2 macho_scan JSON reports for Word/Excel/PowerPoint.
 
-Usage: m2_diff.py [--m1-dir logs/m1] [--m2-dir logs/m2] [--tsv reports/M2-SYMBOL-DIFF.tsv]
+Usage: m2_diff.py [--m1-dir logs/m1] [--m2-dir logs/m2] [--tsv reports/m2/M2-SYMBOL-DIFF.tsv]
 """
 import argparse
 import collections
@@ -60,7 +60,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--m1-dir", default=os.path.join(REPO, "logs/m1"))
     ap.add_argument("--m2-dir", default=os.path.join(REPO, "logs/m2"))
-    ap.add_argument("--tsv", default=os.path.join(REPO, "reports/M2-SYMBOL-DIFF.tsv"))
+    ap.add_argument("--tsv", default=os.path.join(REPO, "reports/m2/M2-SYMBOL-DIFF.tsv"))
     a = ap.parse_args()
     rows = []
     metrics = ["macho_slices", "files_scanned", "libraries_total", "libraries_missing",

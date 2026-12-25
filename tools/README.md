@@ -1,4 +1,26 @@
-# tools/macho_scan.py — Mach-O 静态依赖分析工具
+# tools/ 工具集说明
+
+本目录包含 DarlingOffice 的静态依赖分析、运行时裁剪、崩溃符号化、桌面启动与 X11 辅助脚本。
+
+## 工具一览
+
+| 工具 | 用途 | 常用命令 |
+|---|---|---|
+| `macho_scan.py` | 纯标准库 Mach-O 静态依赖、导入/导出符号与闭包分析（schema v2） | `python3 tools/macho_scan.py "<App>.app" --arch x86_64 --darling-root opt/darling-m2/libexec/darling --json out.json --tsv out.tsv --tsv-libraries libs.tsv` |
+| `prune_runtime.py` | 审计并基于 Btrfs reflink 生成精简运行层 `opt/darling-slim` | `python3 tools/prune_runtime.py --source opt/darling-m2 --output opt/darling-slim --runtime-log logs/m6/word-webview-crash.log --scan-tsv logs/m5/full/20-scan-word-libs.tsv --manifest logs/slim-manifest.json`（加 `--apply` 实际执行） |
+| `run_office_desktop.sh` | 在宿主 KDE Plasma（X11/XWayland）桌面启动 Word/Excel/PowerPoint，透传 DISPLAY/locale/XIM | `tools/run_office_desktop.sh word [--slim] [--prefix dprefix-m7] [--dry-run] [-- <doc>]` |
+| `m3_symbolize.py` | 离线符号化 `libm3crash.dylib` 产出的 guest 崩溃报告（DWARF + Office 基址偏移） | `python3 tools/m3_symbolize.py logs/crash.log` |
+| `m1_analyze.py` | 汇总三应用 `macho_scan` JSON 与 Darling 符号目录，输出 `reports/m1/M1-*.tsv` | `python3 tools/m1_analyze.py` |
+| `m2_diff.py` | 对比 M1 基线与当前 `macho_scan` 报告，刷新 `reports/m2/M2-SYMBOL-DIFF.tsv` | `python3 tools/m2_diff.py --m1-dir logs/m1 --m2-dir logs/m5/full --tsv reports/m2/M2-SYMBOL-DIFF.tsv` |
+| `m2_jsc_verify.py` | 校验已安装 `JavaScriptCore.framework` 导出符号完整性 | `python3 tools/m2_jsc_verify.py --root opt/darling-m2/libexec/darling --json logs/jsc-verify.json` |
+| `darling_symbol_catalog.py` | 构建 Darling stub 框架与 abort-on-call 符号清单 | `python3 tools/darling_symbol_catalog.py --darling-src upstream/darling --installed-root opt/darling-m2/libexec/darling` |
+| `framework_inventory.py` | 清点目标 macOS 框架在 Darling 中的架构、导出计数与头文件 | `python3 tools/framework_inventory.py --darling-root opt/darling-m2/libexec/darling` |
+| `x11_list_windows.py` | 轻量枚举 X11 顶层窗口 ID、几何尺寸与标题（无 `xwininfo`/`xdotool` 依赖） | `python3 tools/x11_list_windows.py :98` |
+| `x11_click.py` | 通过 XTEST 向指定 X11 坐标发送鼠标左键点击（用于自动化 UI 冒烟） | `python3 tools/x11_click.py :98 640 670` |
+
+---
+
+## `macho_scan.py` 详解 — Mach-O 静态依赖分析工具
 
 纯 Python 3 标准库实现（无第三方依赖），直接解析 Mach-O 元数据（header、load commands、
 symbol table、dyld export trie、chained fixups imports、Objective-C classlist），不反汇编代码。
@@ -140,7 +162,7 @@ record  file  arch  library  symbol  kind  status  detail
 `tests/test_macho_scan.sh` 用宿主 clang + `ld64.lld` 生成合成 Mach-O（普通 dylib、
 `LC_REEXPORT_DYLIB`、弱引用、缺失库/缺失符号、假 Darling 根目录），断言 JSON/TSV 输出。
 真实 `.app` 验证在 M0 构建安装后对 Darling 自带的 TextEdit.app / Finder.app 进行（见
-`reports/COMPATIBILITY.md` 与 `logs/`）。
+`reports/m0/COMPATIBILITY.md` 与 `logs/`）。
 
 
 ## M1 增强（schema `darlingoffice.macho_scan/2`）

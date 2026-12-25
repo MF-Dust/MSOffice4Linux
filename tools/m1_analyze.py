@@ -3,8 +3,8 @@
 
 Produces:
   * per-app stats JSON (logs/m1/50-m1-analysis.json)
-  * reports/M1-MISSING-SYMBOLS.tsv
-  * reports/M1-SHARED-GAPS.tsv
+  * reports/m1/M1-MISSING-SYMBOLS.tsv
+  * reports/m1/M1-SHARED-GAPS.tsv
   * console summary
 """
 import argparse
@@ -282,8 +282,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--catalog", default=os.path.join(REPO, "logs/m1/30-darling-symbol-catalog.json"))
     ap.add_argument("--out-json", default=os.path.join(REPO, "logs/m1/50-m1-analysis.json"))
-    ap.add_argument("--missing-tsv", default=os.path.join(REPO, "reports/M1-MISSING-SYMBOLS.tsv"))
-    ap.add_argument("--shared-tsv", default=os.path.join(REPO, "reports/M1-SHARED-GAPS.tsv"))
+    ap.add_argument("--missing-tsv", default=os.path.join(REPO, "reports/m1/M1-MISSING-SYMBOLS.tsv"))
+    ap.add_argument("--shared-tsv", default=os.path.join(REPO, "reports/m1/M1-SHARED-GAPS.tsv"))
     a = ap.parse_args()
     catalog = json.load(open(a.catalog))
     apps = {}

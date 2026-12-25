@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Unified flat high-speed regression runner for DarlingOffice (M0 through M5).
+# Unified flat high-speed regression runner for DarlingOffice (M0 through M9+).
 #
 # Modes:
-#   --fast  (default) Warm-container M0-M5 guest tests + loginkeychain + hostcerts
+#   --fast  (default) Warm-container M0-M9 guest tests + loginkeychain + hostcerts
 #                     + 3-app fast startup smoke (target: < 60s wall clock)
 #   --full            --fast + Mach-O static scans + M1/M2 diff + opt/darling-slim smoke
 #   --soak            Word 10x open .docx + PowerPoint 10x launch stress test
@@ -48,7 +48,7 @@ export DPREFIX=$PREFIX
 SLIM_ROOT=$ROOT/opt/darling-slim
 SLIM_PREFIX=$ROOT/dprefix-slim
 SAMPLES=$ROOT/samples/m5
-BIN=$ROOT/tests/bin-m5
+BIN=$ROOT/tests/build
 LOGS=$ROOT/logs/m5/$MODE
 mkdir -p "$BIN" "$LOGS"
 
@@ -364,8 +364,8 @@ run_full_extras() {
     note scan_excel "$(grep -q 'RC=0' "$LOGS/21-scan-excel.txt" && echo PASS || echo FAIL)" "$LOGS/21-scan-excel.txt"
     note scan_powerpoint "$(grep -q 'RC=0' "$LOGS/22-scan-powerpoint.txt" && echo PASS || echo FAIL)" "$LOGS/22-scan-powerpoint.txt"
 
-    python3 "$ROOT/tools/m2_diff.py" --m1-dir "$ROOT/logs/m1" --m2-dir "$LOGS" --tsv "$ROOT/reports/M2-SYMBOL-DIFF.tsv" > "$LOGS/m1-m2-diff.txt" 2>&1
-    note m1_m2_diff "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "$ROOT/reports/M2-SYMBOL-DIFF.tsv"
+    python3 "$ROOT/tools/m2_diff.py" --m1-dir "$ROOT/logs/m1" --m2-dir "$LOGS" --tsv "$ROOT/reports/m2/M2-SYMBOL-DIFF.tsv" > "$LOGS/m1-m2-diff.txt" 2>&1
+    note m1_m2_diff "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "$ROOT/reports/m2/M2-SYMBOL-DIFF.tsv"
 
     # opt/darling-slim smoke test
     timeout -s KILL 15 darling shutdown >/dev/null 2>&1 || true
