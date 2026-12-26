@@ -1,6 +1,6 @@
-From 6f6f7ff082fb12f7371356e4825b23f6228f6ea0 Mon Sep 17 00:00:00 2001
+From 6f80893938b13c7bebb5488569a92f17874a5a1a Mon Sep 17 00:00:00 2001
 From: DarlingOffice Contributor <dev@local>
-Date: Sat, 26 Dec 2026 22:09:52 +0800
+Date: Sat, 26 Dec 2026 22:35:34 +0800
 Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  rects, and launch lifecycle
 
@@ -13,10 +13,11 @@ Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  AppKit/NSAccessibilityStorage.h             |  22 +
  AppKit/NSApplication.m                      |  36 +-
  AppKit/NSAssetCatalog.m                     |  91 +++
+ AppKit/NSBox.m                              |  10 +
  AppKit/NSButton.m                           |  15 +
  AppKit/NSButtonCell.m                       |  48 +-
  AppKit/NSCGSInputMethod.m                   |  18 +-
- AppKit/NSCell.m                             | 167 +++++-
+ AppKit/NSCell.m                             | 176 +++++-
  AppKit/NSCollectionView/NSCollectionView.m  |   3 +
  AppKit/NSColor.subproj/NSColor.m            |  73 ++-
  AppKit/NSControl.m                          |  25 +-
@@ -38,6 +39,7 @@ Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  AppKit/NSStackView.m                        |  24 +-
  AppKit/NSStringDrawer.m                     |  76 ++-
  AppKit/NSStringDrawing.m                    |  18 +-
+ AppKit/NSTextFieldCell.m                    |   5 +-
  AppKit/NSTextInput.m                        |  27 +-
  AppKit/NSView.m                             | 159 ++++-
  AppKit/NSWindow.m                           | 252 +++++++-
@@ -53,7 +55,7 @@ Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  AppKit/include/AppKit/NSSavePanel.h         |   1 +
  AppKit/include/AppKit/NSSpeechSynthesizer.h |   5 +
  AppKit/third_party/kiwi/row.h               | 133 ++++-
- 48 files changed, 1621 insertions(+), 828 deletions(-)
+ 50 files changed, 1641 insertions(+), 832 deletions(-)
  delete mode 100644 AppKit/NSFontCollection.m
 
 diff --git a/AppKit/CMakeLists.txt b/AppKit/CMakeLists.txt
@@ -481,6 +483,27 @@ index 1f070e98c..6c52c78c0 100644
      } else if (compression == CompressionLZFSE || compression == CompressionNone) {
          pixels = [NSMutableData data];
          if (body.length >= 4 && memcmp(body.bytes, "KCBC", 4) == 0) {
+diff --git a/AppKit/NSBox.m b/AppKit/NSBox.m
+index 793f4cc32..4051c5eda 100644
+--- a/AppKit/NSBox.m
++++ b/AppKit/NSBox.m
+@@ -337,6 +337,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     [self setFrame: content];
+ }
+ 
++- (void) setFrameSize: (NSSize) size {
++    NSSize oldSize = _bounds.size;
++    [super setFrameSize: size];
++    if (![self autoresizesSubviews] && !NSEqualSizes(oldSize, _bounds.size)) {
++        NSView *content = [self contentView];
++        if (content != nil && [content translatesAutoresizingMaskIntoConstraints])
++            [content resizeWithOldSuperviewSize: oldSize];
++    }
++}
++
+ // The content view is made to enclose its subviews (by its own -sizeToFit when it has one), then the
+ // box is resized around it, keeping the space it had between its edges and the content view.
+ - (void) sizeToFit {
 diff --git a/AppKit/NSButton.m b/AppKit/NSButton.m
 index 1b4c62b7f..072f92b37 100644
 --- a/AppKit/NSButton.m
@@ -698,10 +721,34 @@ index 7fc4110fa..15f1ca91b 100644
  
      rect = [window convertRectFromScreen: rect];
 diff --git a/AppKit/NSCell.m b/AppKit/NSCell.m
-index 63345a024..00fd44d51 100644
+index 63345a024..04f8dc0d6 100644
 --- a/AppKit/NSCell.m
 +++ b/AppKit/NSCell.m
-@@ -1296,26 +1296,23 @@ static BOOL bindingValueIsTrue(id value) {
+@@ -704,9 +704,9 @@ static void initImageCellState(NSCell *self, NSImage *image) {
+         return NS_EXTRA(NSCell, self)->_objectValue;
+ 
+     if ([NS_EXTRA(NSCell, self)->_objectValue respondsToSelector: @selector(descriptionWithLocale:)])
+-        return [NS_EXTRA(NSCell, self)->_objectValue descriptionWithLocale: [NSLocale currentLocale]];
++        return [NS_EXTRA(NSCell, self)->_objectValue descriptionWithLocale: [NSLocale currentLocale]] ?: @"";
+     else if ([NS_EXTRA(NSCell, self)->_objectValue respondsToSelector: @selector(description)])
+-        return [NS_EXTRA(NSCell, self)->_objectValue description];
++        return [NS_EXTRA(NSCell, self)->_objectValue description] ?: @"";
+     else
+         return @"";
+ }
+@@ -804,7 +804,10 @@ static void initImageCellState(NSCell *self, NSImage *image) {
+         [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
+ 
+-        return [[[NSAttributedString alloc] initWithString: [self stringValue]
++        NSString *value = [self stringValue];
++        if (value == nil)
++            value = @"";
++        return [[[NSAttributedString alloc] initWithString: value
+                                                 attributes: attributes]
+                 autorelease];
+     }
+@@ -1296,26 +1299,23 @@ static BOOL bindingValueIsTrue(id value) {
                ofView: (NSView *) view
          untilMouseUp: (BOOL) untilMouseUp
  {
@@ -735,7 +782,7 @@ index 63345a024..00fd44d51 100644
                              inView: view
                           mouseIsUp: YES];
                  result = YES;
-@@ -1324,7 +1321,7 @@ static BOOL bindingValueIsTrue(id value) {
+@@ -1324,7 +1324,7 @@ static BOOL bindingValueIsTrue(id value) {
          } else if (isWithinCellFrame) {
              if ([event type] == NSLeftMouseUp) {
                  [self stopTracking: lastPoint
@@ -744,7 +791,7 @@ index 63345a024..00fd44d51 100644
                              inView: view
                           mouseIsUp: YES];
                  result = YES;
-@@ -1332,7 +1329,7 @@ static BOOL bindingValueIsTrue(id value) {
+@@ -1332,7 +1332,7 @@ static BOOL bindingValueIsTrue(id value) {
              }
          } else {
              [self stopTracking: lastPoint
@@ -753,7 +800,7 @@ index 63345a024..00fd44d51 100644
                          inView: view
                       mouseIsUp: NO];
              result = NO;
-@@ -1341,7 +1338,7 @@ static BOOL bindingValueIsTrue(id value) {
+@@ -1341,7 +1341,7 @@ static BOOL bindingValueIsTrue(id value) {
  
          if (untilMouseUp || isWithinCellFrame) {
              if (![self continueTracking: lastPoint
@@ -762,7 +809,7 @@ index 63345a024..00fd44d51 100644
                                   inView: view])
                  break;
  
-@@ -1351,11 +1348,12 @@ static BOOL bindingValueIsTrue(id value) {
+@@ -1351,11 +1351,12 @@ static BOOL bindingValueIsTrue(id value) {
          }
  
          [[view window] flushWindow];
@@ -776,7 +823,7 @@ index 63345a024..00fd44d51 100644
  
      return result;
  }
-@@ -1539,14 +1537,105 @@ static NSString *NSStringFromCellType(NSCellType type) {
+@@ -1539,14 +1540,105 @@ static NSString *NSStringFromCellType(NSCellType type) {
  
  @end
  
@@ -883,7 +930,7 @@ index 63345a024..00fd44d51 100644
  void NSDrawNinePartImage(NSRect frame, NSImage* topLeftCorner,
                            NSImage* topEdgeFill, NSImage* topRightCorner,
                            NSImage* leftEdgeFill, NSImage* centerFill,
-@@ -1555,5 +1644,49 @@ void NSDrawNinePartImage(NSRect frame, NSImage* topLeftCorner,
+@@ -1555,5 +1647,49 @@ void NSDrawNinePartImage(NSRect frame, NSImage* topLeftCorner,
                            NSCompositingOperation operation, CGFloat alpha,
                            BOOL flipped)
  {
@@ -2706,6 +2753,22 @@ index 6696e7581..cf38d28e8 100644
      CGContextRestoreGState(port);
  }
  
+diff --git a/AppKit/NSTextFieldCell.m b/AppKit/NSTextFieldCell.m
+index d89e3d0dc..2d7ae4b36 100644
+--- a/AppKit/NSTextFieldCell.m
++++ b/AppKit/NSTextFieldCell.m
+@@ -369,7 +369,10 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
+         [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
+ 
+-        return [[[NSAttributedString alloc] initWithString: [self stringValue]
++        NSString *value = [self stringValue];
++        if (value == nil)
++            value = @"";
++        return [[[NSAttributedString alloc] initWithString: value
+                                                 attributes: attributes]
+                 autorelease];
+     }
 diff --git a/AppKit/NSTextInput.m b/AppKit/NSTextInput.m
 index 15898cca0..a6fe604b3 100644
 --- a/AppKit/NSTextInput.m

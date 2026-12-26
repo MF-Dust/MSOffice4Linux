@@ -1,6 +1,6 @@
-From b64f57bf3faf771259fb0b3704886af7300e587a Mon Sep 17 00:00:00 2001
+From a2b2bbae04ed386650ae911b6646ad135a44ceb6 Mon Sep 17 00:00:00 2001
 From: DarlingOffice Contributor <dev@local>
-Date: Sat, 26 Dec 2026 22:09:51 +0800
+Date: Sat, 26 Dec 2026 22:35:34 +0800
 Subject: [PATCH 2/5] Onyx2D: Office 2016 font fallback, color LUT/BGRA8, SSE2
  blit/blend, and fast bilinear scaling
 
