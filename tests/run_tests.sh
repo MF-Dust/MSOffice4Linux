@@ -204,6 +204,7 @@ run_warm_tests() {
     compile_if_needed m10_appkit_launch_order_and_rw_test "$ROOT/tests/m10/appkit_launch_order_and_rw_test.m" -g -framework AppKit -framework CoreFoundation -framework Foundation & pids+=($!)
     compile_if_needed m10_app_clean_exit_test "$ROOT/tests/m10/app_clean_exit_test.m" -g -framework AppKit -framework Foundation & pids+=($!)
     compile_if_needed m10_gallery_render_test "$ROOT/tests/m10/gallery_render_test.m" -g -framework AppKit -framework QuartzCore -framework CoreGraphics -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed m10p_perf_correctness_test "$ROOT/tests/m10p/perf_correctness_test.m" -g -I"$ROOT/upstream/darling/src/external/cocotron/Onyx2D/include" -F"$DARLING_ROOT/System/Library/PrivateFrameworks" -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation -framework Onyx2D -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -291,6 +292,7 @@ run_one m10_objc_cache_mt "$GBIN/m10_objc_cache_mt_test"
 run_one m10_appkit_launch_order_and_rw "$GBIN/m10_appkit_launch_order_and_rw_test"
 run_one m10_app_clean_exit "$GBIN/m10_app_clean_exit_test"
 run_one m10_gallery_render "$GBIN/m10_gallery_render_test"
+run_one m10p_perf_correctness "$GBIN/m10p_perf_correctness_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do

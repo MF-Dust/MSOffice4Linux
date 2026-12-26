@@ -1,4 +1,4 @@
-# DarlingOffice 报告总索引（M0 – M10-A）
+# DarlingOffice 报告总索引（M0 – M10-P）
 
 本文档按里程碑索引所有阶段报告、核心根因/成果与对应提交哈希。空间瘦身与前缀收口审计见顶层 [STORAGE.md](STORAGE.md)。
 
@@ -20,7 +20,8 @@
 | **M8** | `m8` / `f9301d2` | `015816b48` | WebKit 缓存 XHR 堆损坏（`MADV_DONTNEED` → `MADV_COLD`）根治、PowerPoint `can't read`（`NSAccessibility` 属性）修复 |
 | **M9** | `m9` / `75dcd46` | `43a7be861` | Excel 首启门控定位（`SetupUI_HasAppCompletedFirstRun`）、CoreText 拉丁/中文/数学分层字体回退修复 |
 | **M9.5** | `m9.5` / `bba3942` | `59731b90c` | 激活态三应用验收、39 页物理课件性能与交互修复：SSE2 渐变/遮罩与零拷贝图层池（`NSThemeFrame.drawRect` -88.0%）、右键菜单、退出卡死、空白窗格、`-[NSEvent context]`（演讲者视图翻页 `SIGILL`）、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询；`--fast` **57/57 PASS (40.0s)** |
-| **M10-A** | `m10-polish` | `fd09f1c2c` | Office 2016 日常可用性五项清零：字体枚举/描述符哈希缓存（`Collection` 39.5×/301.8×）、`NSAlert` 立即 unmap + `NSTextInput` 防重入（Excel 保存 XML 闭环）、`NSApplication` 启动顺序对齐（PowerPoint 原地 `Cmd+S` 保存 XML 闭环）、`objc4` 保留死缓存桶、`NSURL` 卷属性错误码与干净 `_exit(0)`（Word 12/12 退出压测零崩溃）；`--fast` **62/62 PASS (35.9s)** |
+| **M10-A** | `m10-polish` / `1f34612` | `65e61344c` | Office 2016 日常可用性五项清零（含模板库缩略图/标题/按钮文字修复与 `NSOpenPanel validateVisibleColumns`）：字体枚举/描述符哈希缓存、Excel 保存 XML 闭环、PowerPoint 原地 `Cmd+S` 保存 XML 闭环、Word 12/12 退出压测零崩溃；`--fast` **63/63 PASS (34.4s)** |
+| **M10-P** | `m10-perf` | `956612bbf` | 渲染/交互/启动性能优化：`O2ColorConversion` LUT + 转换缓存（全窗 **`8.7×`**）、16.16 定点直读双线性缩放（**`2.4×`**）、`x86_64` SSE2 混合（**`9.7×`**）、平滑偏好缓存与单遍纯色字形（**`2.8×`–`3.1×`**）、真实脏区收敛（光标闪烁 **`19.0×`** / 悬停 **`10.6×`** / 输入 **`7.3×`**）+ 事件合并 + opt-in MIT-SHM；暖启动首帧提速 **`8.4%`–`14.7%`**；`--fast` **64/64 PASS (39.9s)** |
 
 ## 专项与顶层文档
 
@@ -114,3 +115,8 @@
 - [M10A-POLISH-SUMMARY.md](m10-polish/M10A-POLISH-SUMMARY.md) — 五项缺陷根因与修复总结、`dwrite10` 前后耗时表、Excel/PowerPoint 保存 XML 校验、Word 12/12 压测、Btrfs 空间与 `--fast` 62/62 回归
 - [M10A-PATCHES.md](m10-polish/M10A-PATCHES.md) — M10-A Darling/子模块补丁（`fd09f1c2c`）与 8 个变更组件 SHA-256 校验表
 - [M10A-BLOCKERS.md](m10-polish/M10A-BLOCKERS.md) — 已关闭缺陷与后续观察项（rootless `0444` 语义、PowerPoint 文件变更提示等）
+
+### M10-P — 渲染、交互与启动性能优化（[m10-perf/](m10-perf/)）
+- [M10P-PROFILE.md](m10-perf/M10P-PROFILE.md) — 优化前基线微基准、三应用暖启动耗时与 `ITIMER_PROF` 前 5 大热点剖析
+- [M10P-BENCHMARK.md](m10-perf/M10P-BENCHMARK.md) — 四项优化前后量化对比表、MIT-SHM 实测说明、像素一致性与视觉回归验收、`--fast` 64/64 回归
+- [M10P-PATCHES.md](m10-perf/M10P-PATCHES.md) — M10-P 四项独立 `cocotron` 提交（`956612bbf`）与 7 组件 SHA-256 校验表

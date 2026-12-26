@@ -2,9 +2,9 @@
 
 在 Linux 上基于 [Darling](https://github.com/darlinghq/darling) 兼容层研究、调试与运行 **Microsoft Office 2016 for Mac（16.16.27，x86_64）** 的隔离实验仓库。
 
-> 项目当前基线：**M10-A**（分支 `m10-polish`，Darling 分支 `darlingoffice/m10-polish` / `fd09f1c2c`；前序标签 `m9.5` / `bba3942`）。详细阶段报告见 [reports/INDEX.md](reports/INDEX.md)。
+> 项目当前基线：**M10-P**（分支 `m10-perf`，Darling 分支 `darlingoffice/m10-perf` / `956612bbf`；前序标签 `m10-polish` / `1f34612`、`m9.5` / `bba3942`）。详细阶段报告见 [reports/INDEX.md](reports/INDEX.md)。
 
-## Office 2016 兼容现状（M10-A 激活态）
+## Office 2016 兼容现状（M10-P 激活态）
 
 | 应用 | 启动与主界面渲染 | 文档正文 / 公式 / 中文 | 编辑与保存 XML 校验 |
 |---|---|---|---|
@@ -12,8 +12,9 @@
 | **Microsoft Excel** | 激活态全宽绿色 Ribbon、公式栏与完整网格正常，冒烟 **4.4s** | 中文表头与 `SUM(B2:B3)` 正确显示并实时重算 | 自动恢复 `NSAlert` `Cancel` 关闭及 `NSTextInput` 重入死循环已修复；`B2: 10→42`、`B4: 35→67`，`File -> Save` 后 `2,070 B → 10,356 B`，XML 完整 |
 | **Microsoft PowerPoint** | 激活态全宽橙色 Ribbon、缩略图、画布与备注栏正常，冒烟 **4.4s** | 中英文混排清晰锐利；字体枚举/描述符集合查询热路径提速 **301.8×**（`5.25ms`） | `NSApplication` 启动顺序对齐后 `/Volumes/SystemRoot/...` 打开无 `(Read-Only)`，`M10Notes` 备注 `Cmd+S` 原地保存 `28,420 B → 40,679 B`，XML 完整 |
 
-- **精简运行层**：`opt/darling-slim` 表观体积 **`375.57 MiB`**，8 个变更组件 SHA-256 全部一致。
-- **Btrfs 独占空间**：`12.64 GiB`（预算上限 `20 GiB`；详情见 [reports/STORAGE.md](reports/STORAGE.md)）。
+- **精简运行层**：`opt/darling-slim` 表观体积 **`375.56 MiB`**，7 个 M10-P 变更组件 SHA-256 全部一致。
+- **Btrfs 独占空间**：`12.65 GiB`（预算上限 `20 GiB`；详情见 [reports/STORAGE.md](reports/STORAGE.md)）。
+- **性能提升（M10-P）**：全窗 `1280×720` **`8.7×`**（`67.35 → 7.72 ms`）、光标闪烁 **`19.0×`**（`1.60 → 0.08 ms`）、SSE2 混合 **`9.7×`**（`2.43 → 0.25 ms`）、文本绘制 **`2.8×–3.1×`**、双线性缩放 **`2.4×`**，三件套暖启动首帧提速 **`8.4%–14.7%`**。
 
 ## 核心 Darling 补丁汇总
 
@@ -29,7 +30,8 @@
 | M8 | `xnu` / `cocotron` | macOS `MADV_DONTNEED` → Linux `MADV_COLD` 消除堆损坏；`NSAccessibility` 方向与单位属性修复 PowerPoint `can't read` |
 | M9 | `cocotron` (`Onyx2D`) | `O2Font_freetype.m` 拉丁/中文/数学分层字体回退，阻止 `zh_CN` locale 劫持拉丁标准字族 |
 | M9.5 | `cocotron` / `Foundation` / `CoreFoundation` | `ATSApplicationFontsPath`、EWMH 拖动/缩放、右键菜单、退出卡死（`CFStreamCreateBoundPair`）、SSE2 渐变/遮罩与零拷贝图层池、`O2Context_builtin_FT`、`doubleClickInterval=0.5s`、`-[NSEvent context]`、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询等 |
-| M10-A | `cocotron` / `CoreFoundation` / `objc4` | 字体枚举缓存与 `KTFontDescriptor` 哈希修复、`NSAlert` 立即 unmap/`XFlush`、`NSTextInput` 防重入、`NSApplication` 启动顺序对齐与干净 `_exit(0)`、`NSURL` 卷属性错误码、`objc4` 保留死 `cache_t` 桶 |
+| M10-A | `cocotron` / `CoreFoundation` / `objc4` | 字体枚举缓存与 `KTFontDescriptor` 哈希修复、`NSAlert` 立即 unmap/`XFlush`、`NSTextInput` 防重入、`NSApplication` 启动顺序对齐与干净 `_exit(0)`、`NSURL` 卷属性错误码、`objc4` 保留死 `cache_t` 桶、模板库渲染与 `NSOpenPanel validateVisibleColumns` |
+| M10-P | `cocotron` (`Onyx2D` / `CoreGraphics` / `AppKit`) | `O2ColorConversion` 传递函数 LUT 与转换缓存、`O2ImageBilinear` 16.16 定点直读、`x86_64` SSE2 混合、`AppleFontSmoothing` 缓存与单遍纯色字形、有界字形缓存、X11 真实脏区收敛与事件合并、opt-in MIT-SHM |
 
 ## 目录结构
 
@@ -89,7 +91,7 @@ tools/run_office_desktop.sh word --kill
 统一扁平主入口为 [tests/run_tests.sh](tests/run_tests.sh)：
 
 ```bash
-tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（62/62，~36s）
+tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（64/64，~40s）
 tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟（56/56，~181s）
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
 tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制至 tests/build/
