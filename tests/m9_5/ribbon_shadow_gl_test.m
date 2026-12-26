@@ -1,0 +1,239 @@
+#import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <Foundation/Foundation.h>
+#import <OpenGL/OpenGL.h>
+#import <OpenGL/gl.h>
+#include <math.h>
+#include <stdio.h>
+
+#ifndef GL_TEXTURE_STORAGE_HINT_APPLE
+#define GL_TEXTURE_STORAGE_HINT_APPLE 0x85BC
+#endif
+#ifndef GL_STORAGE_SHARED_APPLE
+#define GL_STORAGE_SHARED_APPLE 0x85BF
+#endif
+
+static int g_fails = 0;
+
+static void expect_cond(int cond, const char *msg) {
+    if (!cond) {
+        fprintf(stderr, "FAIL: %s\n", msg);
+        g_fails++;
+    } else {
+        fprintf(stdout, "PASS: %s\n", msg);
+    }
+}
+
+static int near_pt(NSPoint a, NSPoint b) {
+    return fabs(a.x - b.x) < 1.5 && fabs(a.y - b.y) < 1.5;
+}
+
+@interface TrackProbeCell : NSCell
+@property (assign) int startCount;
+@property (assign) int contCount;
+@property (assign) int stopCount;
+@property (assign) NSPoint startPt;
+@property (assign) NSPoint contPt;
+@property (assign) NSPoint stopPt;
+@end
+
+@implementation TrackProbeCell
+- (BOOL)startTrackingAt:(NSPoint)startPoint inView:(NSView *)controlView {
+    (void)controlView;
+    self.startCount++;
+    self.startPt = startPoint;
+    return YES;
+}
+- (BOOL)continueTracking:(NSPoint)lastPoint at:(NSPoint)currentPoint inView:(NSView *)controlView {
+    (void)lastPoint; (void)controlView;
+    self.contCount++;
+    self.contPt = currentPoint;
+    return YES;
+}
+- (void)stopTracking:(NSPoint)lastPoint at:(NSPoint)stopPoint inView:(NSView *)controlView mouseIsUp:(BOOL)flag {
+    (void)lastPoint; (void)controlView; (void)flag;
+    self.stopCount++;
+    self.stopPt = stopPoint;
+}
+@end
+
+@interface TrackProbeButtonCell : NSButtonCell
+@property (assign) int startCount;
+@property (assign) int contCount;
+@property (assign) int stopCount;
+@property (assign) NSPoint startPt;
+@property (assign) NSPoint contPt;
+@property (assign) NSPoint stopPt;
+@end
+
+@implementation TrackProbeButtonCell
+- (BOOL)startTrackingAt:(NSPoint)startPoint inView:(NSView *)controlView {
+    (void)controlView;
+    self.startCount++;
+    self.startPt = startPoint;
+    return YES;
+}
+- (BOOL)continueTracking:(NSPoint)lastPoint at:(NSPoint)currentPoint inView:(NSView *)controlView {
+    (void)lastPoint; (void)controlView;
+    self.contCount++;
+    self.contPt = currentPoint;
+    return YES;
+}
+- (void)stopTracking:(NSPoint)lastPoint at:(NSPoint)stopPoint inView:(NSView *)controlView mouseIsUp:(BOOL)flag {
+    (void)lastPoint; (void)controlView; (void)flag;
+    self.stopCount++;
+    self.stopPt = stopPoint;
+}
+@end
+
+static void test_cell_tracking_coords(void) {
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    NSView *cv = [[NSView alloc] initWithFrame:NSMakeRect(120, 150, 80, 30)];
+    [[win contentView] addSubview:cv];
+
+    NSPoint winDown = NSMakePoint(145, 162);
+    NSPoint winDrag = NSMakePoint(155, 166);
+    NSPoint winUp   = NSMakePoint(160, 168);
+    NSPoint expDown = NSMakePoint(25, 12);
+    NSPoint expDrag = NSMakePoint(35, 16);
+    NSPoint expUp   = NSMakePoint(40, 18);
+
+    NSTimeInterval t = [[NSProcessInfo processInfo] systemUptime];
+    NSInteger wn = [win windowNumber];
+
+    // 1. NSCell
+    NSEvent *dn = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                     location:winDown modifierFlags:0 timestamp:t
+                                 windowNumber:wn context:nil eventNumber:1 clickCount:1 pressure:1.0];
+    NSEvent *dr = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                     location:winDrag modifierFlags:0 timestamp:t+0.01
+                                 windowNumber:wn context:nil eventNumber:2 clickCount:1 pressure:1.0];
+    NSEvent *up = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                     location:winUp modifierFlags:0 timestamp:t+0.02
+                                 windowNumber:wn context:nil eventNumber:3 clickCount:1 pressure:0.0];
+    [NSApp postEvent:up atStart:NO];
+    [NSApp postEvent:dr atStart:YES];
+
+    TrackProbeCell *cell = [[TrackProbeCell alloc] initTextCell:@"Tab"];
+    BOOL ok = [cell trackMouse:dn inRect:[cv bounds] ofView:cv untilMouseUp:YES];
+    expect_cond(ok, "NSCell trackMouse returns YES on mouse up inside view");
+    expect_cond(cell.startCount == 1 && near_pt(cell.startPt, expDown),
+          "NSCell startTrackingAt receives controlView-local coordinates");
+    expect_cond(cell.contCount >= 1 && near_pt(cell.contPt, expDrag),
+          "NSCell continueTracking receives controlView-local coordinates");
+    expect_cond(cell.stopCount == 1 && near_pt(cell.stopPt, expUp),
+          "NSCell stopTracking receives controlView-local coordinates");
+
+    // 2. NSButtonCell
+    NSEvent *dn2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                      location:winDown modifierFlags:0 timestamp:t+0.1
+                                  windowNumber:wn context:nil eventNumber:4 clickCount:1 pressure:1.0];
+    NSEvent *dr2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDragged
+                                      location:winDrag modifierFlags:0 timestamp:t+0.11
+                                  windowNumber:wn context:nil eventNumber:5 clickCount:1 pressure:1.0];
+    NSEvent *up2 = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                      location:winUp modifierFlags:0 timestamp:t+0.12
+                                  windowNumber:wn context:nil eventNumber:6 clickCount:1 pressure:0.0];
+    [NSApp postEvent:up2 atStart:NO];
+    [NSApp postEvent:dr2 atStart:YES];
+
+    TrackProbeButtonCell *bcell = [[TrackProbeButtonCell alloc] initTextCell:@"Insert"];
+    BOOL bok = [bcell trackMouse:dn2 inRect:[cv bounds] ofView:cv untilMouseUp:YES];
+    expect_cond(bok, "NSButtonCell trackMouse returns YES on mouse up inside view");
+    expect_cond(bcell.startCount == 1 && near_pt(bcell.startPt, expDown),
+          "NSButtonCell startTrackingAt receives controlView-local coordinates");
+    expect_cond(bcell.contCount >= 1 && near_pt(bcell.contPt, expDrag),
+          "NSButtonCell continueTracking receives controlView-local coordinates");
+    expect_cond(bcell.stopCount == 1 && near_pt(bcell.stopPt, expUp),
+          "NSButtonCell stopTracking receives controlView-local coordinates");
+
+    [win close];
+}
+
+static void test_transparency_shadow_alpha(void) {
+    int w = 200, h = 160;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
+        kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst);
+    expect_cond(ctx != NULL, "NoneSkipFirst bitmap context created");
+    if (!ctx) { CGColorSpaceRelease(cs); return; }
+
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+
+    CGFloat rgba[4] = {0, 0, 0, 0.25f};
+    CGColorRef sc = CGColorCreate(cs, rgba);
+    CGContextSaveGState(ctx);
+    CGContextSetShadowWithColor(ctx, CGSizeMake(0, 0), 8.0, sc);
+    CGContextBeginTransparencyLayer(ctx, NULL);
+    CGContextSetRGBFillColor(ctx, 0.2, 0.6, 0.9, 1.0);
+    CGContextFillRect(ctx, CGRectMake(50, 40, 100, 80));
+    CGContextEndTransparencyLayer(ctx);
+    CGContextRestoreGState(ctx);
+
+    unsigned char *px = (unsigned char *)CGBitmapContextGetData(ctx);
+    // Corner (2,2) must stay white (not opaque black from dropped alpha!)
+    unsigned char *c = px + (2 * w + 2) * 4;
+    // Shadow edge just outside rect (46, 80) must be slightly darker than white
+    unsigned char *e = px + (80 * w + 46) * 4;
+    printf("shadow_alpha corner=(%u,%u,%u) edge=(%u,%u,%u)\n", c[2], c[1], c[0], e[2], e[1], e[0]);
+    expect_cond(c[0] == 255 && c[1] == 255 && c[2] == 255,
+          "NoneSkipFirst transparency shadow keeps transparent corner white");
+    expect_cond(e[0] > 180 && e[0] < 255 && e[1] > 180 && e[1] < 255,
+          "NoneSkipFirst transparency shadow renders soft non-black shadow edge");
+
+    CGColorRelease(sc);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+}
+
+static void test_opengl_storage_hint(void) {
+    CGLPixelFormatAttribute attrs[] = {
+        kCGLPFAColorSize, (CGLPixelFormatAttribute)24,
+        kCGLPFAAlphaSize, (CGLPixelFormatAttribute)8,
+        kCGLPFADepthSize, (CGLPixelFormatAttribute)24,
+        (CGLPixelFormatAttribute)0
+    };
+    CGLPixelFormatObj pf = NULL;
+    GLint npix = 0;
+    CGLError err = CGLChoosePixelFormat(attrs, &pf, &npix);
+    if (err != kCGLNoError || !pf) {
+        fprintf(stdout, "SKIP: no GL pixel format (err=%d)\n", err);
+        return;
+    }
+    CGLContextObj gl = NULL;
+    err = CGLCreateContext(pf, NULL, &gl);
+    CGLDestroyPixelFormat(pf);
+    if (err != kCGLNoError || !gl) {
+        fprintf(stdout, "SKIP: no GL context (err=%d)\n", err);
+        return;
+    }
+    CGLSetCurrentContext(gl);
+    // Drain any prior error
+    while (glGetError() != GL_NO_ERROR) {}
+    GLuint tex = 0;
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_STORAGE_HINT_APPLE, GL_STORAGE_SHARED_APPLE);
+    GLenum glErr = glGetError();
+    printf("glTexParameteri(GL_TEXTURE_STORAGE_HINT_APPLE) glErr=0x%x\n", glErr);
+    expect_cond(glErr == GL_NO_ERROR, "GL_TEXTURE_STORAGE_HINT_APPLE does not raise GL_INVALID_ENUM");
+    glDeleteTextures(1, &tex);
+    CGLSetCurrentContext(NULL);
+    CGLDestroyContext(gl);
+}
+
+int main(int argc, const char *argv[]) {
+    (void)argc; (void)argv;
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        test_cell_tracking_coords();
+        test_transparency_shadow_alpha();
+        test_opengl_storage_hint();
+    }
+    printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
+    return g_fails == 0 ? 0 : 1;
+}
