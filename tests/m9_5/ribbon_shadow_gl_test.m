@@ -723,6 +723,30 @@ static void test_layer_pooled_text_rendering_across_repaints(void) {
                 "Layer-backed NSTextField keeps FreeType glyphs across pooled repaints (O2Context_builtin_FT)");
     expect_cond(fabs([NSEvent doubleClickInterval] - 0.5) < 0.01,
                 "NSEvent default doubleClickInterval matches macOS (0.5s)");
+    // Presenter View calls -[NSEvent context] on mouse events; must not raise DNRS.
+    NSGraphicsContext *evCtx = [NSGraphicsContext currentContext];
+    NSEvent *mouseEv = [NSEvent mouseEventWithType:NSEventTypeLeftMouseDown
+                                          location:NSMakePoint(10, 10)
+                                     modifierFlags:0
+                                         timestamp:0
+                                      windowNumber:[win windowNumber]
+                                           context:evCtx
+                                       eventNumber:1
+                                        clickCount:1
+                                          pressure:1.0];
+    NSEvent *mouseEvNil = [NSEvent mouseEventWithType:NSEventTypeLeftMouseUp
+                                             location:NSMakePoint(10, 10)
+                                        modifierFlags:0
+                                            timestamp:0
+                                         windowNumber:[win windowNumber]
+                                              context:nil
+                                          eventNumber:2
+                                           clickCount:1
+                                             pressure:0.0];
+    expect_cond([mouseEv respondsToSelector:@selector(context)] &&
+                [mouseEv context] == evCtx &&
+                [mouseEvNil context] == nil,
+                "NSEvent implements -context (matches Presenter View mouse events)");
     [tf release];
     [win release];
 }
