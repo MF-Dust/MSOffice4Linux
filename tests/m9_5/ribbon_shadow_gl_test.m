@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <OpenGL/OpenGL.h>
 #import <OpenGL/gl.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #include <math.h>
 #include <stdio.h>
@@ -747,6 +748,60 @@ static void test_layer_pooled_text_rendering_across_repaints(void) {
                 [mouseEv context] == evCtx &&
                 [mouseEvNil context] == nil,
                 "NSEvent implements -context (matches Presenter View mouse events)");
+
+    // MacWorkspace -absolutePathForAppBundleWithIdentifier: must work without NSUnimplementedMethod.
+    NSWorkspace *ws = [NSWorkspace sharedWorkspace];
+    NSString *missingPath = [ws absolutePathForAppBundleWithIdentifier:@"com.nonexistent.darlingoffice.test"];
+    expect_cond([ws respondsToSelector:@selector(absolutePathForAppBundleWithIdentifier:)] &&
+                missingPath == nil,
+                "NSWorkspace absolutePathForAppBundleWithIdentifier: returns nil cleanly for unknown ID");
+
+    // CATextLayer drawing into a flipped CGContext (contentsAreFlipped == YES) must render upright ("L": bottom > top).
+    {
+        const int W = 40, H = 40;
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        uint8_t buf[W * H * 4];
+        memset(buf, 0, sizeof(buf));
+        CGContextRef ctx = CGBitmapContextCreate(buf, W, H, 8, W * 4, cs,
+                                                 kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        CGContextTranslateCTM(ctx, 0, H);
+        CGContextScaleCTM(ctx, 1, -1); // match CALayer -display when contentsAreFlipped == YES
+        CATextLayer *tl = [CATextLayer layer];
+        tl.bounds = CGRectMake(0, 0, W, H);
+        tl.string = @"L";
+        tl.fontSize = 28.0;
+        CGFloat black[4] = {0, 0, 0, 1};
+        CGColorRef blackCol = CGColorCreate(cs, black);
+        tl.foregroundColor = blackCol;
+        [tl drawInContext:ctx];
+        CGColorRelease(blackCol);
+        CGContextRelease(ctx);
+        CGColorSpaceRelease(cs);
+
+        // Compare upper half vs lower half of the glyph's own ink bounding box (row 0 is visual top).
+        int minY = H, maxY = -1;
+        for (int y = 0; y < H; y++)
+            for (int x = 0; x < W; x++)
+                if (buf[(y * W + x) * 4 + 3] > 64) {
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+        int midY = (minY + maxY) / 2;
+        int topHalf = 0, botHalf = 0;
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                if (buf[(y * W + x) * 4 + 3] > 64) {
+                    if (y < midY) topHalf++;
+                    else if (y > midY) botHalf++;
+                }
+            }
+        }
+        if (!(botHalf > topHalf && topHalf > 0))
+            fprintf(stderr, "  CATextLayer L minY=%d maxY=%d midY=%d top=%d bot=%d\n",
+                    minY, maxY, midY, topHalf, botHalf);
+        expect_cond(botHalf > topHalf && topHalf > 0,
+                    "CATextLayer renders upright glyphs in flipped context (L bottom > top)");
+    }
     [tf release];
     [win release];
 }

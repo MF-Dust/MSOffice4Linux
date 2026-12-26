@@ -197,7 +197,7 @@ run_warm_tests() {
     compile_if_needed assetcatalog_lzvn_test "$ROOT/tests/m9_5/assetcatalog_lzvn_test.m" -g -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed ppt_slideshow_fixes_test "$ROOT/tests/m9_5/ppt_slideshow_fixes_test.m" -g -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed window_drag_resize_icon_test "$ROOT/tests/m9_5/window_drag_resize_icon_test.m" -g -framework AppKit -framework CoreGraphics -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
-    compile_if_needed ribbon_shadow_gl_test "$ROOT/tests/m9_5/ribbon_shadow_gl_test.m" -g -framework AppKit -framework CoreGraphics -framework CoreText -framework OpenGL -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed ribbon_shadow_gl_test "$ROOT/tests/m9_5/ribbon_shadow_gl_test.m" -g -framework AppKit -framework CoreGraphics -framework CoreText -framework OpenGL -framework QuartzCore -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
