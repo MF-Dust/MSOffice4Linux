@@ -455,6 +455,128 @@ static void test_notification_center_indexed_and_string_fit_cache(void) {
     [ms release];
 }
 
+@interface ContextMenuWillOpenDelegate : NSObject <NSMenuDelegate> {
+@public
+    NSMutableArray<NSString *> *events;
+    BOOL cancelInWillOpen;
+    int addedItems;
+}
+@end
+
+@implementation ContextMenuWillOpenDelegate
+- (void)menuNeedsUpdate:(NSMenu *)menu {
+    (void)menu;
+    [events addObject:@"needsUpdate"];
+}
+- (void)menuWillOpen:(NSMenu *)menu {
+    [events addObject:@"willOpen"];
+    [menu addItemWithTitle:@"Copy" action:NULL keyEquivalent:@""];
+    [menu addItemWithTitle:@"Paste" action:NULL keyEquivalent:@""];
+    addedItems = (int)[menu numberOfItems];
+    if (cancelInWillOpen)
+        [menu cancelTracking];
+}
+- (void)menuDidClose:(NSMenu *)menu {
+    (void)menu;
+    [events addObject:@"didClose"];
+}
+@end
+
+static void test_context_menu_will_open_populates_empty_menu(void) {
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 200)
+                                                styleMask:NSWindowStyleMaskTitled
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    NSView *cv = [win contentView];
+    ContextMenuWillOpenDelegate *del = [[ContextMenuWillOpenDelegate alloc] init];
+    del->events = [NSMutableArray array];
+    del->cancelInWillOpen = YES;
+
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Context"];
+    [menu setDelegate:del];
+    NSMutableArray<NSString *> *order = del->events;
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    id o1 = [nc addObserverForName:NSMenuDidBeginTrackingNotification object:menu queue:nil
+                        usingBlock:^(NSNotification *n){ (void)n; [order addObject:@"begin"]; }];
+    id o2 = [nc addObserverForName:NSMenuDidEndTrackingNotification object:menu queue:nil
+                        usingBlock:^(NSNotification *n){ (void)n; [order addObject:@"end"]; }];
+
+    NSEvent *ev = [NSEvent mouseEventWithType:NSEventTypeRightMouseDown
+                                     location:NSMakePoint(40, 40)
+                                modifierFlags:0
+                                    timestamp:1.0
+                                 windowNumber:[win windowNumber]
+                                      context:nil
+                                  eventNumber:1
+                                   clickCount:1
+                                     pressure:1.0];
+    [NSMenu popUpContextMenu:menu withEvent:ev forView:cv];
+
+    [nc removeObserver:o1];
+    [nc removeObserver:o2];
+
+    expect_cond(del->addedItems == 2,
+                "popUpContextMenu calls menuWillOpen: even when menu starts empty");
+    expect_cond([order isEqualToArray:@[@"begin", @"needsUpdate", @"willOpen", @"end"]],
+                "popUpContextMenu preserves begin->needsUpdate->willOpen->end order on cancel");
+    [menu release];
+    [del release];
+    [win close];
+    [win release];
+}
+
+static void test_autolayout_kiwi_merge(void) {
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 400, 100)];
+    NSMutableArray<NSView *> *items = [NSMutableArray array];
+    for (int i = 0; i < 8; i++) {
+        NSView *v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 20, 20)];
+        [v setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [root addSubview:v];
+        [items addObject:v];
+        [v release];
+    }
+    NSMutableArray<NSLayoutConstraint *> *cs = [NSMutableArray array];
+    for (int i = 0; i < 8; i++) {
+        [cs addObject:[NSLayoutConstraint constraintWithItem:items[i] attribute:NSLayoutAttributeHeight
+                                                   relatedBy:NSLayoutRelationEqual
+                                                      toItem:nil attribute:NSLayoutAttributeNotAnAttribute
+                                                  multiplier:1.0 constant:24.0]];
+        [cs addObject:[NSLayoutConstraint constraintWithItem:items[i] attribute:NSLayoutAttributeTop
+                                                   relatedBy:NSLayoutRelationEqual
+                                                      toItem:root attribute:NSLayoutAttributeTop
+                                                  multiplier:1.0 constant:10.0]];
+        if (i == 0) {
+            [cs addObject:[NSLayoutConstraint constraintWithItem:items[i] attribute:NSLayoutAttributeLeft
+                                                       relatedBy:NSLayoutRelationEqual
+                                                          toItem:root attribute:NSLayoutAttributeLeft
+                                                      multiplier:1.0 constant:0.0]];
+        } else {
+            [cs addObject:[NSLayoutConstraint constraintWithItem:items[i] attribute:NSLayoutAttributeLeft
+                                                       relatedBy:NSLayoutRelationEqual
+                                                          toItem:items[i - 1] attribute:NSLayoutAttributeRight
+                                                      multiplier:1.0 constant:0.0]];
+            [cs addObject:[NSLayoutConstraint constraintWithItem:items[i] attribute:NSLayoutAttributeWidth
+                                                       relatedBy:NSLayoutRelationEqual
+                                                          toItem:items[0] attribute:NSLayoutAttributeWidth
+                                                      multiplier:1.0 constant:0.0]];
+        }
+    }
+    [cs addObject:[NSLayoutConstraint constraintWithItem:items[7] attribute:NSLayoutAttributeRight
+                                               relatedBy:NSLayoutRelationEqual
+                                                  toItem:root attribute:NSLayoutAttributeRight
+                                              multiplier:1.0 constant:0.0]];
+    [root addConstraints:cs];
+    [root layoutSubtreeIfNeeded];
+    BOOL ok = YES;
+    for (int i = 0; i < 8; i++) {
+        NSRect f = [items[i] frame];
+        if (fabs(f.origin.x - i * 50.0) > 0.5 || fabs(f.size.width - 50.0) > 0.5 || fabs(f.size.height - 24.0) > 0.5)
+            ok = NO;
+    }
+    expect_cond(ok, "AutoLayout chain solves accurately with kiwi O(m+n) Row merge");
+    [root release];
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc; (void)argv;
     @autoreleasepool {
@@ -466,6 +588,8 @@ int main(int argc, const char *argv[]) {
         test_client_side_resize_flag();
         test_button_cell_opaque_and_nil_image_title_rect();
         test_notification_center_indexed_and_string_fit_cache();
+        test_context_menu_will_open_populates_empty_menu();
+        test_autolayout_kiwi_merge();
     }
     printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
     return g_fails == 0 ? 0 : 1;
