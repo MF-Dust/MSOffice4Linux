@@ -1,7 +1,7 @@
 # MSOffice4Linux Patch Series Manifest
 
-本目录包含自 Darling M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起至 `M10-P` 的全部补丁序列。
-所有补丁已按仓库分层导出（`darling` 主树仅含源码补丁，不含纯子模块指针提交），并沿用对应 Darling 上游开源许可证。
+本目录包含自 Darling M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起至 `M10-P2`（含 SysV SHM/MIT-SHM、Onyx2D SSE2/BGRA8 二次优化与补丁模块化重整）的全部 **37 个**补丁序列。
+所有补丁已按仓库分层导出（`darling` 主树仅含源码补丁，不含纯子模块指针提交；`cocotron` 已按 5 个顶层模块重整为零重叠补丁），并沿用对应 Darling 上游开源许可证。
 导出时已将补丁头作者字段匿名化为 `DarlingOffice Contributor <dev@local>`，未改动任何 diff 内容。
 
 使用 [tools/apply_patches.sh](../tools/apply_patches.sh) 可一键校验或应用：
@@ -15,13 +15,13 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 
 | 组件 | 子模块路径 | 上游基线 SHA | 当前目标 SHA | 补丁数量 |
 |---|---|---|---|---:|
-| `darling` | `.` | `9d3e7fc337a4533cb6337d222e682cbb32b81914` | `956612bbfd477ac818d0b0f2fd97ce9fac6832b3` | 11 |
-| `cocotron` | `src/external/cocotron` | `2fb1598630608a4f25a621e1ba874b7f26c6324a` | `5226798709084e785f7b6526eb3a302d960ee5d2` | 43 |
+| `darling` | `.` | `9d3e7fc337a4533cb6337d222e682cbb32b81914` | `f4f76ee969a9387f55622946b5b8e60b9c39eedc` | 11 |
+| `cocotron` | `src/external/cocotron` | `2fb1598630608a4f25a621e1ba874b7f26c6324a` | `32da0edd6b24e20f574dcea2fa212964016bfc27` | 5 |
 | `corefoundation` | `src/external/corefoundation` | `9564df47895561b4f7123f3ce811ea8b86a45643` | `3e2b05bcb87a92c6fd06aa99d2484e3277a6d7ad` | 6 |
 | `foundation` | `src/external/foundation` | `58057aefa3e815a5d6c977bccb039cb2c386c57b` | `21dbe645710b691aa943411e649a76c614477a2b` | 6 |
 | `cfnetwork` | `src/external/cfnetwork` | `8ea2501dafdac2e26b1615560d0b8bfa4efb1543` | `32c533f8a0f7f58ec578f6b1ae320347f849f1a2` | 3 |
 | `objc4` | `src/external/objc4` | `284fe58b2355b71f8e20dd9d5576ec147f9e16f3` | `7aa85e1e6a5f27b539c53c66a1de38c43eab13d3` | 3 |
-| `xnu` | `src/external/xnu` | `3dbd1bfc9e060655b6afb3a2471accc6cbf44d30` | `d6a2410f3d6e4b07b7dd4b7d5ab7aa8f13c6033a` | 1 |
+| `xnu` | `src/external/xnu` | `3dbd1bfc9e060655b6afb3a2471accc6cbf44d30` | `61e2eebd15141f08d57e62c4fa3a0b71eeea345e` | 2 |
 | `security` | `src/external/security` | `5e4f4b44e71a1c298ea1cfe90b61f3ddf96e42ed` | `005ab827aaf888d5658fe01df9d35d1f9e2c2736` | 1 |
 
 ## `darling` (`.`, 11 patches)
@@ -39,52 +39,14 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 - `0010-Update-cocotron-corefoundation-and-foundation-for-Of.patch` — [PATCH 10/11] Update cocotron, corefoundation and foundation for
 - `0011-Fix-PPT-Ribbon-tracking-shadow-surface-alpha-and-GL_.patch` — [PATCH 11/11] Fix PPT Ribbon tracking, shadow surface alpha, and
 
-## `cocotron` (`src/external/cocotron`, 43 patches)
+## `cocotron` (`src/external/cocotron`, 5 consolidated module patches)
 
 - 上游基线：`2fb1598630608a4f25a621e1ba874b7f26c6324a`
-- `0001-CoreText-implement-CTFontManagerCopyAvailablePostScr.patch` — [PATCH 01/43] CoreText: implement
-- `0002-CoreGraphics-add-kCGPDFContextAllowsCopying-and-kCGP.patch` — [PATCH 02/43] CoreGraphics: add kCGPDFContextAllowsCopying and
-- `0003-AppKit-add-NSSpeechStatusProperty-and-NSSpeechStatus.patch` — [PATCH 03/43] AppKit: add NSSpeechStatusProperty and
-- `0004-CoreText-export-NSFontCollection-and-NSMutableFontCo.patch` — [PATCH 04/43] CoreText: export NSFontCollection and
-- `0005-AppKit-add-NSControl-ignoresMultiClick-and-NSMatrix-.patch` — [PATCH 05/43] AppKit: add NSControl ignoresMultiClick and NSMatrix
-- `0006-AppKit-implement-NSDrawThreePartImage-and-NSDrawNine.patch` — [PATCH 06/43] AppKit: implement NSDrawThreePartImage and
-- `0007-AppKit-declare-NSDrawNinePartImage-in-NSCell.h.patch` — [PATCH 07/43] AppKit: declare NSDrawNinePartImage in NSCell.h
-- `0008-AppKit-break-the-updateTrackingAreas-recursion-add-N.patch` — [PATCH 08/43] AppKit: break the updateTrackingAreas recursion, add
-- `0009-AppKit-add-the-updateTrackingAreas-re-entrancy-flag-.patch` — [PATCH 09/43] AppKit: add the updateTrackingAreas re-entrancy flag to
-- `0010-AppKit-make-named-constant-NSColors-immortal-singlet.patch` — [PATCH 10/43] AppKit: make named constant NSColors immortal
-- `0011-Onyx2D-AppKit-serialize-O2FontSharedFontConfig-initi.patch` — [PATCH 11/43] Onyx2D/AppKit: serialize O2FontSharedFontConfig
-- `0012-CoreGraphics-AppKit-set-LC_CTYPE-honor-XIMText-lengt.patch` — [PATCH 12/43] CoreGraphics/AppKit: set LC_CTYPE, honor XIMText
-- `0013-AppKit-support-WebKitLegacy-NSView-NSWindow-contract.patch` — [PATCH 13/43] AppKit: support WebKitLegacy NSView/NSWindow contracts
-- `0014-AppKit-QuartzCore-implement-NSWindow-drag-margin-SPI.patch` — [PATCH 14/43] AppKit/QuartzCore: implement NSWindow drag margin SPI
-- `0015-AppKit-implement-accessibilityOrientation-and-horizo.patch` — [PATCH 15/43] AppKit: implement accessibilityOrientation and
-- `0016-Onyx2D-prefer-Latin-stand-ins-and-math-fallback-font.patch` — [PATCH 16/43] Onyx2D: prefer Latin stand-ins and math fallback fonts
-- `0017-M9.5-fix-bundled-Fonts-lookup-NSStackView-hugging-bu.patch` — [PATCH 17/43] M9.5: fix bundled Fonts/ lookup, NSStackView hugging,
-- `0018-Onyx2D-QuartzCore-fix-24bpp-RGBX-decoding-CALayer-re.patch` — [PATCH 18/43] Onyx2D/QuartzCore: fix 24bpp RGBX decoding, CALayer
-- `0019-QuartzCore-autorelease-self-in-CALayer-removeFromSup.patch` — [PATCH 19/43] QuartzCore: autorelease self in -[CALayer
-- `0020-AppKit-decode-LZVN-MLEC-compression-3-bitmaps-in-NSA.patch` — [PATCH 20/43] AppKit: decode LZVN (MLEC compression=3) bitmaps in
-- `0021-AppKit-Onyx2D-fix-NSSegmentedCell-drawInteriorWithFr.patch` — [PATCH 21/43] AppKit/Onyx2D: fix NSSegmentedCell
-- `0022-AppKit-CoreGraphics-add-EWMH-8-way-resize-and-hidden.patch` — [PATCH 22/43] AppKit/CoreGraphics: add EWMH 8-way resize and
-- `0023-AppKit-CoreGraphics-close-modal-windows-on-first-per.patch` — [PATCH 23/43] AppKit/CoreGraphics: close modal windows on first
-- `0024-Fix-cell-tracking-local-coordinates-and-offscreen-sh.patch` — [PATCH 24/43] Fix cell tracking local coordinates and offscreen
-- `0025-Onyx2D-AppKit-fix-flipped-synthetic-italic-glyphs-an.patch` — [PATCH 25/43] Onyx2D/AppKit: fix flipped synthetic italic glyphs and
-- `0026-AppKit-fix-cell-less-NSControl-intrinsicContentSize-.patch` — [PATCH 26/43] AppKit: fix cell-less NSControl intrinsicContentSize
-- `0027-AppKit-mark-non-opaque-NSButtonCell-bezel-styles-and.patch` — [PATCH 27/43] AppKit: mark non-opaque NSButtonCell bezel styles and
-- `0028-AppKit-cache-NSStringDrawer-fittingInSize-layout-mea.patch` — [PATCH 28/43] AppKit: cache NSStringDrawer fittingInSize layout
-- `0029-AppKit-CoreGraphics-fix-context-menu-menuWillOpen-po.patch` — [PATCH 29/43] AppKit/CoreGraphics: fix context menu menuWillOpen:
-- `0030-Onyx2D-lazily-fetch-FreeType-glyph-advances-with-FT_.patch` — [PATCH 30/43] Onyx2D: lazily fetch FreeType glyph advances with
-- `0031-AppKit-freeze-satisfied-priority-tiers-directly-and-.patch` — [PATCH 31/43] AppKit: freeze satisfied priority tiers directly and
-- `0032-Onyx2D-AppKit-SSE2-solid-pattern-masked-fills-pooled.patch` — [PATCH 32/43] Onyx2D/AppKit: SSE2 solid/pattern/masked fills, pooled
-- `0033-Onyx2D-CoreGraphics-use-O2Context_builtin_FT-for-poo.patch` — [PATCH 33/43] Onyx2D/CoreGraphics: use O2Context_builtin_FT for
-- `0034-AppKit-implement-NSButtonCell-setAttributedAlternate.patch` — [PATCH 34/43] AppKit: implement NSButtonCell
-- `0035-AppKit-implement-NSEvent-context-to-fix-Presenter-Vi.patch` — [PATCH 35/43] AppKit: implement -[NSEvent context] to fix Presenter
-- `0036-QuartzCore-AppKit-fix-CATextLayer-flipped-text-rende.patch` — [PATCH 36/43] QuartzCore/AppKit: fix CATextLayer flipped text
-- `0037-M10-A-font-enum-cache-NSAlert-NSTextInput-fix-launch.patch` — [PATCH 37/43] M10-A: font enum cache, NSAlert/NSTextInput fix, launch
-- `0038-AppKit-implement-NSImageView-updateLayer-eager-NSCol.patch` — [PATCH 38/43] AppKit: implement NSImageView updateLayer, eager
-- `0039-AppKit-implement-NSSavePanel-validateVisibleColumns-.patch` — [PATCH 39/43] AppKit: implement -[NSSavePanel validateVisibleColumns]
-- `0040-Onyx2D-add-transfer-function-LUTs-and-cache-color-co.patch` — [PATCH 40/43] Onyx2D: add transfer-function LUTs and cache
-- `0041-Onyx2D-add-16.16-fixed-point-direct-memory-fast-path.patch` — [PATCH 41/43] Onyx2D: add 16.16 fixed-point direct-memory fast path
-- `0042-Onyx2D-SSE2-x86_64-blend-spans-font-smoothing-cache-.patch` — [PATCH 42/43] Onyx2D: SSE2 x86_64 blend spans, font-smoothing cache,
-- `0043-AppKit-CoreGraphics-track-real-backing-dirty-rects-1.patch` — [PATCH 43/43] AppKit/CoreGraphics: track real backing dirty rects
+- `0001-CoreText-Office-2016-font-enumeration-collection-and.patch` — [PATCH 1/5] CoreText: Office 2016 font enumeration, collection, and descriptor caching
+- `0002-Onyx2D-Office-2016-font-fallback-color-LUT-BGRA8-SSE.patch` — [PATCH 2/5] Onyx2D: Office 2016 font fallback, color LUT/BGRA8, SSE2 blit/blend, and fast bilinear scaling
+- `0003-QuartzCore-CALayer-lifetime-drag-margin-and-flipped-.patch` — [PATCH 3/5] QuartzCore: CALayer lifetime, drag margin, and flipped CATextLayer rendering
+- `0004-CoreGraphics-X11-backend-XIM-EWMH-event-coalescing-a.patch` — [PATCH 4/5] CoreGraphics: X11 backend XIM, EWMH, event coalescing, and MIT-SHM presentation
+- `0005-AppKit-Office-2016-UI-controls-layout-tracking-dirty.patch` — [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty rects, and launch lifecycle
 
 ## `corefoundation` (`src/external/corefoundation`, 6 patches)
 
@@ -120,10 +82,11 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 - `0002-objc4-prevent-size-underflow-in-_object_copyFromZone.patch` — [PATCH 2/3] objc4: prevent size underflow in _object_copyFromZone
 - `0003-objc4-retain-dead-cache_t-buckets-on-Darling-to-prev.patch` — [PATCH 3/3] objc4: retain dead cache_t buckets on Darling to prevent
 
-## `xnu` (`src/external/xnu`, 1 patches)
+## `xnu` (`src/external/xnu`, 2 patches)
 
 - 上游基线：`3dbd1bfc9e060655b6afb3a2471accc6cbf44d30`
-- `0001-libsystem_kernel-map-macOS-MADV_DONTNEED-to-non-dest.patch` — [PATCH] libsystem_kernel: map macOS MADV_DONTNEED to non-destructive
+- `0001-libsystem_kernel-map-macOS-MADV_DONTNEED-to-non-dest.patch` — [PATCH 1/2] libsystem_kernel: map macOS MADV_DONTNEED to non-destructive
+- `0002-libsystem_kernel-emulate-SysV-SHM-syscalls-shmget-sh.patch` — [PATCH 2/2] libsystem_kernel: emulate SysV SHM syscalls (shmget, shmat, shmdt, shmctl)
 
 ## `security` (`src/external/security`, 1 patches)
 

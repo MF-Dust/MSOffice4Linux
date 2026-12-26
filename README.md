@@ -27,26 +27,26 @@
 | `x11_textbox_typing_320x36` | `1.503 / 2.111 ms` | **`0.205 / 0.276 ms`** | **`7.3×`** |
 | `o2_text_sheared_12lines` | `3.570 / 4.038 ms` | **`1.163 / 1.256 ms`** | **`3.1×`** |
 | `o2_text_20lines` | `4.209 / 4.567 ms` | **`1.530 / 1.582 ms`** | **`2.8×`** |
-| `o2_image_12x_scaled_alpha` | `17.484 / 19.059 ms` | **`7.297 / 7.583 ms`** | **`2.4×`** |
+| `o2_image_12x_scaled_alpha` | `17.484 / 19.059 ms` | **`4.392 / 8.178 ms`** | **`4.0×`** |
 
-**暖启动至首帧可见耗时**：Word `2,938 → 2,507 ms`（`-14.7%`）、Excel `3,181 → 2,915 ms`（`-8.4%`）、PowerPoint `2,292 → 1,978 ms`（`-13.7%`）。最终轮 `ITIMER_PROF` 总采样数从 `2,711` 降至 `644`（`-76.2%`），`pow()` 与 `floorl()` 均彻底退出 Top 15。
+**暖启动至首帧可见耗时**：Word `2,938 → 2,507 ms`（`-14.7%`）、Excel `3,181 → 2,915 ms`（`-8.4%`）、PowerPoint `2,292 → 1,978 ms`（`-13.7%`）。最终轮 `ITIMER_PROF` 总采样数从 `2,711` 降至 `644`（`-76.2%`），`pow()` 与 `floorl()` 均彻底退出 Top 15。`--fast` 全套回归由 `39.9s` 缩短至 **`33.0s`（64/64 PASS）**。
 
 ## 核心 Darling 补丁集（`patches/`）
 
-所有自 M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起的改动已导出为 **74 个标准 `git format-patch` 补丁**（详见 [patches/MANIFEST.md](patches/MANIFEST.md)）：
+所有自 M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起的改动已导出并按模块重整为 **37 个标准 `git format-patch` 补丁**（原 74 个，其中 `cocotron` 43 个重叠补丁压缩为 5 个零重叠模块补丁，详见 [patches/MANIFEST.md](patches/MANIFEST.md)）：
 
 | 组件 | 补丁数 | 核心修复摘要 |
 |---|---:|---|
 | `darling` | 11 | `JavaScriptCore` / `WebKit` 接入、`LaunchServices`、`Accelerate vImage`、`hostcerts` 并发原子更新、`login.keychain` 守护进程 |
-| `cocotron` | 43 | X11/XIM UTF-8 中文输入、`O2Font_freetype` 拉丁/中文/数学分层回退、字体枚举缓存、SSE2 渐变/混合/遮罩与零拷贝图层池、`O2ColorConversion` LUT、`O2ImageBilinear` 定点直读、单遍纯色字形、真实脏区收敛与事件合并、`NSImageView updateLayer`、`NSCollectionViewItem` 预加载、对齐单行 `NSStringDrawing`、`NSAlert` 立即 unmap、`NSTextInput` 防重入、`NSApplication` 启动顺序对齐与 `_exit(0)`、`NSSavePanel validateVisibleColumns` |
+| `cocotron` | 5 | 按 `CoreText` / `Onyx2D` / `QuartzCore` / `CoreGraphics` / `AppKit` 五模块重整：X11/XIM UTF-8 中文输入、`O2Font_freetype` 分层回退与枚举缓存、SSE2 渐变/混合/遮罩/`sover`/纯色字形与零拷贝图层池、`O2ColorConversion` 预缓存 + `BGRA8` 原生 LUT、`O2ImageBilinear` 轴对齐 SSE2 定点缩放、真实脏区收敛与事件合并、延迟同步 MIT-SHM、`NSImageView updateLayer`、`NSAlert` / `NSTextInput` / `NSApplication` / `NSSavePanel` 修复 |
 | `corefoundation` | 6 | `CFStreamCreateBoundPair`、`CFCalendar` 线程安全、卷属性 `resourceReadError` 补齐 |
 | `foundation` | 6 | `NSFileManager replaceItemAtURL` 跨卷 `EXDEV` 与 `NSAtom` / `NSCopyObject` 修复 |
 | `cfnetwork` | 3 | `CFHTTPMessage` 与登录页异步 XHR 修复 |
 | `objc4` | 3 | 保留死 `cache_t` 桶（规避 `thread_get_state` 返回零寄存器下的并发缓存 UAF） |
-| `xnu` | 1 | macOS `MADV_DONTNEED` → Linux `MADV_COLD` 消除堆损坏 |
+| `xnu` | 2 | macOS `MADV_DONTNEED` → Linux `MADV_COLD` 消除堆损坏；补齐 SysV SHM 系统调用（`shmget`/`shmat`/`shmdt`/`shmctl`）启用 MIT-SHM |
 | `security` | 1 | Keychain 与授权持久化兼容修复 |
 
-> 注：`CGSWindowX11.m` 同时包含完整 MIT-SHM 上传与自动回退逻辑；由于 Darling 尚未模拟 SysV `shmget`（Darwin syscall `265`），默认需显式设置 `DARLING_X11_ENABLE_SHM=1` 启用。
+> 注：`CGSWindowX11.m` 现默认启用带延迟同步的 MIT-SHM 局部上传（失败自动回退 `XPutImage`）；可通过环境变量 `DARLING_X11_DISABLE_SHM=1` 手动关闭。
 
 ## 从零复现与打补丁
 
@@ -55,7 +55,7 @@
 git clone https://github.com/MF-Dust/MSOffice4Linux.git && cd MSOffice4Linux
 git clone --recursive https://github.com/darlinghq/darling.git upstream/darling
 
-# 2. 校验并一键应用全部 74 个补丁
+# 2. 校验并一键应用全部 37 个补丁
 tools/apply_patches.sh upstream/darling --check
 tools/apply_patches.sh upstream/darling
 
@@ -91,7 +91,7 @@ tools/run_office_desktop.sh powerpoint --kill
 统一主入口为 [tests/run_tests.sh](tests/run_tests.sh)（脚本自动推导仓库根目录，无硬编码路径）：
 
 ```bash
-tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（64/64，~40s）
+tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（64/64，~33s）
 tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
 tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制至 tests/build/
@@ -104,7 +104,7 @@ tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制�
 ├── README.md                  # 项目总览与快速入口
 ├── LICENSE                    # MIT 许可证及上游补丁许可声明
 ├── docs/screenshots/          # 精选无隐私渲染展示截图
-├── patches/                   # 按仓库导出的 74 个标准 Darling 补丁与 MANIFEST.md
+├── patches/                   # 按模块重整导出的 37 个标准 Darling 补丁与 MANIFEST.md
 ├── reports/                   # M0–M10-P 报告总索引、空间审计与 PUBLISH-AUDIT.md
 ├── tools/                     # apply_patches.sh、run_office_desktop.sh、prune_runtime.py、macho_scan.py 等
 ├── tests/                     # 统一入口 run_tests.sh 与 M0–M10-P guest 单元/基准测试

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Unified flat high-speed regression runner for MSOffice4Linux (M0 through M9+).
+# Unified flat high-speed regression runner for MSOffice4Linux (M0 through M10+).
 #
 # Modes:
-#   --fast  (default) Warm-container M0-M9 guest tests + loginkeychain + hostcerts
-#                     + 3-app fast startup smoke (target: < 60s wall clock)
+#   --fast  (default) Warm-container M0-M10+ guest tests + loginkeychain + hostcerts
+#                     + 3-app fast startup smoke (target: < 40s wall clock)
 #   --full            --fast + Mach-O static scans + M1/M2 diff + opt/darling-slim smoke
 #   --soak            Word 10x open .docx + PowerPoint 10x launch stress test
 #
@@ -55,7 +55,7 @@ mkdir -p "$BIN" "$LOGS"
 SUMMARY=$LOGS/run-summary.tsv
 printf 'test\tstatus\tdetail\n' > "$SUMMARY"
 FAILS=0
-T0=$(date +%s.%N)
+T0=$EPOCHREALTIME
 
 note() {
     printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$SUMMARY"
@@ -63,37 +63,23 @@ note() {
     [ "$2" = FAIL ] && FAILS=$((FAILS + 1))
 }
 
-elapsed() {
-    python3 -c "import time; print(f'{time.time() - float($T0):.1f}s')"
+fmt_delta() {
+    awk -v s="$1" -v e="$2" 'BEGIN { printf "%.1fs", e - s }'
 }
 
-# Wait until X11 maps a window matching optional regex (high-frequency 0.2s poll).
+elapsed() {
+    fmt_delta "$T0" "$EPOCHREALTIME"
+}
+
+# Wait until X11 maps a window matching optional regex (single Python process).
 # Usage: wait_for_window <pid> <max_seconds> <win_log> [title_regex]
 wait_for_window() {
     local pid=$1 max_s=$2 wlog=$3 regex=${4:-}
-    local start_ns now_ns max_ns
-    start_ns=$(date +%s%N)
-    max_ns=$((max_s * 1000000000))
-    while true; do
-        python3 "$ROOT/tools/x11_list_windows.py" :98 > "$wlog" 2>&1 || true
-        if [ -n "$regex" ]; then
-            if grep -q 'map_state=2' "$wlog" && grep -qE "$regex" "$wlog"; then
-                return 0
-            fi
-        else
-            if grep -q 'map_state=2' "$wlog"; then
-                return 0
-            fi
-        fi
-        if ! kill -0 "$pid" 2>/dev/null; then
-            return 2
-        fi
-        now_ns=$(date +%s%N)
-        if [ $((now_ns - start_ns)) -ge $max_ns ]; then
-            return 1
-        fi
-        sleep 0.2
-    done
+    if [ -n "$regex" ]; then
+        python3 "$ROOT/tools/x11_list_windows.py" :98 --wait-mapped "$max_s" --pid "$pid" --regex "$regex" > "$wlog" 2>&1
+    else
+        python3 "$ROOT/tools/x11_list_windows.py" :98 --wait-mapped "$max_s" --pid "$pid" > "$wlog" 2>&1
+    fi
 }
 
 # Gracefully/fast kill a process tree started in our background subshell.
@@ -110,15 +96,7 @@ stop_guest_app() {
     local app=$1 pid=$2 doc=${3:-}
     timeout -s KILL 8 darling shell /usr/bin/killall -9 "$app" </dev/null >/dev/null 2>&1 || true
     stop_proc "$pid"
-    local i wtmp="$LOGS/.clear-win.txt"
-    for i in $(seq 1 15); do
-        python3 "$ROOT/tools/x11_list_windows.py" :98 > "$wtmp" 2>&1 || true
-        if ! grep -q 'map_state=2' "$wtmp"; then
-            break
-        fi
-        sleep 0.1
-    done
-    rm -f "$wtmp"
+    python3 "$ROOT/tools/x11_list_windows.py" :98 --wait-clear 1.5 --interval 0.1 >/dev/null 2>&1 || true
     if [ -n "$doc" ]; then
         rm -f "$(dirname "$doc")/~\$$(basename "$doc")" 2>/dev/null || true
     fi
@@ -149,8 +127,8 @@ compile_if_needed() {
 }
 
 run_warm_tests() {
-    echo "== Compile M0-M5 guest tests (incremental, parallel) =="
-    local t_comp=$(date +%s.%N)
+    echo "== Compile M0-M10+ guest tests (incremental, parallel) =="
+    local t_comp=$EPOCHREALTIME
     local pids=()
     compile_if_needed hello "$ROOT/tests/guest/hello.c" -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed foundation "$ROOT/tests/guest/foundation_test.m" -framework Foundation -fobjc-arc -fblocks -Wl,-sdk_version,10.15 & pids+=($!)
@@ -209,11 +187,11 @@ run_warm_tests() {
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
     note compile_all_guests "$([ $comp_fails -eq 0 ] && echo PASS || echo FAIL)" \
-        "count=${#pids[@]} fails=$comp_fails elapsed=$(python3 -c "import time; print(f'{time.time()-float($t_comp):.1f}s')")"
+        "count=${#pids[@]} fails=$comp_fails elapsed=$(fmt_delta "$t_comp" "$EPOCHREALTIME")"
 
-    echo "== Boot ONE warm Darling container and run all M0-M5 guest tests =="
+    echo "== Boot ONE warm Darling container and run all M0-M10+ guest tests =="
     export DPREFIX=$PREFIX
-    local t_warm=$(date +%s.%N)
+    local t_warm=$EPOCHREALTIME
     local GBIN=/Volumes/SystemRoot$BIN
     local GLOGS=/Volumes/SystemRoot$LOGS
 
@@ -322,7 +300,7 @@ GUEST_EOF
         [ "$status" = FAIL ] && warm_fails=$((warm_fails + 1))
         note "guest_$name" "$status" "$detail"
     done < "$LOGS/warm-suite.txt"
-    echo "Warm suite: $warm_total checks, $warm_fails fails in $(python3 -c "import time; print(f'{time.time()-float($t_warm):.1f}s')")"
+    echo "Warm suite: $warm_total checks, $warm_fails fails in $(fmt_delta "$t_warm" "$EPOCHREALTIME")"
     if [ $warm_total -eq 0 ]; then
         note warm_suite FAIL "no results produced; see $LOGS/warm-suite.txt"
     fi
@@ -343,7 +321,7 @@ run_app_smoke() {
     local wlog="$LOGS/smoke-$key-windows.txt"
     local png="$LOGS/smoke-$key.png"
     rm -f "$clog" "$rlog" "$wlog" "$png"
-    local t_app=$(date +%s.%N)
+    local t_app=$EPOCHREALTIME
     local doc_use=""
     if [ -n "$doc" ]; then
         local ext="${doc##*.}"
@@ -377,7 +355,7 @@ run_app_smoke() {
         crashed=1
     fi
     local dt
-    dt=$(python3 -c "import time; print(f'{time.time()-float($t_app):.1f}s')")
+    dt=$(fmt_delta "$t_app" "$EPOCHREALTIME")
     note "smoke_$key" "$([ $win -eq 1 ] && [ $crashed -eq 0 ] && echo PASS || echo FAIL)" \
         "window=$win crash=$crashed time=$dt png=$png"
 }
@@ -424,7 +402,7 @@ run_full_extras() {
                 "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word" \
                 "/Volumes/SystemRoot$SAMPLES/sample.docx" </dev/null > "$LOGS/slim-word-run.txt" 2>&1) &
             local spid=$!
-            wait_for_window "$spid" 20 "$swlog" "sample "
+            wait_for_window "$spid" 20 "$swlog" "sample |Word 2016 for Mac"
             local swrc=$?
             local swin=0; [ $swrc -eq 0 ] && swin=1
             [ $swin -eq 1 ] && { sleep 0.6; ffmpeg -hide_banner -loglevel error -f x11grab -video_size 1280x800 -i :98 -frames:v 1 -y "$LOGS/slim-word.png" >/dev/null 2>&1 || true; }
@@ -454,7 +432,7 @@ run_soak() {
         local wlog="$LOGS/soak-$tag-$i-windows.txt"
         rm -f "$clog" "$rlog" "$wlog"
         timeout -s KILL 15 darling shutdown >/dev/null 2>&1 || true
-        local t_i=$(date +%s.%N)
+        local t_i=$EPOCHREALTIME
         if [ -n "$doc" ]; then
             (darling shell env DPREFIX="$PREFIX" DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
                 DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
@@ -474,7 +452,7 @@ run_soak() {
         [ $wrc -eq 0 ] && { win=1; sleep 1.0; }
         stop_guest_app "$app" "$pid" "$doc"
         local dt
-        dt=$(python3 -c "import time; print(f'{time.time()-float($t_i):.1f}')")
+        dt=$(awk -v s="$t_i" -v e="$EPOCHREALTIME" 'BEGIN { printf "%.1f", e - s }')
         local cr=0 sig=none top=none
         if [ -s "$clog" ] && grep -qE '^=== (CRASH_SIGNAL|UNCAUGHT_OBJECTIVE_C_EXCEPTION|CXX_TERMINATE) ===' "$clog"; then
             cr=1; crashes=$((crashes + 1))
@@ -498,14 +476,14 @@ case "$MODE" in
         run_warm_tests
         echo "== 3-app fast startup smoke (single warm prefix, early exit) =="
         run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "smoke-word|sample |Word 2016 for Mac" 20
-        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "smoke-excel|sample|Window|Excel 2016 for Mac" 20
+        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "smoke-excel|sample|Window|Excel 2016 for Mac|420x141" 20
         run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "smoke-powerpoint|sample|PowerPoint|420x141|420x226" 20
         ;;
     full)
         run_warm_tests
         echo "== 3-app fast startup smoke =="
         run_app_smoke word "Microsoft Word" "$SAMPLES/sample.docx" "smoke-word|sample |Word 2016 for Mac" 20
-        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "smoke-excel|sample|Window|Excel 2016 for Mac" 20
+        run_app_smoke excel "Microsoft Excel" "$SAMPLES/sample.xlsx" "smoke-excel|sample|Window|Excel 2016 for Mac|420x141" 20
         run_app_smoke powerpoint "Microsoft PowerPoint" "$SAMPLES/sample.pptx" "smoke-powerpoint|sample|PowerPoint|420x141|420x226" 20
         run_full_extras
         ;;

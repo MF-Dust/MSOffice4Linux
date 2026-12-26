@@ -1,8 +1,8 @@
 From d6a2410f3d6e4b07b7dd4b7d5ab7aa8f13c6033a Mon Sep 17 00:00:00 2001
 From: DarlingOffice Contributor <dev@local>
 Date: Fri, 25 Dec 2026 18:14:19 +0800
-Subject: [PATCH] libsystem_kernel: map macOS MADV_DONTNEED to non-destructive
- MADV_COLD
+Subject: [PATCH 1/2] libsystem_kernel: map macOS MADV_DONTNEED to
+ non-destructive MADV_COLD
 
 ---
  .../src/xnu_syscall/bsd/impl/mman/madvise.c   | 19 +++++++++++++++++++
@@ -51,3 +51,6 @@ index 29c0df0b..9fdafed2 100644
  	// advice < 0 are identical between OS X and Linux
  	// advice >= 5 are specific to OS X/BSD
  	if (advice >= 5)
+-- 
+2.98.0
+

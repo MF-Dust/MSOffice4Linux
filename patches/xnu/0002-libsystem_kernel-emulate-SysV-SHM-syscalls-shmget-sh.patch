@@ -1,0 +1,268 @@
+From 61e2eebd15141f08d57e62c4fa3a0b71eeea345e Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 19:47:25 +0800
+Subject: [PATCH 2/2] libsystem_kernel: emulate SysV SHM syscalls (shmget,
+ shmat, shmdt, shmctl)
+
+---
+ .../libsystem_kernel/emulation/CMakeLists.txt |   1 +
+ .../xnu_syscall/bsd/impl/sysv_shm/shm.h       |  11 +
+ .../src/xnu_syscall/bsd/bsd_syscall_table.c   |   5 +
+ .../src/xnu_syscall/bsd/impl/sysv_shm/shm.c   | 192 ++++++++++++++++++
+ 4 files changed, 209 insertions(+)
+ create mode 100644 darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/sysv_shm/shm.h
+ create mode 100644 darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_shm/shm.c
+
+diff --git a/darling/src/libsystem_kernel/emulation/CMakeLists.txt b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+index a80cfe4a..9b5ae0eb 100644
+--- a/darling/src/libsystem_kernel/emulation/CMakeLists.txt
++++ b/darling/src/libsystem_kernel/emulation/CMakeLists.txt
+@@ -395,6 +395,7 @@ set(xnu_syscall_bsd_sources
+ 	src/xnu_syscall/bsd/impl/wrapped/sem_trywait.c
+ 	src/xnu_syscall/bsd/impl/wrapped/sem_unlink.c
+ 	src/xnu_syscall/bsd/impl/wrapped/sem_wait.c
++	src/xnu_syscall/bsd/impl/sysv_shm/shm.c
+ 	src/xnu_syscall/bsd/impl/wrapped/shm_open.c
+ 	src/xnu_syscall/bsd/impl/wrapped/shm_unlink.c
+ 	src/xnu_syscall/bsd/impl/xattr/fgetattrlist.c
+diff --git a/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/sysv_shm/shm.h b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/sysv_shm/shm.h
+new file mode 100644
+index 00000000..e4a638ed
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/include/xnu_syscall/bsd/impl/sysv_shm/shm.h
+@@ -0,0 +1,11 @@
++#ifndef LINUX_SYSV_SHM_H
++#define LINUX_SYSV_SHM_H
++
++#include <stdint.h>
++
++long sys_shmget(int32_t key, unsigned long size, int shmflg);
++long sys_shmat(int shmid, const void *shmaddr, int shmflg);
++long sys_shmdt(const void *shmaddr);
++long sys_shmctl(int shmid, int cmd, void *buf);
++
++#endif // LINUX_SYSV_SHM_H
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+index 7890ce06..7076377a 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/bsd_syscall_table.c
+@@ -225,6 +225,7 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/wrapped/sem_trywait.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/wrapped/sem_unlink.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/wrapped/sem_wait.h>
++#include <darling/emulation/xnu_syscall/bsd/impl/sysv_shm/shm.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/wrapped/shm_open.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/wrapped/shm_unlink.h>
+ #include <darling/emulation/xnu_syscall/bsd/impl/xattr/fgetattrlist.h>
+@@ -401,6 +402,10 @@ void* __bsd_syscall_table[BSD_SYSCALL_TABLE_SIZE] = {
+ 	[254] = sys_semctl,
+ 	[255] = sys_semget,
+ 	[256] = sys_semop,
++	[262] = sys_shmat,
++	[263] = sys_shmctl,
++	[264] = sys_shmdt,
++	[265] = sys_shmget,
+ 	[266] = sys_shm_open,
+ 	[267] = sys_shm_unlink,
+ 	[268] = sys_sem_open,
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_shm/shm.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_shm/shm.c
+new file mode 100644
+index 00000000..d0315a43
+--- /dev/null
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/sysv_shm/shm.c
+@@ -0,0 +1,192 @@
++#include <darling/emulation/xnu_syscall/bsd/impl/sysv_shm/shm.h>
++
++#include <darling/emulation/common/base.h>
++#include <darling/emulation/common/linux_abi.h>
++#include <darling/emulation/conversion/duct_errno.h>
++#include <darling/emulation/conversion/errno.h>
++#include <darling/emulation/linux_premigration/linux-syscalls/linux.h>
++
++#if defined(__i386__) || defined(__arm__)
++#define LINUX_IPC_64 0x100
++#else
++#define LINUX_IPC_64 0
++#endif
++
++#define IPCOP_shmat  21
++#define IPCOP_shmdt  22
++#define IPCOP_shmget 23
++#define IPCOP_shmctl 24
++
++#define XNU_IPC_RMID 0
++#define XNU_IPC_SET  1
++#define XNU_IPC_STAT 2
++
++LINUX_ABI_BEGIN
++struct linux_shm_ipc_perm
++{
++	int32_t key;
++	uint32_t uid;
++	uint32_t gid;
++	uint32_t cuid;
++	uint32_t cgid;
++	uint16_t mode;
++	uint16_t pad1;
++	uint16_t seq;
++	uint16_t pad2;
++#if defined(__x86_64__) || defined(__aarch64__)
++	uint64_t unused1;
++	uint64_t unused2;
++#else
++	unsigned long unused1;
++	unsigned long unused2;
++#endif
++};
++
++struct linux_shmid64_ds
++{
++	struct linux_shm_ipc_perm shm_perm;
++	unsigned long shm_segsz;
++	long shm_atime;
++#if !defined(__x86_64__) && !defined(__aarch64__)
++	unsigned long unused1;
++#endif
++	long shm_dtime;
++#if !defined(__x86_64__) && !defined(__aarch64__)
++	unsigned long unused2;
++#endif
++	long shm_ctime;
++#if !defined(__x86_64__) && !defined(__aarch64__)
++	unsigned long unused3;
++#endif
++	int32_t shm_cpid;
++	int32_t shm_lpid;
++	unsigned long shm_nattch;
++	unsigned long unused4;
++	unsigned long unused5;
++};
++LINUX_ABI_END
++
++#pragma pack(push, 4)
++struct xnu_shm_ipc_perm
++{
++	uint32_t uid;
++	uint32_t gid;
++	uint32_t cuid;
++	uint32_t cgid;
++	uint16_t mode;
++	uint16_t seq;
++	int32_t key;
++};
++
++struct xnu_shmid_ds
++{
++	struct xnu_shm_ipc_perm shm_perm;
++	unsigned long shm_segsz;
++	int32_t shm_lpid;
++	int32_t shm_cpid;
++	uint16_t shm_nattch;
++	long shm_atime;
++	long shm_dtime;
++	long shm_ctime;
++	void *shm_internal;
++};
++#pragma pack(pop)
++
++long sys_shmget(int32_t key, unsigned long size, int shmflg)
++{
++#ifdef __NR_shmget
++	long ret = LINUX_SYSCALL(__NR_shmget, key, size, shmflg);
++#else
++	long ret = LINUX_SYSCALL(__NR_ipc, IPCOP_shmget, key, size, shmflg);
++#endif
++	if (ret < 0)
++		return errno_linux_to_bsd((int)ret);
++	return ret;
++}
++
++long sys_shmat(int shmid, const void *shmaddr, int shmflg)
++{
++#ifdef __NR_shmat
++	long ret = LINUX_SYSCALL(__NR_shmat, shmid, shmaddr, shmflg);
++#else
++	unsigned long raddr = 0;
++	long ret = LINUX_SYSCALL(__NR_ipc, IPCOP_shmat, shmid, shmflg, &raddr, shmaddr);
++	if (ret >= 0)
++		return (long)raddr;
++#endif
++	if ((unsigned long)ret >= (unsigned long)-4095L)
++		return errno_linux_to_bsd((int)ret);
++	return ret;
++}
++
++long sys_shmdt(const void *shmaddr)
++{
++#ifdef __NR_shmdt
++	long ret = LINUX_SYSCALL(__NR_shmdt, shmaddr);
++#else
++	long ret = LINUX_SYSCALL(__NR_ipc, IPCOP_shmdt, 0, 0, 0, shmaddr);
++#endif
++	if (ret < 0)
++		return errno_linux_to_bsd((int)ret);
++	return ret;
++}
++
++long sys_shmctl(int shmid, int cmd, void *buf)
++{
++	if (cmd == XNU_IPC_RMID)
++	{
++#ifdef __NR_shmctl
++		long ret = LINUX_SYSCALL(__NR_shmctl, shmid, XNU_IPC_RMID | LINUX_IPC_64, 0);
++#else
++		long ret = LINUX_SYSCALL(__NR_ipc, IPCOP_shmctl, shmid, XNU_IPC_RMID | LINUX_IPC_64, 0, 0);
++#endif
++		if (ret < 0)
++			return errno_linux_to_bsd((int)ret);
++		return ret;
++	}
++
++	if (cmd != XNU_IPC_STAT && cmd != XNU_IPC_SET)
++		return -EINVAL;
++
++	if (buf == 0)
++		return -EFAULT;
++
++	struct xnu_shmid_ds *xbuf = (struct xnu_shmid_ds *)buf;
++	struct linux_shmid64_ds lbuf = { 0 };
++
++	if (cmd == XNU_IPC_SET)
++	{
++		lbuf.shm_perm.uid = xbuf->shm_perm.uid;
++		lbuf.shm_perm.gid = xbuf->shm_perm.gid;
++		lbuf.shm_perm.mode = xbuf->shm_perm.mode;
++	}
++
++#ifdef __NR_shmctl
++	long ret = LINUX_SYSCALL(__NR_shmctl, shmid, cmd | LINUX_IPC_64, &lbuf);
++#else
++	long ret = LINUX_SYSCALL(__NR_ipc, IPCOP_shmctl, shmid, cmd | LINUX_IPC_64, 0, &lbuf);
++#endif
++	if (ret < 0)
++		return errno_linux_to_bsd((int)ret);
++
++	if (cmd == XNU_IPC_STAT)
++	{
++		xbuf->shm_perm.uid = lbuf.shm_perm.uid;
++		xbuf->shm_perm.gid = lbuf.shm_perm.gid;
++		xbuf->shm_perm.cuid = lbuf.shm_perm.cuid;
++		xbuf->shm_perm.cgid = lbuf.shm_perm.cgid;
++		xbuf->shm_perm.mode = lbuf.shm_perm.mode;
++		xbuf->shm_perm.seq = lbuf.shm_perm.seq;
++		xbuf->shm_perm.key = lbuf.shm_perm.key;
++		xbuf->shm_segsz = lbuf.shm_segsz;
++		xbuf->shm_lpid = lbuf.shm_lpid;
++		xbuf->shm_cpid = lbuf.shm_cpid;
++		xbuf->shm_nattch = (uint16_t)(lbuf.shm_nattch > 0xFFFFu ? 0xFFFFu : lbuf.shm_nattch);
++		xbuf->shm_atime = lbuf.shm_atime;
++		xbuf->shm_dtime = lbuf.shm_dtime;
++		xbuf->shm_ctime = lbuf.shm_ctime;
++		xbuf->shm_internal = 0;
++	}
++
++	return ret;
++}
+-- 
+2.98.0
+

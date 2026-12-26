@@ -1,0 +1,123 @@
+From 56be68f5c1567bd7c9e8ea320b3175c5bab08f24 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 19:47:34 +0800
+Subject: [PATCH 3/5] QuartzCore: CALayer lifetime, drag margin, and flipped
+ CATextLayer rendering
+
+---
+ QuartzCore/CALayer.m                    | 29 ++++++++++++++++++++++++-
+ QuartzCore/CATextLayer.m                | 15 ++++++++-----
+ QuartzCore/include/QuartzCore/CALayer.h |  2 ++
+ 3 files changed, 40 insertions(+), 6 deletions(-)
+
+diff --git a/QuartzCore/CALayer.m b/QuartzCore/CALayer.m
+index 1674824ff..663387f4f 100644
+--- a/QuartzCore/CALayer.m
++++ b/QuartzCore/CALayer.m
+@@ -2094,14 +2094,41 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
+         [NS_EXTRA(CALayer, self)->_delegate drawLayer: self inContext: context];
+ }
+ 
++// Darling renders full layers without sub-region CGSRegion tracking, so return
++// NULL to let callers (e.g. WebCore) fall back to clipBounds().
++- (void *) regionBeingDrawn {
++    return NULL;
++}
++
+ - (BOOL) needsDisplay {
+     return NS_EXTRA(CALayer, self)->_needsDisplay;
+ }
+ 
+ - (void) removeFromSuperlayer {
+-    [NS_EXTRA(CALayer, self)->_superlayer _removeSublayer: self];
++    // Keep self alive across removal and until the enclosing autorelease pool
++    // drains: CoreAnimation callers (e.g. PowerPoint thumbnail teardown) remove
++    // a sole-owned layer from its superlayer and still message it immediately
++    // afterward before the run loop turn ends.
++    [self retain];
++    CALayer *superlayer = NS_EXTRA(CALayer, self)->_superlayer;
++    if (superlayer != nil)
++        [superlayer _removeSublayer: self];
+     NS_EXTRA(CALayer, self)->_superlayer = nil;
+     [self _setContext: nil];
++    [self autorelease];
++}
++
++// Darling renders model state directly without a separate render-server
++// presentation tree, so committed layers report self as their presentation
++// layer (and uncommitted layers return nil, matching CoreAnimation).
++- (nullable instancetype) presentationLayer {
++    if (!NS_EXTRA(CALayer, self)->_hasBeenCommitted && NS_EXTRA(CALayer, self)->_context == nil)
++        return nil;
++    return self;
++}
++
++- (instancetype) modelLayer {
++    return self;
+ }
+ 
+ - (void) setNeedsDisplay {
+diff --git a/QuartzCore/CATextLayer.m b/QuartzCore/CATextLayer.m
+index 2312da366..f7c6ff403 100644
+--- a/QuartzCore/CATextLayer.m
++++ b/QuartzCore/CATextLayer.m
+@@ -414,17 +414,22 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
+     CGFloat descent = fabs(CTFontGetDescent(font));
+     CGFloat lineHeight = ceil(ascent + descent + CTFontGetLeading(font));
+ 
++    BOOL flipped = CGContextGetCTM(context).d < 0;
+     CGContextSaveGState(context);
+     CGContextSetFillColorWithColor(context, NS_EXTRA(CATextLayer, self)->_foregroundColor);
+     CGContextSetFont(context, graphicsFont);
+     CGContextSetFontSize(context, NS_EXTRA(CATextLayer, self)->_fontSize);
+-    CGContextSetTextMatrix(context, CGAffineTransformIdentity);
++    CGContextSetTextMatrix(context,
++                           flipped ? CGAffineTransformMakeScale(1, -1)
++                                   : CGAffineTransformIdentity);
+ 
+-    CGFloat baseline = CGRectGetMaxY(bounds) - ascent;
++    CGFloat baseline = flipped ? (CGRectGetMinY(bounds) + ascent)
++                               : (CGRectGetMaxY(bounds) - ascent);
+     for (NSString *line in [self _linesForText: text
+                                           font: font
+                                          width: bounds.size.width]) {
+-        if (baseline + ascent < CGRectGetMinY(bounds))
++        if (flipped ? (baseline - ascent > CGRectGetMaxY(bounds))
++                    : (baseline + ascent < CGRectGetMinY(bounds)))
+             break;
+ 
+         CGGlyph *glyphs;
+@@ -439,7 +444,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
+                               NS_EXTRA(CATextLayer, self)->_alignmentMode, bounds, baseline)) {
+             free(glyphs);
+             free(advances);
+-            baseline -= lineHeight;
++            baseline += flipped ? lineHeight : -lineHeight;
+             continue;
+         }
+ 
+@@ -456,7 +461,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
+         }
+         free(glyphs);
+         free(advances);
+-        baseline -= lineHeight;
++        baseline += flipped ? lineHeight : -lineHeight;
+     }
+ 
+     CGContextRestoreGState(context);
+diff --git a/QuartzCore/include/QuartzCore/CALayer.h b/QuartzCore/include/QuartzCore/CALayer.h
+index b351ef742..e9ced33ba 100644
+--- a/QuartzCore/include/QuartzCore/CALayer.h
++++ b/QuartzCore/include/QuartzCore/CALayer.h
+@@ -322,6 +322,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
+ - (void) drawInContext: (CGContextRef) context;
+ - (BOOL) needsDisplay;
+ - (void) removeFromSuperlayer;
++- (nullable instancetype) presentationLayer;
++- (instancetype) modelLayer;
+ - (void) setNeedsDisplay;
+ - (void) setNeedsDisplayInRect: (CGRect) rect;
+ 
+-- 
+2.98.0
+

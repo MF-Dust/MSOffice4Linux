@@ -10,13 +10,10 @@
 | `prune_runtime.py` | 审计并基于 Btrfs reflink 生成精简运行层 `opt/darling-slim` | `python3 tools/prune_runtime.py --source opt/darling-m2 --output opt/darling-slim --runtime-log logs/m6/word-webview-crash.log --scan-tsv logs/m5/full/20-scan-word-libs.tsv --manifest logs/slim-manifest.json`（加 `--apply` 实际执行） |
 | `run_office_desktop.sh` | 在宿主 KDE Plasma（X11/XWayland）桌面启动 Word/Excel/PowerPoint，透传 DISPLAY/locale/XIM | `tools/run_office_desktop.sh word [--slim] [--prefix dprefix-m7] [--dry-run] [-- <doc>]` |
 | `m3_symbolize.py` | 离线符号化 `libm3crash.dylib` 产出的 guest 崩溃报告（DWARF + Office 基址偏移） | `python3 tools/m3_symbolize.py logs/crash.log` |
-| `m1_analyze.py` | 汇总三应用 `macho_scan` JSON 与 Darling 符号目录，输出 `reports/m1/M1-*.tsv` | `python3 tools/m1_analyze.py` |
 | `m2_diff.py` | 对比 M1 基线与当前 `macho_scan` 报告，刷新 `reports/m2/M2-SYMBOL-DIFF.tsv` | `python3 tools/m2_diff.py --m1-dir logs/m1 --m2-dir logs/m5/full --tsv reports/m2/M2-SYMBOL-DIFF.tsv` |
 | `m2_jsc_verify.py` | 校验已安装 `JavaScriptCore.framework` 导出符号完整性 | `python3 tools/m2_jsc_verify.py --root opt/darling-m2/libexec/darling --json logs/jsc-verify.json` |
-| `darling_symbol_catalog.py` | 构建 Darling stub 框架与 abort-on-call 符号清单 | `python3 tools/darling_symbol_catalog.py --darling-src upstream/darling --installed-root opt/darling-m2/libexec/darling` |
-| `framework_inventory.py` | 清点目标 macOS 框架在 Darling 中的架构、导出计数与头文件 | `python3 tools/framework_inventory.py --darling-root opt/darling-m2/libexec/darling` |
-| `x11_list_windows.py` | 轻量枚举 X11 顶层窗口 ID、几何尺寸与标题（无 `xwininfo`/`xdotool` 依赖） | `python3 tools/x11_list_windows.py :98` |
-| `x11_click.py` | 通过 XTEST 向指定 X11 坐标发送鼠标左键点击（用于自动化 UI 冒烟） | `python3 tools/x11_click.py :98 640 670` |
+| `apply_patches.sh` | 校验或按序应用 `patches/` 中全部补丁至 Darling 源码树 | `tools/apply_patches.sh upstream/darling [--check]` |
+| `x11_list_windows.py` | 轻量枚举 X11 顶层窗口及单进程轮询等待（无 `xwininfo`/`xdotool` 依赖） | `python3 tools/x11_list_windows.py :98 [--wait-mapped 20 --regex ... --pid ...] [--wait-clear 1.5]` |
 
 ---
 
@@ -80,11 +77,11 @@ python3 tools/macho_scan.py <APP_OR_MACHO> \
    - 每个缺失符号区分**强引用**（任一 importer 为强引用）与**弱引用**（全部 importer 为弱引用）。
    - 同一符号在不同架构上的缺失按架构记录（`archs` 字段）。
 
-## JSON 结构（schema `darlingoffice.macho_scan/1`）
+## JSON 结构（schema `darlingoffice.macho_scan/2`）
 
 ```
 {
-  "schema": "darlingoffice.macho_scan/1",
+  "schema": "darlingoffice.macho_scan/2",
   "tool": "macho_scan.py", "tool_version": "1.0.0",
   "generated_at": "...",
   "target": "<absolute path>",

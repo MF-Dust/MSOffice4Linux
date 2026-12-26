@@ -1,0 +1,601 @@
+From 7eabd05e96fee3ec243b88ec9570017352ab5ddc Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 19:47:35 +0800
+Subject: [PATCH 4/5] CoreGraphics: X11 backend XIM, EWMH, event coalescing,
+ and MIT-SHM presentation
+
+---
+ CoreGraphics/CGContext.m                      |  38 ++-
+ CoreGraphics/CGDirectDisplay.m                |   7 +
+ CoreGraphics/CGEventSource.m                  |   2 +-
+ CoreGraphics/CGPDFContext.m                   |   5 +
+ CoreGraphics/CGSWindow.m                      |   5 +
+ CoreGraphics/X11.backend/CGSConnectionX11.m   |  20 ++
+ CoreGraphics/X11.backend/CGSWindowX11.m       | 235 +++++++++++++++++-
+ CoreGraphics/X11.backend/CGSX11InputMethod.m  |  25 +-
+ CoreGraphics/X11.backend/CGSX11Pointer.m      |   2 +
+ .../include/CoreGraphics/CGDirectDisplay.h    |   3 +
+ .../include/CoreGraphics/CGPDFContext.h       |   2 +
+ CoreGraphics/include/CoreGraphics/CGSWindow.h |   3 +
+ 12 files changed, 334 insertions(+), 13 deletions(-)
+
+diff --git a/CoreGraphics/CGContext.m b/CoreGraphics/CGContext.m
+index 23e51554e..ee24e5da0 100644
+--- a/CoreGraphics/CGContext.m
++++ b/CoreGraphics/CGContext.m
+@@ -840,7 +840,43 @@ void CGContextDrawRadialGradient(CGContextRef c,
+ 
+ void CGContextDrawTiledImage(CGContextRef c, CGRect rect, CGImageRef image)
+ {
+-    printf("STUB %s\n", __PRETTY_FUNCTION__);
++    if (c == NULL || image == NULL)
++        return;
++    CGRect tile = CGRectStandardize(rect);
++    if (tile.size.width <= 0.0 || tile.size.height <= 0.0 ||
++        !isfinite(tile.origin.x) || !isfinite(tile.origin.y) ||
++        !isfinite(tile.size.width) || !isfinite(tile.size.height))
++        return;
++
++    CGRect clip = CGContextGetClipBoundingBox(c);
++    if (CGRectIsNull(clip) || CGRectIsEmpty(clip) ||
++        !isfinite(clip.origin.x) || !isfinite(clip.origin.y) ||
++        !isfinite(clip.size.width) || !isfinite(clip.size.height))
++        return;
++
++    double minX = CGRectGetMinX(clip);
++    double maxX = CGRectGetMaxX(clip);
++    double minY = CGRectGetMinY(clip);
++    double maxY = CGRectGetMaxY(clip);
++
++    long startCol = (long)floor((minX - tile.origin.x) / tile.size.width);
++    long endCol   = (long)ceil((maxX - tile.origin.x) / tile.size.width);
++    long startRow = (long)floor((minY - tile.origin.y) / tile.size.height);
++    long endRow   = (long)ceil((maxY - tile.origin.y) / tile.size.height);
++
++    // Guard against degenerate/unbounded clips.
++    if (endCol <= startCol || endRow <= startRow)
++        return;
++    if ((double)(endCol - startCol) * (double)(endRow - startRow) > 250000.0)
++        return;
++
++    for (long row = startRow; row < endRow; row++) {
++        CGFloat y = tile.origin.y + (CGFloat)row * tile.size.height;
++        for (long col = startCol; col < endCol; col++) {
++            CGFloat x = tile.origin.x + (CGFloat)col * tile.size.width;
++            CGContextDrawImage(c, CGRectMake(x, y, tile.size.width, tile.size.height), image);
++        }
++    }
+ }
+ 
+ void CGContextShowGlyphsAtPositions(CGContextRef c,
+diff --git a/CoreGraphics/CGDirectDisplay.m b/CoreGraphics/CGDirectDisplay.m
+index 66975ec41..09d80b3b5 100644
+--- a/CoreGraphics/CGDirectDisplay.m
++++ b/CoreGraphics/CGDirectDisplay.m
+@@ -1482,6 +1482,13 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
+     return kCGErrorSuccess;
+ }
+ 
++// Deprecated on macOS 10.7+; returns NULL when the display is not captured or
++// direct framebuffer drawing is not provided by the window server backend.
++CGContextRef CGDisplayGetDrawingContext(CGDirectDisplayID display) {
++    (void) display;
++    return NULL;
++}
++
+ // Releasing a display puts back the mode this process switched it from. A
+ // display that is neither captured nor was switched by this process, and one
+ // that does not exist, give kCGErrorIllegalArgument (observed on macOS 10.14.4).
+diff --git a/CoreGraphics/CGEventSource.m b/CoreGraphics/CGEventSource.m
+index 0d3b98644..f8849aafb 100644
+--- a/CoreGraphics/CGEventSource.m
++++ b/CoreGraphics/CGEventSource.m
+@@ -546,7 +546,7 @@ uint32_t CGEventSourceCounterForEventType(CGEventSourceStateID stateID,
+ // reported before the window system's pointer was decoded here, and what clicks were grouped by.
+ double _CGSDoubleClickInterval(void)
+ {
+-	double interval = 1.0;
++	double interval = 0.5;
+ 	CFTypeRef value = CFPreferencesCopyAppValue(CFSTR("com.apple.mouse.doubleClickThreshold"), kCFPreferencesAnyApplication);
+ 
+ 	if (value != NULL)
+diff --git a/CoreGraphics/CGPDFContext.m b/CoreGraphics/CGPDFContext.m
+index c10c508c8..8fe45c235 100644
+--- a/CoreGraphics/CGPDFContext.m
++++ b/CoreGraphics/CGPDFContext.m
+@@ -41,6 +41,11 @@ const CFStringRef kCGPDFContextCropBox = CFSTR("CropBox");
+ const CFStringRef kCGPDFContextBleedBox = CFSTR("BleedBox");
+ const CFStringRef kCGPDFContextTrimBox = CFSTR("TrimBox");
+ const CFStringRef kCGPDFContextArtBox = CFSTR("ArtBox");
++// Context option keys: public SDK header names (same convention as Title/Author/Creator/Subject
++// in this file; documented as the keys for allowing copying/printing in the PDF context
++// dictionary). Values are NSString constants; CFStringRef type.
++const CFStringRef kCGPDFContextAllowsCopying = CFSTR("kCGPDFContextAllowsCopying");
++const CFStringRef kCGPDFContextAllowsPrinting = CFSTR("kCGPDFContextAllowsPrinting");
+ 
+ // The string values of these keys were read on macOS 26.7.3 and Mac OS X 10.14.4 through their public symbols
+ // (black-box observation, identical on both): Subject and OutputIntent are the symbol names, while the four
+diff --git a/CoreGraphics/CGSWindow.m b/CoreGraphics/CGSWindow.m
+index c48b5fa3e..c7b4244ae 100644
+--- a/CoreGraphics/CGSWindow.m
++++ b/CoreGraphics/CGSWindow.m
+@@ -300,6 +300,11 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
+     return kCGErrorNotImplemented;
+ }
+ 
++- (CGError) beginToplevelResizeByWindowSystemWithDirection: (int) direction {
++    (void) direction;
++    return kCGErrorNotImplemented;
++}
++
+ - (CGError) setToplevelIcons: (NSArray<NSData *> *) icons {
+     return kCGErrorNotImplemented;
+ }
+diff --git a/CoreGraphics/X11.backend/CGSConnectionX11.m b/CoreGraphics/X11.backend/CGSConnectionX11.m
+index 34b9ad29a..6c74dd702 100644
+--- a/CoreGraphics/X11.backend/CGSConnectionX11.m
++++ b/CoreGraphics/X11.backend/CGSConnectionX11.m
+@@ -1850,6 +1850,26 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
+ 
+ 		if (XNextEvent(_display, &event) != Success)
+ 			continue;
++		// Coalesce consecutive queued MotionNotify / ConfigureNotify events for
++		// the same window to avoid redundant redraws and round-trips during
++		// fast dragging, scrolling, or window resizing.
++		if (event.type == MotionNotify && !event.xany.send_event && XPending(_display) > 0)
++		{
++			XEvent next;
++			XPeekEvent(_display, &next);
++			if (next.type == MotionNotify && !next.xany.send_event &&
++				next.xmotion.window == event.xmotion.window &&
++				next.xmotion.state == event.xmotion.state)
++				continue;
++		}
++		else if (event.type == ConfigureNotify && XPending(_display) > 0)
++		{
++			XEvent next;
++			XPeekEvent(_display, &next);
++			if (next.type == ConfigureNotify &&
++				next.xconfigure.window == event.xconfigure.window)
++				continue;
++		}
+ 		if ([self processXEvent: &event])
+ 			continue;
+ 		// An input method's reply (Xlib: every event goes through XFilterEvent()); key events are filtered by
+diff --git a/CoreGraphics/X11.backend/CGSWindowX11.m b/CoreGraphics/X11.backend/CGSWindowX11.m
+index 4289664ba..2ee796088 100644
+--- a/CoreGraphics/X11.backend/CGSWindowX11.m
++++ b/CoreGraphics/X11.backend/CGSWindowX11.m
+@@ -37,6 +37,10 @@
+ #import <X11/Xutil.h>
+ #import <X11/Xatom.h>
+ #import <X11/extensions/shape.h>
++#import <X11/extensions/XShm.h>
++#import <objc/runtime.h>
++#include <sys/ipc.h>
++#include <sys/shm.h>
+ #ifndef __ppc__
+ #import <GL/glx.h>
+ #endif
+@@ -62,6 +66,165 @@ static void putImage(Display* display, Window window, GC gc, XImage* image, CGRe
+ 		(int) part.origin.y, (unsigned long) part.size.width, (unsigned long) part.size.height);
+ }
+ 
++// MIT-SHM backing cache attached per toplevel window (via associated object to
++// preserve ivar layout). Falls back cleanly to XPutImage if the X server or
++// IPC namespace rejects XShmAttach.
++static char kCGSX11ShmBackingKey;
++static int g_xshmState = 0; // 0 = untried, 1 = available, -1 = unavailable
++static volatile int g_xshmAttachError = 0;
++
++static int xshmErrorHandler(Display* display, XErrorEvent* error)
++{
++	(void) display;
++	(void) error;
++	g_xshmAttachError = 1;
++	return 0;
++}
++
++@interface _CGSX11ShmBacking : NSObject {
++@public
++	Display* _display;
++	XShmSegmentInfo _info;
++	XImage* _image;
++	size_t _width;
++	size_t _height;
++	size_t _rowBytes;
++	BOOL _attached;
++	BOOL _pending;
++}
++- (void) destroy;
++@end
++
++@implementation _CGSX11ShmBacking
++- (void) destroy
++{
++	if (_attached && _display != NULL)
++	{
++		if (_pending)
++		{
++			XSync(_display, False);
++			_pending = NO;
++		}
++		XShmDetach(_display, &_info);
++		_attached = NO;
++	}
++	if (_image != NULL)
++	{
++		_image->data = NULL;
++		XDestroyImage(_image);
++		_image = NULL;
++	}
++	if (_info.shmaddr != NULL && _info.shmaddr != (char*) -1)
++	{
++		shmdt(_info.shmaddr);
++		_info.shmaddr = NULL;
++	}
++	if (_info.shmid >= 0)
++	{
++		shmctl(_info.shmid, IPC_RMID, NULL);
++		_info.shmid = -1;
++	}
++}
++- (void) dealloc
++{
++	[self destroy];
++	[super dealloc];
++}
++@end
++
++static _CGSX11ShmBacking* ensureShmBacking(id self, Display* display, XVisualInfo* visualInfo,
++	size_t width, size_t height)
++{
++	if (g_xshmState < 0 || display == NULL || visualInfo == NULL)
++		return nil;
++	if (g_xshmState == 0)
++	{
++		if (getenv("DARLING_X11_DISABLE_SHM") != NULL || !XShmQueryExtension(display))
++		{
++			g_xshmState = -1;
++			return nil;
++		}
++		g_xshmState = 1;
++	}
++
++	_CGSX11ShmBacking* backing = objc_getAssociatedObject(self, &kCGSX11ShmBackingKey);
++	if (backing != nil && backing->_attached && backing->_width == width &&
++		backing->_height == height && backing->_image != NULL)
++		return backing;
++
++	if (backing != nil)
++	{
++		[backing destroy];
++	}
++	else
++	{
++		backing = [[[_CGSX11ShmBacking alloc] init] autorelease];
++		backing->_info.shmid = -1;
++		backing->_info.shmaddr = NULL;
++		objc_setAssociatedObject(self, &kCGSX11ShmBackingKey, backing, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++	}
++
++	backing->_display = display;
++	XImage* img = XShmCreateImage(display, visualInfo->visual, (unsigned) visualInfo->depth,
++		ZPixmap, NULL, &backing->_info, (unsigned) width, (unsigned) height);
++	if (img == NULL)
++		return nil;
++	img->byte_order = LSBFirst;
++	img->bitmap_bit_order = LSBFirst;
++	size_t rowBytes = (size_t) img->bytes_per_line;
++	size_t totalBytes = rowBytes * height;
++	if (totalBytes == 0 || rowBytes < width * 4)
++	{
++		XDestroyImage(img);
++		return nil;
++	}
++
++	int shmid = shmget(IPC_PRIVATE, totalBytes, IPC_CREAT | 0600);
++	if (shmid < 0)
++	{
++		XDestroyImage(img);
++		g_xshmState = -1;
++		return nil;
++	}
++	char* addr = (char*) shmat(shmid, NULL, 0);
++	if (addr == (char*) -1 || addr == NULL)
++	{
++		shmctl(shmid, IPC_RMID, NULL);
++		XDestroyImage(img);
++		g_xshmState = -1;
++		return nil;
++	}
++
++	backing->_info.shmid = shmid;
++	backing->_info.shmaddr = addr;
++	backing->_info.readOnly = False;
++	img->data = addr;
++	backing->_image = img;
++	backing->_width = width;
++	backing->_height = height;
++	backing->_rowBytes = rowBytes;
++
++	g_xshmAttachError = 0;
++	int (*prevHandler)(Display*, XErrorEvent*) = XSetErrorHandler(xshmErrorHandler);
++	Status ok = XShmAttach(display, &backing->_info);
++	XSync(display, False);
++	XSetErrorHandler(prevHandler);
++	// Mark for automatic kernel cleanup once both client and X server detach/exit.
++	shmctl(shmid, IPC_RMID, NULL);
++	backing->_info.shmid = -1;
++
++	if (!ok || g_xshmAttachError)
++	{
++		[backing destroy];
++		g_xshmState = -1;
++		return nil;
++	}
++
++	backing->_attached = YES;
++	backing->_pending = NO;
++	return backing;
++}
++
+ // X11's stacking requests need both windows mapped, which is the only precondition
+ // XConfigureWindow() does not check for us.
+ static BOOL isViewable(Display* display, Window window)
+@@ -233,6 +396,9 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
+ 	[_inputContext destroy];
+ 	[_inputContext release];
+ 
++	// Release any MIT-SHM backing before closing the X window / GC.
++	objc_setAssociatedObject(self, &kCGSX11ShmBackingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++
+ 	if (_display != NULL && _gc != None)
+ 		XFreeGC(_display, _gc);
+ 	if (_display != NULL && _window != None)
+@@ -320,6 +486,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
+ 		case kCGSOrderOut:
+ 			XUnmapWindow(_display, _window);
+ 			_toplevelShown = NO;
++			XFlush(_display);
+ 			if (_holdsMenuInput)
+ 				[(CGSConnectionX11*) _connection menuWindowHidden: self];
+ 			if (_toplevel)
+@@ -586,6 +753,49 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
+ 		return YES;
+ 	if (_gc == None)
+ 		_gc = XCreateGC(_display, _window, 0, NULL);
++
++	// Fast path: MIT-SHM partial upload (only copies the damaged rect rows
++	// into the shared segment; zero UNIX-socket pixel serialization).
++	// Lazy sync: wait for the previous XShmPutImage to complete only right
++	// before overwriting the shared segment so drawing overlaps X11 consumption.
++	_CGSX11ShmBacking* shm = ensureShmBacking(self, _display, _visualInfo, width, height);
++	if (shm != nil)
++	{
++		if (shm->_pending)
++		{
++			XSync(_display, False);
++			shm->_pending = NO;
++		}
++		int x0 = (int) part.origin.x;
++		int y0 = (int) part.origin.y;
++		int rw = (int) part.size.width;
++		int rh = (int) part.size.height;
++		size_t copyBytes = (size_t) rw * 4;
++		if (x0 == 0 && rw == (int) width && rowBytes == shm->_rowBytes)
++		{
++			memcpy(shm->_info.shmaddr + (size_t) y0 * rowBytes,
++				(const uint8_t*) bytes + (size_t) y0 * rowBytes,
++				(size_t) rh * rowBytes);
++		}
++		else
++		{
++			const uint8_t* src = (const uint8_t*) bytes + (size_t) y0 * rowBytes + (size_t) x0 * 4;
++			uint8_t* dst = (uint8_t*) shm->_info.shmaddr + (size_t) y0 * shm->_rowBytes + (size_t) x0 * 4;
++			for (int r = 0; r < rh; r++)
++			{
++				memcpy(dst, src, copyBytes);
++				src += rowBytes;
++				dst += shm->_rowBytes;
++			}
++		}
++		typedef int (*ShmPutCall)(Display*, Drawable, GC, XImage*, int, int, int, int, unsigned long, unsigned long, Bool);
++		((ShmPutCall) XShmPutImage)(_display, _window, _gc, shm->_image, x0, y0, x0, y0,
++			(unsigned long) rw, (unsigned long) rh, False);
++		XFlush(_display);
++		shm->_pending = YES;
++		return YES;
++	}
++
+ 	XImage* image = createImage(_display, _visualInfo->visual, (unsigned) _visualInfo->depth, (char*) bytes,
+ 		(unsigned) width, (unsigned) height, rowBytes);
+ 	if (image == NULL)
+@@ -1717,8 +1927,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
+ 		XDeleteProperty(_display, _window, motif);
+ 		return kCGSErrorSuccess;
+ 	}
+-	// flags 2: the decorations are given, and there are none
+-	long hints[5] = {2, 0, 0, 0, 0};
++	// flags 1 | 2: functions = MWM_FUNC_ALL (1) so KWin still permits _NET_WM_MOVERESIZE
++	// move/resize; decorations = 0 (borderless).
++	long hints[5] = {3, 1, 0, 0, 0};
+ 	XChangeProperty(_display, _window, motif, motif, 32, PropModeReplace, (const unsigned char*) hints, 5);
+ 	return kCGSErrorSuccess;
+ }
+@@ -1851,11 +2062,13 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
+ }
+ 
+ // EWMH _NET_WM_MOVERESIZE. The pointer grab the press gave this client is released first, as EWMH asks, so that the
+-// button's release goes to the window manager.
+--(CGError) beginToplevelMoveByWindowSystem
++// button's release goes to the window manager. Direction: 0..7 for resize edges/corners, 8 for move.
++-(CGError) _beginToplevelMoveResizeWithDirection:(long) direction
+ {
+ 	if (!_toplevel || _window == None || _toplevelUnmanaged || !X11ManagerSupports(_display, "_NET_WM_MOVERESIZE"))
+ 		return kCGErrorFailure;
++	if (direction < 0 || direction > 8)
++		return kCGErrorIllegalArgument;
+ 
+ 	Window root, child;
+ 	int rootX, rootY, winX, winY;
+@@ -1871,7 +2084,7 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
+ 	message.xclient.format = 32;
+ 	message.xclient.data.l[0] = rootX;
+ 	message.xclient.data.l[1] = rootY;
+-	message.xclient.data.l[2] = 8; // _NET_WM_MOVERESIZE_MOVE
++	message.xclient.data.l[2] = direction;
+ 	message.xclient.data.l[3] = Button1;
+ 	message.xclient.data.l[4] = 1; // source indication: application
+ 	XSendEvent(_display, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &message);
+@@ -1879,6 +2092,18 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
+ 	return kCGSErrorSuccess;
+ }
+ 
++-(CGError) beginToplevelMoveByWindowSystem
++{
++	return [self _beginToplevelMoveResizeWithDirection: 8]; // _NET_WM_MOVERESIZE_MOVE
++}
++
++-(CGError) beginToplevelResizeByWindowSystemWithDirection:(int) direction
++{
++	if (direction < 0 || direction > 7)
++		return kCGErrorIllegalArgument;
++	return [self _beginToplevelMoveResizeWithDirection: direction];
++}
++
+ // _NET_WM_ICON: for each icon its width and height and then its pixels, one long each, not premultiplied.
+ -(CGError) setToplevelIcons:(NSArray<NSData*>*) icons
+ {
+diff --git a/CoreGraphics/X11.backend/CGSX11InputMethod.m b/CoreGraphics/X11.backend/CGSX11InputMethod.m
+index 17ea2f077..db5b9db99 100644
+--- a/CoreGraphics/X11.backend/CGSX11InputMethod.m
++++ b/CoreGraphics/X11.backend/CGSX11InputMethod.m
+@@ -21,6 +21,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ #import "CGSWindowX11.h"
+ #import <CoreGraphics/CGSWindow.h>
+ #import <Foundation/Foundation.h>
++#include <locale.h>
+ #include <math.h>
+ #include <string.h>
+ #include <wchar.h>
+@@ -60,13 +61,18 @@ static BOOL modifiersNameInputMethod(const char* modifiers)
+ 	if (!_opened)
+ 	{
+ 		_opened = YES;
++		if (setlocale(LC_CTYPE, "") == NULL)
++			setlocale(LC_CTYPE, "C.UTF-8");
++		BOOL supported = XSupportsLocale() != False;
+ 		const char* modifiers = XSetLocaleModifiers("");
+-		_xim = XOpenIM(_display, NULL, NULL, NULL);
++		if (supported)
++			_xim = XOpenIM(_display, NULL, NULL, NULL);
+ 		_composes = _xim != NULL && modifiersNameInputMethod(modifiers);
+ 
+ 		if (_xim == NULL)
+ 		{
+-			NSLog(@"Failed to open XIM, falling back to im=none\n");
++			NSLog(@"Failed to open XIM (localeSupported=%d modifiers=%s), falling back to im=none\n",
++			      supported ? 1 : 0, modifiers != NULL ? modifiers : "(null)");
+ 
+ 			XSetLocaleModifiers("@im=none");
+ 			_xim = XOpenIM(_display, NULL, NULL, NULL);
+@@ -220,14 +226,21 @@ static void preeditDrawCallback(XIC ic, XPointer clientData, XPointer callData)
+ 			// wchar_t is 32 bits wide on the host the library runs on.
+ 			const wchar_t* wide = draw->text->string.wide_char;
+ 			if (wide != NULL)
++			{
++				size_t wlen = draw->text->length > 0 ? wcsnlen(wide, draw->text->length) : wcslen(wide);
+ 				text = [[[NSString alloc] initWithBytes: wide
+-				                                 length: wcslen(wide) * sizeof(wchar_t)
++				                                 length: wlen * sizeof(wchar_t)
+ 				                               encoding: NSUTF32LittleEndianStringEncoding] autorelease];
++			}
+ 		}
+ 		else if (draw->text->string.multi_byte != NULL)
+ 		{
+ 			// The locale's multi-byte encoding is UTF-8, as for Xutf8LookupString().
+-			text = [NSString stringWithUTF8String: draw->text->string.multi_byte];
++			const char* mb = draw->text->string.multi_byte;
++			size_t mlen = draw->text->length > 0 ? strnlen(mb, draw->text->length) : strlen(mb);
++			text = [[[NSString alloc] initWithBytes: mb
++			                                 length: mlen
++			                               encoding: NSUTF8StringEncoding] autorelease];
+ 		}
+ 	}
+ 	[(CGSX11InputContext*) clientData preeditReplaceCharactersFrom: draw->chg_first
+@@ -427,8 +440,8 @@ static void preeditCaretCallback(XIC ic, XPointer clientData, XPointer callData)
+ 	// The server's range is trusted only as far as it lies in the string.
+ 	if (first < 0 || (NSUInteger) first > count)
+ 		first = (int) count;
+-	if (length < 0 || (NSUInteger) (first + length) > count)
+-		length = (int) (count - first);
++	if (length < 0 || (NSUInteger) length > count - (NSUInteger) first)
++		length = (int) (count - (NSUInteger) first);
+ 	[_preedit replaceBytesInRange: NSMakeRange(first * sizeof(uint32_t), length * sizeof(uint32_t))
+ 	                    withBytes: [incoming bytes]
+ 	                       length: [incoming length]];
+diff --git a/CoreGraphics/X11.backend/CGSX11Pointer.m b/CoreGraphics/X11.backend/CGSX11Pointer.m
+index 62c44e35f..1147e1865 100644
+--- a/CoreGraphics/X11.backend/CGSX11Pointer.m
++++ b/CoreGraphics/X11.backend/CGSX11Pointer.m
+@@ -232,6 +232,8 @@ static int64_t buttonNumberForX(unsigned int xButton) {
+         }
+         if (!frozen)
+             [self takeDeltaForRoot: root x: &deltaX y: &deltaY];
++        if (type != kCGEventMouseMoved && button < 32 && _downClickState[button] > 0)
++            clickState = _downClickState[button];
+     } else {
+         BOOL pressed = ev->type == ButtonPress;
+         switch (xButton) {
+diff --git a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h b/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
+index 420e68e0a..db6f28e70 100644
+--- a/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
++++ b/CoreGraphics/include/CoreGraphics/CGDirectDisplay.h
+@@ -6,6 +6,7 @@
+ #import <CoreGraphics/CGGeometry.h>
+ #import <CoreGraphics/CoreGraphicsExport.h>
+ #import <CoreGraphics/CGColorSpace.h>
++#import <CoreGraphics/CGContext.h>
+ #import <CoreGraphics/CGImage.h>
+ #import <CoreGraphics/CGWindowLevel.h>
+ #import <mach/boolean.h>
+@@ -135,6 +136,8 @@ COREGRAPHICS_EXPORT id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID d
+ #endif
+ COREGRAPHICS_EXPORT CGRect CGDisplayBounds(CGDirectDisplayID display);
+ COREGRAPHICS_EXPORT CGError CGDisplayCapture(CGDirectDisplayID display);
++// Returns a drawing context for a captured display, or NULL when unavailable.
++COREGRAPHICS_EXPORT CGContextRef CGDisplayGetDrawingContext(CGDirectDisplayID display);
+ // The level of the window that shields a captured display.
+ COREGRAPHICS_EXPORT CGWindowLevel CGShieldingWindowLevel(void);
+ COREGRAPHICS_EXPORT CGError CGDisplayRelease(CGDirectDisplayID display);
+diff --git a/CoreGraphics/include/CoreGraphics/CGPDFContext.h b/CoreGraphics/include/CoreGraphics/CGPDFContext.h
+index 9e50e42c1..8bc3e386a 100644
+--- a/CoreGraphics/include/CoreGraphics/CGPDFContext.h
++++ b/CoreGraphics/include/CoreGraphics/CGPDFContext.h
+@@ -38,6 +38,8 @@ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextCropBox;
+ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextBleedBox;
+ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextTrimBox;
+ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextArtBox;
++COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextAllowsCopying;
++COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextAllowsPrinting;
+ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextSubject;
+ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextCreatePDFA;
+ COREGRAPHICS_EXPORT const CFStringRef kCGPDFContextOutputIntent;
+diff --git a/CoreGraphics/include/CoreGraphics/CGSWindow.h b/CoreGraphics/include/CoreGraphics/CGSWindow.h
+index dde73418f..3061a2e5f 100644
+--- a/CoreGraphics/include/CoreGraphics/CGSWindow.h
++++ b/CoreGraphics/include/CoreGraphics/CGSWindow.h
+@@ -325,6 +325,9 @@ typedef struct {
+ // drags the window's title bar (the window manager or compositor keeps the window under the pointer, and the button's
+ // release goes to it). Fails when the window system cannot or the left button is not down on this window.
+ -(CGError) beginToplevelMoveByWindowSystem;
++// Asks the window system to resize the window from an edge or corner using EWMH _NET_WM_MOVERESIZE direction codes
++// (0..7: TL, T, TR, R, BR, B, BL, L).
++-(CGError) beginToplevelResizeByWindowSystemWithDirection:(int) direction;
+ // The window's icons for the window system's task lists: square images of 32-bit premultiplied ARGB pixels
+ // (alpha in the most significant byte), the side being the square root of the pixel count, one per size.
+ // nil or an empty array leaves the choice to the window system.
+-- 
+2.98.0
+

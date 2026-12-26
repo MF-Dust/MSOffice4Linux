@@ -9,8 +9,8 @@ word	metric_same				68	68					libraries_bundle: 68
 word	metric_same				0	0					libraries_parse_error: 0
 word	metric_same				0	0					libraries_arch_missing: 0
 word	metric_same				56737	56737					imports_total: 56737
-word	metric				56561	56720					imports_satisfied: 56561 -> 56720
-word	metric				169	11					imports_missing_strong: 169 -> 11
+word	metric				56561	56721					imports_satisfied: 56561 -> 56721
+word	metric				169	10					imports_missing_strong: 169 -> 10
 word	metric				7	6					imports_missing_weak: 7 -> 6
 word	metric_same				0	0					imports_unknown: 0
 word	metric_same				0	0					parse_failures: 0
@@ -56,6 +56,7 @@ word	missing_resolved	/System/Library/Frameworks/AppKit.framework/Versions/C/App
 word	missing_resolved	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation	_CFStreamCreateBoundPair	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation	_CFURLCreateBookmarkDataFromAliasRecord	symbol_missing	ok	2	0			refs_m1=2, users=2
 word	missing_resolved	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation	_kCFURLVolumeIsEncryptedKey	symbol_missing	ok	1	0			refs_m1=1, users=1
+word	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_CGDisplayGetDrawingContext	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_kCGPDFContextAllowsCopying	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_kCGPDFContextAllowsPrinting	symbol_missing	ok	1	0			refs_m1=1, users=1
 word	missing_resolved	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices	CoreServices	_AEObjectInit	symbol_missing	ok	2	0			refs_m1=2, users=2
@@ -159,8 +160,8 @@ excel	metric_same				64	64					libraries_bundle: 64
 excel	metric_same				0	0					libraries_parse_error: 0
 excel	metric_same				0	0					libraries_arch_missing: 0
 excel	metric_same				48698	48698					imports_total: 48698
-excel	metric				48527	48680					imports_satisfied: 48527 -> 48680
-excel	metric				164	11					imports_missing_strong: 164 -> 11
+excel	metric				48527	48681					imports_satisfied: 48527 -> 48681
+excel	metric				164	10					imports_missing_strong: 164 -> 10
 excel	metric_same				6	6					imports_missing_weak: 6
 excel	metric_same				1	1					imports_unknown: 1
 excel	metric_same				0	0					parse_failures: 0
@@ -203,6 +204,7 @@ excel	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions
 excel	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_kABSpouseLabel	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation	_CFStreamCreateBoundPair	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation	_CFURLCreateBookmarkDataFromAliasRecord	symbol_missing	ok	2	0			refs_m1=2, users=2
+excel	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_CGDisplayGetDrawingContext	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_kCGPDFContextAllowsCopying	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_kCGPDFContextAllowsPrinting	symbol_missing	ok	1	0			refs_m1=1, users=1
 excel	missing_resolved	/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices	CoreServices	_AEObjectInit	symbol_missing	ok	1	0			refs_m1=1, users=1
@@ -303,8 +305,8 @@ powerpoint	metric_same				66	66					libraries_bundle: 66
 powerpoint	metric_same				0	0					libraries_parse_error: 0
 powerpoint	metric_same				0	0					libraries_arch_missing: 0
 powerpoint	metric_same				55560	55560					imports_total: 55560
-powerpoint	metric				55345	55537					imports_satisfied: 55345 -> 55537
-powerpoint	metric				208	16					imports_missing_strong: 208 -> 16
+powerpoint	metric				55345	55538					imports_satisfied: 55345 -> 55538
+powerpoint	metric				208	15					imports_missing_strong: 208 -> 15
 powerpoint	metric_same				7	7					imports_missing_weak: 7
 powerpoint	metric_same				0	0					imports_unknown: 0
 powerpoint	metric_same				0	0					parse_failures: 0
@@ -351,6 +353,7 @@ powerpoint	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Ver
 powerpoint	missing_resolved	/System/Library/Frameworks/AddressBook.framework/Versions/A/AddressBook	AddressBook	_kABSpouseLabel	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation	_CFStreamCreateBoundPair	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation	CoreFoundation	_CFURLCreateBookmarkDataFromAliasRecord	symbol_missing	ok	2	0			refs_m1=2, users=2
+powerpoint	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_CGDisplayGetDrawingContext	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_kCGPDFContextAllowsCopying	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics	CoreGraphics	_kCGPDFContextAllowsPrinting	symbol_missing	ok	1	0			refs_m1=1, users=1
 powerpoint	missing_resolved	/System/Library/Frameworks/CoreMedia.framework/Versions/A/CoreMedia	CoreMedia	_kCMTextMarkupAlignmentType_End	symbol_missing	ok	1	0			refs_m1=1, users=1
