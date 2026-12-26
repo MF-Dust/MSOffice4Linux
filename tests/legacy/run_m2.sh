@@ -5,7 +5,7 @@
 # launch tests, window detection, timeout/abnormal exit logging and M1/M2 diff.
 set -uo pipefail
 
-ROOT=/home/mf/MSOffice4Linux
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export DARLING_SRC=$ROOT/upstream/darling
 export DARLING_BUILD=$ROOT/build-m2
 export DARLING_ROOT=$ROOT/opt/darling-m2/libexec/darling

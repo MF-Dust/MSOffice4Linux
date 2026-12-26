@@ -1,0 +1,126 @@
+From 0f4b95c4fe93991ab538e5687a83e40667b962fa Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Fri, 25 Dec 2026 20:51:15 +0800
+Subject: [PATCH 20/43] AppKit: decode LZVN (MLEC compression=3) bitmaps in
+ NSAssetCatalog
+
+---
+ AppKit/NSAssetCatalog.m | 91 +++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 91 insertions(+)
+
+diff --git a/AppKit/NSAssetCatalog.m b/AppKit/NSAssetCatalog.m
+index 1f070e98c..6c52c78c0 100644
+--- a/AppKit/NSAssetCatalog.m
++++ b/AppKit/NSAssetCatalog.m
+@@ -67,6 +67,7 @@ enum {
+     TLVInternalLink = 1010,
+     CompressionNone = 0,
+     CompressionRunLength = 1,
++    CompressionLZVN = 3,
+     CompressionLZFSE = 4,
+     CompressionDeepmap2 = 11,
+     PixelFormatARGB = 0x41524742,
+@@ -406,6 +407,67 @@ static size_t decodeLZFSE(void *destination, size_t capacity, const void *source
+ #endif /* __ppc__ */
+ }
+ 
++// Decodes a raw LZVN stream (CoreUI MLEC compression 3) by wrapping it in an
++// LZFSE "bvxn" block envelope + "bvx$" trailer so libcompression's existing
++// lzvn_decode() path decodes it directly. Because bvxn requires exact
++// n_raw_bytes matching end_of_stream, callers supply the exact expected size.
++static BOOL appendLZVNExact(NSMutableData *output, Span input, size_t exactSize) {
++#ifndef __ppc__
++    if (exactSize == 0 || exactSize > (size_t) MaxImageSide * MaxImageSide * 4 || input.length > UINT32_MAX - 16)
++        return NO;
++    size_t wrappedLen = 12 + input.length + 4;
++    uint8_t *wrapped = malloc(wrappedLen);
++    if (wrapped == NULL)
++        return NO;
++    wrapped[0] = 'b'; wrapped[1] = 'v'; wrapped[2] = 'x'; wrapped[3] = 'n';
++    uint32_t raw32 = (uint32_t) exactSize;
++    uint32_t src32 = (uint32_t) input.length;
++    memcpy(wrapped + 4, &raw32, 4);
++    memcpy(wrapped + 8, &src32, 4);
++    memcpy(wrapped + 12, input.bytes, input.length);
++    wrapped[12 + input.length + 0] = 'b';
++    wrapped[12 + input.length + 1] = 'v';
++    wrapped[12 + input.length + 2] = 'x';
++    wrapped[12 + input.length + 3] = '$';
++    size_t start = [output length];
++    [output setLength: start + exactSize];
++    size_t produced = compression_decode_buffer((uint8_t *) [output mutableBytes] + start, exactSize,
++                                                wrapped, wrappedLen, NULL, COMPRESSION_LZFSE);
++    free(wrapped);
++    if (produced != exactSize) {
++        [output setLength: start];
++        return NO;
++    }
++    return YES;
++#else
++    return NO;
++#endif /* __ppc__ */
++}
++
++static BOOL appendLZVNForRows(NSMutableData *output, Span input, uint32_t width, size_t pixelSize,
++                              uint32_t rows, size_t *knownStride) {
++    if (rows == 0 || width == 0 || pixelSize == 0)
++        return NO;
++    size_t minStride = (size_t) width * pixelSize;
++    if (*knownStride != 0)
++        return appendLZVNExact(output, input, (size_t) rows * (*knownStride));
++    static const size_t alignments[] = { 1, 16, 32, 64 };
++    for (size_t i = 0; i < sizeof(alignments) / sizeof(alignments[0]); i++) {
++        size_t a = alignments[i];
++        size_t stride = (minStride + a - 1) / a * a;
++        if (i > 0) {
++            size_t prevA = alignments[i - 1];
++            if (stride == (minStride + prevA - 1) / prevA * prevA)
++                continue;
++        }
++        if (appendLZVNExact(output, input, (size_t) rows * stride)) {
++            *knownStride = stride;
++            return YES;
++        }
++    }
++    return NO;
++}
++
+ // The SVG document of a vector rendition's payload: plain text, or LZFSE compressed ("bvx").
+ static NSData *svgDocument(Span payload) {
+     if (payload.length >= 4 && memcmp(payload.bytes, "bvx", 3) == 0) {
+@@ -560,6 +622,35 @@ static NSData *decodeBitmapPixels(Span rendition, size_t *strideOut) {
+     NSMutableData *pixels = nil;
+     if (compression == CompressionRunLength) {
+         pixels = decodeRunLength(body, pixelSize, width, height);
++    } else if (compression == CompressionLZVN) {
++        pixels = [NSMutableData data];
++        size_t knownStride = 0;
++        if (body.length >= 4 && memcmp(body.bytes, "KCBC", 4) == 0) {
++            size_t position = 0;
++            uint32_t rowsDecoded = 0;
++            for (uint32_t i = 0; i < lengthOrCount; i++) {
++                Span chunk;
++                if (!spanWithin(body, position, 20, &chunk) || memcmp(chunk.bytes, "KCBC", 4) != 0)
++                    return nil;
++                uint32_t chunkRows = le32(chunk.bytes + 12);
++                uint32_t length = le32(chunk.bytes + 16);
++                if (chunkRows == 0 || chunkRows > height - rowsDecoded ||
++                    !spanWithin(body, position + 20, length, &chunk))
++                    return nil;
++                if (!appendLZVNForRows(pixels, chunk, width, pixelSize, chunkRows, &knownStride))
++                    return nil;
++                rowsDecoded += chunkRows;
++                position += 20 + length;
++            }
++            if (rowsDecoded != height)
++                return nil;
++        } else {
++            Span stream;
++            if (!spanWithin(body, 0, MIN((size_t) lengthOrCount, body.length), &stream))
++                return nil;
++            if (!appendLZVNForRows(pixels, stream, width, pixelSize, height, &knownStride))
++                return nil;
++        }
+     } else if (compression == CompressionLZFSE || compression == CompressionNone) {
+         pixels = [NSMutableData data];
+         if (body.length >= 4 && memcmp(body.bytes, "KCBC", 4) == 0) {

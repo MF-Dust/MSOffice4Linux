@@ -1,0 +1,76 @@
+From 962a04d84c3c3377663a73aae0154c371230155a Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 12:10:32 +0800
+Subject: [PATCH 31/43] AppKit: freeze satisfied priority tiers directly and
+ prune lower tiers in FitMode
+
+---
+ AppKit/DarlingLayout.mm | 37 +++++++++++++++++++++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/AppKit/DarlingLayout.mm b/AppKit/DarlingLayout.mm
+index 5de248e8b..ff0bbe16d 100644
+--- a/AppKit/DarlingLayout.mm
++++ b/AppKit/DarlingLayout.mm
+@@ -429,6 +429,11 @@ private:
+         if (constraint.strength() == kiwi::strength::required) {
+             required.push_back(Item{key, constraint, source});
+         } else {
++            // In FitMode, root width/height are pulled toward target at targetPriority and frozen
++            // before any strictly lower priority tier is solved, so weaker constraints cannot affect
++            // the returned root size.
++            if (mode == FitMode && constraint.strength() < targetPriority)
++                return;
+             optional[constraint.strength()].push_back(Soft{key, constraint});
+         }
+     }
+@@ -994,10 +999,41 @@ private:
+     // the higher ones fixed at what they reached: satisfied ones become required, and unsatisfied
+     // ones keep the residual they were left with. Those fixes stay in the solver with their tier.
+     void solvePriorities(std::map<double, std::vector<Soft>, std::greater<double>>::const_iterator from) {
++        if (from != optional.end())
++            solver.updateVariables();
+         for (; from != optional.end(); ++from) {
+             ++counts.tierSolves;
+             tiers.push_back(Tier{from->first, from->second, {}});
+             Tier &tier = tiers.back();
++            // Fast path: if every constraint in this tier is already satisfied at the current
++            // optimum, the minimum achievable violation is 0, so freeze them as required directly
++            // without the add(soft) -> solve -> remove(soft) round-trip.
++            bool allSatisfied = true;
++            for (const Soft &item : tier.items) {
++                if (!satisfied(item.constraint)) {
++                    allSatisfied = false;
++                    break;
++                }
++            }
++            if (allSatisfied) {
++                tier.frozen.reserve(tier.items.size());
++                bool ok = true;
++                for (const Soft &item : tier.items) {
++                    kiwi::Constraint req = item.constraint | kiwi::strength::required;
++                    if (!DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(req); })) {
++                        ok = false;
++                        break;
++                    }
++                    tier.frozen.push_back(req);
++                }
++                if (ok)
++                    continue;
++                // Fallback if a floating-point boundary made a satisfied constraint appear infeasible.
++                for (const auto &constraint : tier.frozen)
++                    solver.removeConstraint(constraint);
++                tier.frozen.clear();
++            }
++
+             std::vector<kiwi::Constraint> soft;
+             soft.reserve(tier.items.size());
+             for (const Soft &item : tier.items) {
+@@ -1005,6 +1041,7 @@ private:
+                 solver.addConstraint(soft.back());
+             }
+             solver.updateVariables();
++            tier.frozen.reserve(tier.items.size());
+             for (const Soft &item : tier.items) {
+                 if (satisfied(item.constraint))
+                     tier.frozen.push_back(item.constraint | kiwi::strength::required);

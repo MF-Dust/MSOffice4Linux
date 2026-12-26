@@ -1,0 +1,452 @@
+From acf9e233366e870af8d7e28daa0935e0103f86db Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 07:27:08 +0800
+Subject: [PATCH 10/11] Update cocotron, corefoundation and foundation for
+ Office document opening; add vImage ops and login keychain agent
+
+---
+ src/CMakeLists.txt                            |   2 +
+ .../Accelerate/include/Accelerate/vImage.h    |   8 +
+ .../Accelerate/vImage/src/vImageOps.c         | 254 ++++++++++++++++++
+ src/loginkeychain/CMakeLists.txt              |   9 +
+ src/loginkeychain/darling-login-keychain.c    |  93 +++++++
+ .../org.darlinghq.loginkeychain.plist         |  20 ++
+ 6 files changed, 386 insertions(+)
+ create mode 100644 src/loginkeychain/CMakeLists.txt
+ create mode 100644 src/loginkeychain/darling-login-keychain.c
+ create mode 100644 src/loginkeychain/org.darlinghq.loginkeychain.plist
+
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+index a9bc72932..cfd91250f 100644
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -474,6 +474,8 @@ add_subdirectory(prefsd)
+ # Security and build-security-certificates are available with the system component.
+ if (COMPONENT_system)
+ 	add_subdirectory(hostcerts)
++	# creates and unlocks the user's default login keychain when the container starts
++	add_subdirectory(loginkeychain)
+ endif()
+ 
+ # typically considered CLI components, but required by launchctl (which is necessary for launchd to bootstrap)
+diff --git a/src/frameworks/Accelerate/include/Accelerate/vImage.h b/src/frameworks/Accelerate/include/Accelerate/vImage.h
+index ac068a9d6..c50706007 100644
+--- a/src/frameworks/Accelerate/include/Accelerate/vImage.h
++++ b/src/frameworks/Accelerate/include/Accelerate/vImage.h
+@@ -288,6 +288,14 @@ VIMAGE_PF vImage_Error vImageOverwriteChannels_ARGB8888(const vImage_Buffer *new
+                                                         vImage_Flags flags) VIMAGE_NON_NULL(1,2,3);
+ 
+ vImage_Error vImageUnpremultiplyData_ARGB8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags);
++vImage_Error vImagePremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags);
++vImage_Error vImageUnpremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags);
++vImage_Error vImageVerticalReflect_ARGB8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags);
++vImage_Error vImageHistogramCalculation_ARGB8888(const vImage_Buffer *src, vImagePixelCount *histogram[4], vImage_Flags flags);
++vImage_Error vImageDilate_ARGBFFFF(const vImage_Buffer *src, const vImage_Buffer *dest,
++                                   vImagePixelCount srcOffsetToROI_X, vImagePixelCount srcOffsetToROI_Y,
++                                   const float *kernel, vImagePixelCount kernel_height, vImagePixelCount kernel_width,
++                                   vImage_Flags flags);
+ 
+ // ---- YpCbCr conversion
+ 
+diff --git a/src/frameworks/Accelerate/vImage/src/vImageOps.c b/src/frameworks/Accelerate/vImage/src/vImageOps.c
+index be17f0194..2f9a00bb0 100644
+--- a/src/frameworks/Accelerate/vImage/src/vImageOps.c
++++ b/src/frameworks/Accelerate/vImage/src/vImageOps.c
+@@ -391,3 +391,257 @@ vImage_Error vImageOverwriteChannels_ARGB8888(const vImage_Buffer *newSrc, const
+     free(new_copy);
+     return kvImageNoError;
+ }
++
++
++// ---- additional vImage operations used by Office (M4)
++
++static inline uint8_t m4_premultiply_u8(uint8_t c, uint8_t a) {
++    return (uint8_t)(((unsigned)c * (unsigned)a + 127u) / 255u);
++}
++
++static inline uint8_t m4_unpremultiply_u8(uint8_t c, uint8_t a) {
++    if (a == 0)
++        return 0;
++    unsigned v = ((unsigned)c * 255u + (unsigned)a / 2u) / (unsigned)a;
++    return v > 255u ? 255u : (uint8_t)v;
++}
++
++vImage_Error vImagePremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags) {
++    if (!src || !dest)
++        return kvImageNullPointerArgument;
++    if (flags & ~VIMAGE_OPS_VALID_FLAGS)
++        return kvImageUnknownFlagsBit;
++    if (flags & kvImageGetTempBufferSize)
++        return 0;
++    if (!valid_buffer_bounds(src, 4) || !valid_buffer_bounds(dest, 4))
++        return kvImageInvalidRowBytes;
++    if (dest->width > src->width || dest->height > src->height)
++        return kvImageRoiLargerThanInputBuffer;
++    if (dest->width == 0 || dest->height == 0)
++        return kvImageNoError;
++    if (!src->data || !dest->data)
++        return kvImageNullPointerArgument;
++
++    size_t row = dest->width * 4;
++    const uint8_t *sbase = (const uint8_t *)src->data;
++    size_t sstride = src->rowBytes;
++    uint8_t *copy = NULL;
++    bool exact = (src->data == dest->data && src->rowBytes == dest->rowBytes);
++    if (!exact && buffers_overlap(src, 4, dest, 4)) {
++        if (!stage_buffer_copy(src, dest->height, dest->width, 4, &copy, &sbase, &sstride))
++            return kvImageMemoryAllocationError;
++    }
++    for (vImagePixelCount y = 0; y < dest->height; y++) {
++        const uint8_t *sr = sbase + y * sstride;
++        uint8_t *dr = (uint8_t *)dest->data + y * dest->rowBytes;
++        for (vImagePixelCount x = 0; x < dest->width; x++) {
++            const uint8_t *sp = sr + x * 4;
++            uint8_t *dp = dr + x * 4;
++            uint8_t a = sp[3];
++            dp[0] = m4_premultiply_u8(sp[0], a);
++            dp[1] = m4_premultiply_u8(sp[1], a);
++            dp[2] = m4_premultiply_u8(sp[2], a);
++            dp[3] = a;
++        }
++    }
++    (void)row;
++    free(copy);
++    return kvImageNoError;
++}
++
++vImage_Error vImageUnpremultiplyData_RGBA8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags) {
++    if (!src || !dest)
++        return kvImageNullPointerArgument;
++    if (flags & ~VIMAGE_OPS_VALID_FLAGS)
++        return kvImageUnknownFlagsBit;
++    if (flags & kvImageGetTempBufferSize)
++        return 0;
++    if (!valid_buffer_bounds(src, 4) || !valid_buffer_bounds(dest, 4))
++        return kvImageInvalidRowBytes;
++    if (dest->width > src->width || dest->height > src->height)
++        return kvImageRoiLargerThanInputBuffer;
++    if (dest->width == 0 || dest->height == 0)
++        return kvImageNoError;
++    if (!src->data || !dest->data)
++        return kvImageNullPointerArgument;
++
++    const uint8_t *sbase = (const uint8_t *)src->data;
++    size_t sstride = src->rowBytes;
++    uint8_t *copy = NULL;
++    bool exact = (src->data == dest->data && src->rowBytes == dest->rowBytes);
++    if (!exact && buffers_overlap(src, 4, dest, 4)) {
++        if (!stage_buffer_copy(src, dest->height, dest->width, 4, &copy, &sbase, &sstride))
++            return kvImageMemoryAllocationError;
++    }
++    for (vImagePixelCount y = 0; y < dest->height; y++) {
++        const uint8_t *sr = sbase + y * sstride;
++        uint8_t *dr = (uint8_t *)dest->data + y * dest->rowBytes;
++        for (vImagePixelCount x = 0; x < dest->width; x++) {
++            const uint8_t *sp = sr + x * 4;
++            uint8_t *dp = dr + x * 4;
++            uint8_t a = sp[3];
++            dp[0] = m4_unpremultiply_u8(sp[0], a);
++            dp[1] = m4_unpremultiply_u8(sp[1], a);
++            dp[2] = m4_unpremultiply_u8(sp[2], a);
++            dp[3] = a;
++        }
++    }
++    free(copy);
++    return kvImageNoError;
++}
++
++vImage_Error vImageVerticalReflect_ARGB8888(const vImage_Buffer *src, const vImage_Buffer *dest, vImage_Flags flags) {
++    if (!src || !dest)
++        return kvImageNullPointerArgument;
++    if (flags & ~VIMAGE_OPS_VALID_FLAGS)
++        return kvImageUnknownFlagsBit;
++    if (flags & kvImageGetTempBufferSize)
++        return 0;
++    if (!valid_buffer_bounds(src, 4) || !valid_buffer_bounds(dest, 4))
++        return kvImageInvalidRowBytes;
++    if (dest->width > src->width || dest->height > src->height)
++        return kvImageRoiLargerThanInputBuffer;
++    if (dest->width == 0 || dest->height == 0)
++        return kvImageNoError;
++    if (!src->data || !dest->data)
++        return kvImageNullPointerArgument;
++
++    size_t row_bytes = dest->width * 4;
++    if (buffers_overlap(src, 4, dest, 4)) {
++        if (dest->height > SIZE_MAX / row_bytes)
++            return kvImageMemoryAllocationError;
++        uint8_t *tmp = malloc(dest->height * row_bytes);
++        if (!tmp)
++            return kvImageMemoryAllocationError;
++        for (vImagePixelCount y = 0; y < dest->height; y++) {
++            vImagePixelCount sy = src->height - 1 - y;
++            memcpy(tmp + y * row_bytes, (const uint8_t *)src->data + sy * src->rowBytes, row_bytes);
++        }
++        for (vImagePixelCount y = 0; y < dest->height; y++)
++            memcpy((uint8_t *)dest->data + y * dest->rowBytes, tmp + y * row_bytes, row_bytes);
++        free(tmp);
++    } else {
++        for (vImagePixelCount y = 0; y < dest->height; y++) {
++            vImagePixelCount sy = src->height - 1 - y;
++            memcpy((uint8_t *)dest->data + y * dest->rowBytes,
++                   (const uint8_t *)src->data + sy * src->rowBytes, row_bytes);
++        }
++    }
++    return kvImageNoError;
++}
++
++vImage_Error vImageHistogramCalculation_ARGB8888(const vImage_Buffer *src, vImagePixelCount *histogram[4], vImage_Flags flags) {
++    if (!src || !histogram)
++        return kvImageNullPointerArgument;
++    for (int i = 0; i < 4; i++) {
++        if (!histogram[i])
++            return kvImageNullPointerArgument;
++    }
++    if (flags & ~VIMAGE_OPS_VALID_FLAGS)
++        return kvImageUnknownFlagsBit;
++    if (flags & kvImageGetTempBufferSize)
++        return 0;
++    if (!valid_buffer_bounds(src, 4))
++        return kvImageInvalidRowBytes;
++    if (src->width == 0 || src->height == 0)
++        return kvImageNoError;
++    if (!src->data)
++        return kvImageNullPointerArgument;
++
++    for (vImagePixelCount y = 0; y < src->height; y++) {
++        const uint8_t *row = (const uint8_t *)src->data + y * src->rowBytes;
++        for (vImagePixelCount x = 0; x < src->width; x++) {
++            const uint8_t *p = row + x * 4;
++            histogram[0][p[0]]++; /* alpha */
++            histogram[1][p[1]]++; /* red */
++            histogram[2][p[2]]++; /* green */
++            histogram[3][p[3]]++; /* blue */
++        }
++    }
++    return kvImageNoError;
++}
++
++vImage_Error vImageDilate_ARGBFFFF(const vImage_Buffer *src, const vImage_Buffer *dest,
++                                   vImagePixelCount srcOffsetToROI_X, vImagePixelCount srcOffsetToROI_Y,
++                                   const float *kernel, vImagePixelCount kernel_height, vImagePixelCount kernel_width,
++                                   vImage_Flags flags) {
++    if (!src || !dest)
++        return kvImageNullPointerArgument;
++    if (flags & ~VIMAGE_OPS_VALID_FLAGS)
++        return kvImageUnknownFlagsBit;
++    if (flags & kvImageGetTempBufferSize)
++        return 0;
++    if (!kernel || kernel_height == 0 || kernel_width == 0)
++        return kvImageInvalidKernelSize;
++    if (kernel_height > SIZE_MAX / kernel_width || kernel_width * kernel_height > SIZE_MAX / sizeof(float))
++        return kvImageInvalidKernelSize;
++    if (srcOffsetToROI_X > src->width)
++        return kvImageInvalidOffset_X;
++    if (srcOffsetToROI_Y > src->height)
++        return kvImageInvalidOffset_Y;
++    if (!valid_buffer_bounds(src, 16) || !valid_buffer_bounds(dest, 16))
++        return kvImageInvalidRowBytes;
++    if (dest->width > src->width - srcOffsetToROI_X || dest->height > src->height - srcOffsetToROI_Y)
++        return kvImageRoiLargerThanInputBuffer;
++    if (dest->width == 0 || dest->height == 0)
++        return kvImageNoError;
++    if (!src->data || !dest->data)
++        return kvImageNullPointerArgument;
++
++    const uint8_t *sbase = (const uint8_t *)src->data;
++    size_t sstride = src->rowBytes;
++    float *copy = NULL;
++    bool exact = (src->data == dest->data && src->rowBytes == dest->rowBytes);
++    if (!exact && buffers_overlap(src, 16, dest, 16)) {
++        const uint8_t *cb = NULL;
++        size_t cstride = 0;
++        uint8_t *raw = NULL;
++        if (!stage_buffer_copy(src, src->height, src->width, 16, &raw, &cb, &cstride))
++            return kvImageMemoryAllocationError;
++        copy = (float *)raw;
++        sbase = cb;
++        sstride = cstride;
++    }
++
++    const vImagePixelCount kx_center = kernel_width / 2;
++    const vImagePixelCount ky_center = kernel_height / 2;
++    const bool keep_alpha = (flags & kvImageLeaveAlphaUnchanged) != 0;
++
++    for (vImagePixelCount y = 0; y < dest->height; y++) {
++        for (vImagePixelCount x = 0; x < dest->width; x++) {
++            vImagePixelCount cx = srcOffsetToROI_X + x;
++            vImagePixelCount cy = srcOffsetToROI_Y + y;
++            float out[4];
++            const float *center = (const float *)(sbase + cy * sstride) + cx * 4;
++            for (int c = 0; c < 4; c++) {
++                if (c == 0 && keep_alpha) {
++                    out[0] = center[0];
++                    continue;
++                }
++                float best = -INFINITY;
++                for (vImagePixelCount ky = 0; ky < kernel_height; ky++) {
++                    const float *krow = kernel + ky * kernel_width;
++                    for (vImagePixelCount kx = 0; kx < kernel_width; kx++) {
++                        int64_t sx = (int64_t)cx + (int64_t)kx - (int64_t)kx_center;
++                        int64_t sy = (int64_t)cy + (int64_t)ky - (int64_t)ky_center;
++                        float sample;
++                        if (sx < 0 || sy < 0 || sx >= (int64_t)src->width || sy >= (int64_t)src->height) {
++                            sample = 0.0f;
++                        } else {
++                            const float *sp = (const float *)(sbase + (size_t)sy * sstride) + (size_t)sx * 4;
++                            sample = sp[c];
++                        }
++                        float v = sample + krow[kx];
++                        if (v > best)
++                            best = v;
++                    }
++                }
++                out[c] = best;
++            }
++            float *dp = (float *)((uint8_t *)dest->data + y * dest->rowBytes) + x * 4;
++            memcpy(dp, out, sizeof(out));
++        }
++    }
++    free(copy);
++    return kvImageNoError;
++}
+diff --git a/src/loginkeychain/CMakeLists.txt b/src/loginkeychain/CMakeLists.txt
+new file mode 100644
+index 000000000..3cc87a6ad
+--- /dev/null
++++ b/src/loginkeychain/CMakeLists.txt
+@@ -0,0 +1,9 @@
++project(darling-login-keychain)
++
++add_definitions(-nostdinc)
++
++add_darling_executable(darling-login-keychain darling-login-keychain.c)
++target_link_libraries(darling-login-keychain system CoreFoundation Security)
++
++install(TARGETS darling-login-keychain DESTINATION libexec/darling/usr/libexec)
++install(FILES org.darlinghq.loginkeychain.plist DESTINATION libexec/darling/System/Library/LaunchAgents)
+diff --git a/src/loginkeychain/darling-login-keychain.c b/src/loginkeychain/darling-login-keychain.c
+new file mode 100644
+index 000000000..11f7da63d
+--- /dev/null
++++ b/src/loginkeychain/darling-login-keychain.c
+@@ -0,0 +1,93 @@
++/*
++ * This file is part of Darling.
++ *
++ * Copyright (C) 2026 Lubos Dolezel
++ *
++ * Darling is free software: you can redistribute it and/or modify
++ * it under the terms of the GNU General Public License as published by
++ * the Free Software Foundation, either version 3 of the License, or
++ * (at your option) any later version.
++ *
++ * Darling is distributed in the hope that it will be useful,
++ * but WITHOUT ANY WARRANTY; without even the implied warranty of
++ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ * GNU General Public License for more details.
++ *
++ * You should have received a copy of the GNU General Public License
++ * along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++ */
++
++// Creates and unlocks the user's default login keychain on container start.
++//
++// macOS has loginwindow run Security.framework's session login at user login,
++// before any user application starts. That creates ~/Library/Keychains/
++// login.keychain-db with an empty password when missing, adds it to the
++// search list, makes it the default if there is no usable default and unlocks
++// it. Darling has no loginwindow (and no account password); the first
++// unsandboxed process that calls Security.framework does the same in
++// StorageManager::sessionLoginOnFirstUse, but a sandboxed application that
++// starts first - Word, Excel and PowerPoint are sandboxed - cannot, and then
++// StorageManager::defaultKeychainUI tries to run the SecurityAgent right
++// system.keychain.create.loginkc through authd. Darling has no SecurityAgent,
++// so that fails with errAuthorizationInternal (-25293).
++//
++// org.darlinghq.loginkeychain is a LaunchAgent, so launchd runs it as the
++// prefix user (not root), with HOME set, right after the system daemons when
++// the container starts, before user applications. It simply asks for the
++// default keychain; StorageManager::sessionLoginOnFirstUse() does the rest.
++// A login keychain the user protected with a password is left locked for an
++// explicit unlock, as on macOS.
++
++#include <CoreFoundation/CoreFoundation.h>
++#include <Security/Security.h>
++
++#include <limits.h>
++#include <stdio.h>
++#include <string.h>
++#include <unistd.h>
++
++int main(void)
++{
++	SecKeychainRef keychain = NULL;
++	OSStatus status;
++	char path[PATH_MAX] = "";
++	UInt32 pathLength = sizeof(path);
++
++	// A login keychain belongs to a user session. Never create one for root.
++	if (geteuid() == 0) {
++		fprintf(stderr, "darling-login-keychain: refusing to run as root\n");
++		return 1;
++	}
++
++	status = SecKeychainCopyDefault(&keychain);
++	if (status != errSecSuccess || keychain == NULL) {
++		fprintf(stderr, "darling-login-keychain: SecKeychainCopyDefault failed: %d\n", (int)status);
++		return 1;
++	}
++
++	status = SecKeychainGetPath(keychain, &pathLength, path);
++	if (status == errSecSuccess && pathLength > 0) {
++		path[pathLength < sizeof(path) ? pathLength : sizeof(path) - 1] = '\0';
++		printf("default keychain: %s\n", path);
++	} else {
++		printf("default keychain acquired (path status %d)\n", (int)status);
++	}
++
++	// sessionLoginOnFirstUse() creates the login keychain with an empty
++	// password and unlocks it. If the user has since set a password, it stays
++	// locked until the user unlocks it explicitly; do not fail container start
++	// for that.
++	SecKeychainStatus keychainStatus = 0;
++	if (SecKeychainGetStatus(keychain, &keychainStatus) == errSecSuccess &&
++		!(keychainStatus & kSecUnlockStateStatus)) {
++		status = SecKeychainUnlock(keychain, 0, NULL, false);
++		if (status == errSecSuccess) {
++			printf("unlocked login keychain with empty password\n");
++		} else {
++			fprintf(stderr, "darling-login-keychain: keychain is locked (unlock status %d); leaving it locked\n", (int)status);
++		}
++	}
++
++	CFRelease(keychain);
++	return 0;
++}
+diff --git a/src/loginkeychain/org.darlinghq.loginkeychain.plist b/src/loginkeychain/org.darlinghq.loginkeychain.plist
+new file mode 100644
+index 000000000..4a4e7588a
+--- /dev/null
++++ b/src/loginkeychain/org.darlinghq.loginkeychain.plist
+@@ -0,0 +1,20 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0">
++<dict>
++	<key>Label</key>
++	<string>org.darlinghq.loginkeychain</string>
++	<key>ProgramArguments</key>
++	<array>
++		<string>/usr/libexec/darling-login-keychain</string>
++	</array>
++	<key>LimitLoadToSessionType</key>
++	<string>Background</string>
++	<key>RunAtLoad</key>
++	<true/>
++	<key>StandardOutPath</key>
++	<string>/var/log/darling-login-keychain.log</string>
++	<key>StandardErrorPath</key>
++	<string>/var/log/darling-login-keychain.err.log</string>
++</dict>
++</plist>

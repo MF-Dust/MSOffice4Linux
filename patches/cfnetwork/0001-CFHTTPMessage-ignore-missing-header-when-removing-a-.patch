@@ -1,0 +1,28 @@
+From 2b1bd4b7342ce028a0286441fb85673f57b58219 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 21:07:55 +0800
+Subject: [PATCH 1/3] CFHTTPMessage: ignore missing header when removing a
+ header field
+
+---
+ src/HTTP/CFHTTPMessage.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/src/HTTP/CFHTTPMessage.c b/src/HTTP/CFHTTPMessage.c
+index f32ea5d..cd0bdc5 100644
+--- a/src/HTTP/CFHTTPMessage.c
++++ b/src/HTTP/CFHTTPMessage.c
+@@ -660,9 +660,10 @@ extern void _CFHTTPMessageSetHeader(CFHTTPMessageRef msg, CFStringRef header, CF
+ 
+     if (!value) {
+         CFDictionaryRemoveValue(msg->_headers, header);
+-        CFArrayRemoveValueAtIndex(msg->_headerOrder,
+-                                  CFArrayGetFirstIndexOfValue(msg->_headerOrder, CFRangeMake(0, CFArrayGetCount(msg->_headerOrder)),
+-                                  header));
++        CFIndex idx = CFArrayGetFirstIndexOfValue(msg->_headerOrder, CFRangeMake(0, CFArrayGetCount(msg->_headerOrder)), header);
++        if (idx != kCFNotFound) {
++            CFArrayRemoveValueAtIndex(msg->_headerOrder, idx);
++        }
+     }
+     else {
+         if (!CFDictionaryContainsKey(msg->_headers, header)) {

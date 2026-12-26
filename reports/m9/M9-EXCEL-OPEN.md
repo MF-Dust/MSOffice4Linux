@@ -24,11 +24,11 @@
    - **`_SetupUI_HasAppCompletedFirstRun`**（`mso99`）
 2. 在合法首启状态（`"What's New in Excel"` 尚未完成）下，三者均返回 `false`，Excel **主动**返回 `nil` 并设置 `*error = NSCocoaErrorDomain Code=3072`（`NSUserCancelledError`），且不打开磁盘文件。
 3. 此时 `[NSApp modalWindow]` 为 `nil`（`"What's New in Excel"` 的 `runModalForWindow:` 在 `_openArgumentDocuments:` 返回**之后**才启动），因此并非 Darling 模态会话时序问题。
-4. 对照测试 `samples/m5/sample.xlsx` 产生完全一致的 `Code=3072` 结果；而在 `"What's New in Excel"` 界面正常点击 `"Get started >"` 后，应用平滑进入合法 `"Sign In to Activate Office"` 页面（[excel-gs-after.png](file:///home/mf/MSOffice4Linux/logs/m9/excel-gs-after.png)），按约束在此停止。
+4. 对照测试 `samples/m5/sample.xlsx` 产生完全一致的 `Code=3072` 结果；而在 `"What's New in Excel"` 界面正常点击 `"Get started >"` 后，应用平滑进入合法 `"Sign In to Activate Office"` 页面（[excel-gs-after.png](../../logs/m9/excel-gs-after.png)），按约束在此停止。
 
 ## 回归测试
 
-新增 [appkit_launch_doc_open_test.m](file:///home/mf/MSOffice4Linux/tests/m9/appkit_launch_doc_open_test.m)，验证 Darling `AppKit` 的：
+新增 [appkit_launch_doc_open_test.m](../../tests/m9/appkit_launch_doc_open_test.m)，验证 Darling `AppKit` 的：
 1. `_openFileNames:` 向 delegate `application:openFile:` 的正确派发；
 2. `NSDocumentController openDocumentWithContentsOfURL:display:completionHandler:` 对子类返回 `NSUserCancelledError (3072)` 的无崩溃精确透传。
 

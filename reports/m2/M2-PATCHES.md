@@ -2,7 +2,7 @@
 
 ## Repository commits
 
-### Project repository (`/home/mf/MSOffice4Linux`, branch `m2`)
+### Project repository (`<REPO_ROOT>`, branch `m2`)
 
 | Commit | Description |
 |---|---|

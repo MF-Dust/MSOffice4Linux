@@ -1,0 +1,31 @@
+From 005ab827aaf888d5658fe01df9d35d1f9e2c2736 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 21:07:55 +0800
+Subject: [PATCH] trustd client: use ordinary service lookup under Darling
+
+---
+ OSX/sec/ipc/client.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/OSX/sec/ipc/client.c b/OSX/sec/ipc/client.c
+index b27c711f..ea04e570 100644
+--- a/OSX/sec/ipc/client.c
++++ b/OSX/sec/ipc/client.c
+@@ -338,8 +338,17 @@ static xpc_connection_t trustd_connection(void) {
+ 	static dispatch_once_t once;
+ 	dispatch_once(&once, ^{
+         bool sysCtx = securityd_in_system_context();
++#ifdef DARLING
++        // Darling's launchd exposes all Mach services in one namespace, and
++        // xpc_connection_create_mach_service(..., XPC_CONNECTION_MACH_SERVICE_PRIVILEGED)
++        // fails with connection invalid even for root.  authd runs as root and
++        // reaches com.apple.trustd through the ordinary lookup path.
++        uint64_t flags = 0;
++        const char *serviceName = kTrustdXPCServiceName;
++#else
+         uint64_t flags = (sysCtx) ? XPC_CONNECTION_MACH_SERVICE_PRIVILEGED : 0;
+         const char *serviceName = (sysCtx) ? kTrustdXPCServiceName : kTrustdAgentXPCServiceName;
++#endif
+ 		sTrustdConnection = securityd_create_connection(serviceName, SECURITY_TARGET_UID_UNSET, flags);
+ 	});
+ 	return sTrustdConnection;

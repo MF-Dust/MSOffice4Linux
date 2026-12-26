@@ -6,7 +6,7 @@ binary is modified and no system package is installed.
 
 ## Repository commits
 
-### Project repository (`/home/mf/MSOffice4Linux`, branch `m4`)
+### Project repository (`<REPO_ROOT>`, branch `m4`)
 
 | Commit | Description |
 |---|---|

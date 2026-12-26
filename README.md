@@ -1,80 +1,80 @@
 # DarlingOffice
 
-在 Linux 上基于 [Darling](https://github.com/darlinghq/darling) 兼容层研究、调试与运行 **Microsoft Office 2016 for Mac（16.16.27，x86_64）** 的隔离实验仓库。
+在 Linux 上基于 [Darling](https://github.com/darlinghq/darling) 兼容层研究、调试并运行 **Microsoft Office 2016 for Mac（16.16.27，x86_64）** 的隔离实验与补丁集合仓库。
 
-> 项目当前基线：**M10-P**（分支 `m10-perf`，Darling 分支 `darlingoffice/m10-perf` / `956612bbf`；前序标签 `m10-polish` / `1f34612`、`m9.5` / `bba3942`）。详细阶段报告见 [reports/INDEX.md](reports/INDEX.md)。
+> **合规声明**：本仓库**不包含**任何 Microsoft 或 Apple 专有二进制、安装包、字体、文档样本、钥匙串或激活/破解工具。所有测试与展示均需使用用户**合法持有授权的 Microsoft Office 2016 副本**与合法账户。
 
-## Office 2016 兼容现状（M10-P 激活态）
+## 效果展示（M10-P）
 
-| 应用 | 启动与主界面渲染 | 文档正文 / 公式 / 中文 | 编辑与保存 XML 校验 |
-|---|---|---|---|
-| **Microsoft Word** | 激活态全宽蓝色 Ribbon、工具栏、状态栏正常，冒烟 **5.1s** | 包内 487 MiB 字体（含 `Deng.ttf`）已加载，中英文与 OMML 公式锐利清晰 | 编辑与保存落盘稳定；`objc4` 缓存 UAF 与退出期 `CFSet` 竞态已修复，12 轮退出压测 **12/12 PASS (`rc=0`)** |
-| **Microsoft Excel** | 激活态全宽绿色 Ribbon、公式栏与完整网格正常，冒烟 **4.4s** | 中文表头与 `SUM(B2:B3)` 正确显示并实时重算 | 自动恢复 `NSAlert` `Cancel` 关闭及 `NSTextInput` 重入死循环已修复；`B2: 10→42`、`B4: 35→67`，`File -> Save` 后 `2,070 B → 10,356 B`，XML 完整 |
-| **Microsoft PowerPoint** | 激活态全宽橙色 Ribbon、缩略图、画布与备注栏正常，冒烟 **4.4s** | 中英文混排清晰锐利；字体枚举/描述符集合查询热路径提速 **301.8×**（`5.25ms`） | `NSApplication` 启动顺序对齐后 `/Volumes/SystemRoot/...` 打开无 `(Read-Only)`，`M10Notes` 备注 `Cmd+S` 原地保存 `28,420 B → 40,679 B`，XML 完整 |
+| Microsoft Word（中文与 OMML 公式） | Microsoft Excel（中文表头与公式重算） |
+|---|---|
+| ![Word rendering](docs/screenshots/word-formula.png) | ![Excel rendering](docs/screenshots/excel-grid.png) |
 
-- **精简运行层**：`opt/darling-slim` 表观体积 **`375.56 MiB`**，7 个 M10-P 变更组件 SHA-256 全部一致。
-- **Btrfs 独占空间**：`12.65 GiB`（预算上限 `20 GiB`；详情见 [reports/STORAGE.md](reports/STORAGE.md)）。
-- **性能提升（M10-P）**：全窗 `1280×720` **`8.7×`**（`67.35 → 7.72 ms`）、光标闪烁 **`19.0×`**（`1.60 → 0.08 ms`）、SSE2 混合 **`9.7×`**（`2.43 → 0.25 ms`）、文本绘制 **`2.8×–3.1×`**、双线性缩放 **`2.4×`**，三件套暖启动首帧提速 **`8.4%–14.7%`**。
+| Microsoft PowerPoint（模板库缩略图与名称） | Microsoft PowerPoint（主编辑界面） |
+|---|---|
+| ![PowerPoint gallery](docs/screenshots/powerpoint-gallery.png) | ![PowerPoint slide](docs/screenshots/powerpoint-slide.png) |
 
-## 核心 Darling 补丁汇总
+## M10-P 核心性能对比
 
-| 里程碑 | 模块 | 修复内容 |
-|---|---|---|
-| M2 | `CoreFoundation` / `JavaScriptCore` | 构建真实 `JavaScriptCore.framework`；补齐 `CFStreamCreateBoundPair` 与 `CFURL` 符号 |
-| M3 | `CoreServices` / `CFNetwork` / `hostcerts` | tagged pointer `NSAtom`、`LaunchServices` schema、`CFHTTPMessage` 与 `cert.pem` 并发原子更新 |
-| M4 | `Security` / `Accelerate` / `AppKit` | `login.keychain` 守护进程持久化、`vImage`、追踪区域递归崩溃修复 |
-| M4.5 | `objc4` / `Foundation` / `cocotron` | nib `NSColor` UAF 与 `NSGraphicsContext`/`NSCopyObject` 下溢修复 |
-| M5 | `CoreFoundation` / `cocotron` | `CFCalendar` 与 `fontconfig` 多线程竞态修复（消除 `MsoReleasePDFObj` 与 `si_addr=0x8`） |
-| M6 | `cocotron` / `CFNetwork` / `WebKit` | X11/XIM UTF-8 中文输入修复、构建并接入真实 `WebKit.framework` |
-| M7 | `CFNetwork` / `cocotron` | 微软登录页 WebView 白屏/挂起根治（SVG + 异步 XHR 重绘） |
-| M8 | `xnu` / `cocotron` | macOS `MADV_DONTNEED` → Linux `MADV_COLD` 消除堆损坏；`NSAccessibility` 方向与单位属性修复 PowerPoint `can't read` |
-| M9 | `cocotron` (`Onyx2D`) | `O2Font_freetype.m` 拉丁/中文/数学分层字体回退，阻止 `zh_CN` locale 劫持拉丁标准字族 |
-| M9.5 | `cocotron` / `Foundation` / `CoreFoundation` | `ATSApplicationFontsPath`、EWMH 拖动/缩放、右键菜单、退出卡死（`CFStreamCreateBoundPair`）、SSE2 渐变/遮罩与零拷贝图层池、`O2Context_builtin_FT`、`doubleClickInterval=0.5s`、`-[NSEvent context]`、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询等 |
-| M10-A | `cocotron` / `CoreFoundation` / `objc4` | 字体枚举缓存与 `KTFontDescriptor` 哈希修复、`NSAlert` 立即 unmap/`XFlush`、`NSTextInput` 防重入、`NSApplication` 启动顺序对齐与干净 `_exit(0)`、`NSURL` 卷属性错误码、`objc4` 保留死 `cache_t` 桶、模板库渲染与 `NSOpenPanel validateVisibleColumns` |
-| M10-P | `cocotron` (`Onyx2D` / `CoreGraphics` / `AppKit`) | `O2ColorConversion` 传递函数 LUT 与转换缓存、`O2ImageBilinear` 16.16 定点直读、`x86_64` SSE2 混合、`AppleFontSmoothing` 缓存与单遍纯色字形、有界字形缓存、X11 真实脏区收敛与事件合并、opt-in MIT-SHM |
+基于隔离 `Xvfb` 微基准（[tests/m10p/perf_bench.m](tests/m10p/perf_bench.m)）与三应用暖启动首帧测量（详见 [M10P-PROFILE.md](reports/m10-perf/M10P-PROFILE.md)、[M10P-BENCHMARK.md](reports/m10-perf/M10P-BENCHMARK.md)）：
 
-## 目录结构
+| 指标 | 优化前基线（avg / p95） | 优化后（avg / p95） | 加速比 |
+|---|---:|---:|---:|
+| `x11_cursor_blink_16x24` | `1.597 / 2.203 ms` | **`0.084 / 0.096 ms`** | **`19.0×`** |
+| `x11_hover_dirty_200x40` | `1.673 / 2.208 ms` | **`0.158 / 0.163 ms`** | **`10.6×`** |
+| `o2_blend_span_normal_400x1280` | `2.425 / 2.514 ms` | **`0.249 / 0.260 ms`** | **`9.7×`** |
+| `x11_full_window_1280x720` | `67.346 / 77.492 ms` | **`7.720 / 8.182 ms`** | **`8.7×`** |
+| `x11_textbox_typing_320x36` | `1.503 / 2.111 ms` | **`0.205 / 0.276 ms`** | **`7.3×`** |
+| `o2_text_sheared_12lines` | `3.570 / 4.038 ms` | **`1.163 / 1.256 ms`** | **`3.1×`** |
+| `o2_text_20lines` | `4.209 / 4.567 ms` | **`1.530 / 1.582 ms`** | **`2.8×`** |
+| `o2_image_12x_scaled_alpha` | `17.484 / 19.059 ms` | **`7.297 / 7.583 ms`** | **`2.4×`** |
 
-```text
-.
-├── README.md                  # 项目总览与快速入口
-├── .gitignore                 # 忽略大型构建产物、专有样本与运行前缀
-├── reports/
-│   ├── INDEX.md               # M0–M9 报告总索引与提交对照表
-│   ├── STORAGE.md             # 磁盘瘦身与 Btrfs 空间审计
-│   └── m0/ ... m9/            # 各里程碑报告与 TSV 数据（含 m4.5/）
-├── tools/
-│   ├── README.md              # 工具集总览与 macho_scan.py 详解
-│   ├── run_office_desktop.sh  # KDE Plasma 实机桌面启动脚本
-│   ├── prune_runtime.py       # opt/darling-slim 裁剪与同步工具
-│   ├── macho_scan.py          # Mach-O 静态依赖扫描器
-│   ├── m3_symbolize.py        # 崩溃日志离线符号化工具
-│   └── ...                    # 辅助分析与 X11 脚本
-├── tests/
-│   ├── run_tests.sh           # 唯一主测试入口（--fast / --full / --soak）
-│   ├── guest/                 # M0–M2 通用 guest 单元测试
-│   ├── m3/ ... m9/            # 分里程碑单元测试与诊断复现程序
-│   ├── test_macho_scan*.sh    # Mach-O 扫描器自测（--full 调用）
-│   ├── legacy/                # 历史里程碑脚本归档（已由 run_tests.sh 取代）
-│   └── build/                 # [gitignore] 统一 guest 编译输出目录
-├── logs/                      # [gitignore] 截图与日志证据（>1 MiB 使用 zstd 压缩）
-├── samples/                   # [gitignore] 合法 Office 2016 样本与测试文档
-├── build-m2/                  # [gitignore / 固定路径] 增量构建目录，禁止移动或重命名
-├── opt/darling-m2/            # [gitignore / 固定路径] 完整 Darling 安装前缀，禁止移动或重命名
-├── opt/darling-slim/          # [gitignore / 固定路径] 精简运行层前缀，禁止移动或重命名
-├── dprefix-m7/                # [gitignore] 统一复用的活跃 Darling 运行前缀
-├── dprefix-slim/              # [gitignore] 精简运行层测试前缀
-└── upstream/darling/          # [gitignore / 固定路径] Darling 源码树，禁止移动或重命名
+**暖启动至首帧可见耗时**：Word `2,938 → 2,507 ms`（`-14.7%`）、Excel `3,181 → 2,915 ms`（`-8.4%`）、PowerPoint `2,292 → 1,978 ms`（`-13.7%`）。最终轮 `ITIMER_PROF` 总采样数从 `2,711` 降至 `644`（`-76.2%`），`pow()` 与 `floorl()` 均彻底退出 Top 15。
+
+## 核心 Darling 补丁集（`patches/`）
+
+所有自 M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起的改动已导出为 **74 个标准 `git format-patch` 补丁**（详见 [patches/MANIFEST.md](patches/MANIFEST.md)）：
+
+| 组件 | 补丁数 | 核心修复摘要 |
+|---|---:|---|
+| `darling` | 11 | `JavaScriptCore` / `WebKit` 接入、`LaunchServices`、`Accelerate vImage`、`hostcerts` 并发原子更新、`login.keychain` 守护进程 |
+| `cocotron` | 43 | X11/XIM UTF-8 中文输入、`O2Font_freetype` 拉丁/中文/数学分层回退、字体枚举缓存、SSE2 渐变/混合/遮罩与零拷贝图层池、`O2ColorConversion` LUT、`O2ImageBilinear` 定点直读、单遍纯色字形、真实脏区收敛与事件合并、`NSImageView updateLayer`、`NSCollectionViewItem` 预加载、对齐单行 `NSStringDrawing`、`NSAlert` 立即 unmap、`NSTextInput` 防重入、`NSApplication` 启动顺序对齐与 `_exit(0)`、`NSSavePanel validateVisibleColumns` |
+| `corefoundation` | 6 | `CFStreamCreateBoundPair`、`CFCalendar` 线程安全、卷属性 `resourceReadError` 补齐 |
+| `foundation` | 6 | `NSFileManager replaceItemAtURL` 跨卷 `EXDEV` 与 `NSAtom` / `NSCopyObject` 修复 |
+| `cfnetwork` | 3 | `CFHTTPMessage` 与登录页异步 XHR 修复 |
+| `objc4` | 3 | 保留死 `cache_t` 桶（规避 `thread_get_state` 返回零寄存器下的并发缓存 UAF） |
+| `xnu` | 1 | macOS `MADV_DONTNEED` → Linux `MADV_COLD` 消除堆损坏 |
+| `security` | 1 | Keychain 与授权持久化兼容修复 |
+
+> 注：`CGSWindowX11.m` 同时包含完整 MIT-SHM 上传与自动回退逻辑；由于 Darling 尚未模拟 SysV `shmget`（Darwin syscall `265`），默认需显式设置 `DARLING_X11_ENABLE_SHM=1` 启用。
+
+## 从零复现与打补丁
+
+```bash
+# 1. 克隆本仓库与 Darling 上游（含子模块）
+git clone <your-repo-url> DarlingOffice && cd DarlingOffice
+git clone --recursive https://github.com/darlinghq/darling.git upstream/darling
+
+# 2. 校验并一键应用全部 74 个补丁
+tools/apply_patches.sh upstream/darling --check
+tools/apply_patches.sh upstream/darling
+
+# 3. 隔离构建与安装 Darling（示例，请按环境调整构建参数）
+cmake -S upstream/darling -B build-m2 -G Ninja \
+  -DCMAKE_INSTALL_PREFIX="$PWD/opt/darling-m2" \
+  -DDARLING_ENABLE_ROOTLESS=ON
+cmake --build build-m2 -j"$(nproc)"
+cmake --install build-m2
 ```
 
-> **安全边界**：切勿移动或重命名 `build-m2`、`opt/darling-m2`、`opt/darling-slim` 或 `upstream/darling`，以免破坏 CMake 绝对路径缓存与增量编译产物；请勿删除 `samples/office2016`。
+详细构建依赖、隔离安装与精简运行层裁剪说明见 [reports/m0/BUILD.md](reports/m0/BUILD.md) 与 [reports/STORAGE.md](reports/STORAGE.md)。
 
-## KDE Plasma 桌面启动
+## KDE Plasma 桌面运行
 
 通过 [tools/run_office_desktop.sh](tools/run_office_desktop.sh) 在宿主 X11/XWayland 桌面启动，自动透传 `DISPLAY`、`XAUTHORITY`、`LANG`、`LC_CTYPE`、`XMODIFIERS`（不修改系统包或全局环境）：
 
 ```bash
-# 查看将使用的环境变量与命令（不实际启动）
+# 预览实际执行的环境变量与命令
 tools/run_office_desktop.sh word --dry-run
 
 # 启动 Word / Excel / PowerPoint（可选 --slim 使用精简运行时）
@@ -83,23 +83,37 @@ tools/run_office_desktop.sh excel --slim -- /path/to/file.xlsx
 tools/run_office_desktop.sh powerpoint
 
 # 结束当前前缀中的指定应用
-tools/run_office_desktop.sh word --kill
+tools/run_office_desktop.sh powerpoint --kill
 ```
 
 ## 测试运行
 
-统一扁平主入口为 [tests/run_tests.sh](tests/run_tests.sh)：
+统一主入口为 [tests/run_tests.sh](tests/run_tests.sh)（脚本自动推导仓库根目录，无硬编码路径）：
 
 ```bash
 tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（64/64，~40s）
-tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟（56/56，~181s）
+tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
 tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制至 tests/build/
 ```
 
-## 合规边界
+## 目录结构
 
-- **禁止**修改 Microsoft Office 二进制文件。
-- **禁止**绕过授权、激活或 DRM（测试均止步于合法 `"Sign In to Activate Office"` 界面，不输入真实凭据，不运行任何第三方破解或非官方批量许可工具）。
-- **禁止**用内存泄漏、禁用缓存或无语义空实现掩盖崩溃。
-- **保持项目隔离**：不安装宿主系统包，不将专有二进制、运行前缀或大体积日志提交至 Git。
+```text
+.
+├── README.md                  # 项目总览与快速入口
+├── LICENSE                    # MIT 许可证及上游补丁许可声明
+├── docs/screenshots/          # 精选无隐私渲染展示截图
+├── patches/                   # 按仓库导出的 74 个标准 Darling 补丁与 MANIFEST.md
+├── reports/                   # M0–M10-P 报告总索引、空间审计与 PUBLISH-AUDIT.md
+├── tools/                     # apply_patches.sh、run_office_desktop.sh、prune_runtime.py、macho_scan.py 等
+├── tests/                     # 统一入口 run_tests.sh 与 M0–M10-P guest 单元/基准测试
+└── [gitignore]                # build-m2/、opt/、dprefix-*/、samples/、logs/、upstream/
+```
+
+## 许可证与合规声明
+
+- 本仓库原创脚本、测试、文档与报告采用 [MIT License](LICENSE)。
+- `patches/` 下所有补丁均沿用对应 Darling 上游子模块的开源许可证（详见 [LICENSE](LICENSE)）。
+- Microsoft、Office、Word、Excel、PowerPoint 为微软公司商标；macOS 为苹果公司商标。
+- 本项目严格遵守合法授权边界：**禁止**绕过授权、激活或 DRM，不提供任何专有软件下载或破解工具。

@@ -1,0 +1,143 @@
+From 0c9401c96449c8b0c51cdde2eab8b02803d1e7ca Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 13:15:06 +0800
+Subject: [PATCH 35/43] AppKit: implement -[NSEvent context] to fix Presenter
+ View page-flip SIGILL
+
+---
+ AppKit/NSEvent.subproj/NSEvent.m | 74 ++++++++++++++++++++------------
+ AppKit/include/AppKit/NSEvent.h  |  1 +
+ 2 files changed, 48 insertions(+), 27 deletions(-)
+
+diff --git a/AppKit/NSEvent.subproj/NSEvent.m b/AppKit/NSEvent.subproj/NSEvent.m
+index fe33104ce..19b9b6ae3 100644
+--- a/AppKit/NSEvent.subproj/NSEvent.m
++++ b/AppKit/NSEvent.subproj/NSEvent.m
+@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSApplication.h>
+ #import <AppKit/NSDisplay.h>
+ #import <AppKit/NSEvent.h>
++#import <objc/runtime.h>
+ #import <AppKit/NSEvent_keyboard.h>
+ #import <AppKit/NSEvent_mouse.h>
+ #import <AppKit/NSEvent_other.h>
+@@ -264,6 +265,18 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
+                                          deltaY: deltaY] autorelease];
+ }
+ 
++static char kNSEventContextKey;
++
++- (void) _setContext: (NSGraphicsContext *) context {
++    if (context != nil)
++        objc_setAssociatedObject(self, &kNSEventContextKey, context,
++                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++}
++
++- (NSGraphicsContext *) context {
++    return objc_getAssociatedObject(self, &kNSEventContextKey);
++}
++
+ + (instancetype) enterExitEventWithType: (NSEventType) type
+                                location: (NSPoint) location
+                           modifierFlags: (NSEventModifierFlags) flags
+@@ -274,15 +287,17 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
+                          trackingNumber: (NSInteger) tracking
+                                userData: (void *) userData
+ {
+-    return [[[NSEvent_mouse alloc] initWithType: type
+-                                       location: location
+-                                  modifierFlags: flags
+-                                      timestamp: timestamp
+-                                   windowNumber: windowNumber
+-                                        context: context
+-                                    eventNumber: eventNumber
+-                                 trackingNumber: tracking
+-                                       userData: userData] autorelease];
++    NSEvent *event = [[[NSEvent_mouse alloc] initWithType: type
++                                                 location: location
++                                            modifierFlags: flags
++                                                timestamp: timestamp
++                                             windowNumber: windowNumber
++                                                  context: context
++                                              eventNumber: eventNumber
++                                           trackingNumber: tracking
++                                                 userData: userData] autorelease];
++    [event _setContext: context];
++    return event;
+ }
+ 
+ + (instancetype) mouseEventWithType: (NSEventType) type
+@@ -295,15 +310,17 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
+                          clickCount: (NSInteger) clickCount
+                            pressure: (float) pressure
+ {
+-    return [[[NSEvent_mouse alloc] initWithType: type
+-                                       location: location
+-                                  modifierFlags: modifierFlags
+-                                      timestamp: timestamp
+-                                   windowNumber: windowNumber
+-                                        context: context
+-                                    eventNumber: eventNumber
+-                                     clickCount: clickCount
+-                                       pressure: pressure] autorelease];
++    NSEvent *event = [[[NSEvent_mouse alloc] initWithType: type
++                                                 location: location
++                                            modifierFlags: modifierFlags
++                                                timestamp: timestamp
++                                             windowNumber: windowNumber
++                                                  context: context
++                                              eventNumber: eventNumber
++                                               clickCount: clickCount
++                                                 pressure: pressure] autorelease];
++    [event _setContext: context];
++    return event;
+ }
+ 
+ + (instancetype) keyEventWithType: (NSEventType) type
+@@ -347,6 +364,7 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
+                               isARepeat: isARepeat
+                                 keyCode: keyCode] autorelease];
+     event->_timestamp = timestamp;
++    [event _setContext: context];
+     return event;
+ }
+ 
+@@ -360,15 +378,17 @@ NSEvent *NSEventApplyLocalMonitors(NSEvent *event) {
+                               data1: (NSInteger) data1
+                               data2: (NSInteger) data2
+ {
+-    return [[[NSEvent_other alloc] initWithType: type
+-                                       location: location
+-                                  modifierFlags: flags
+-                                      timestamp: timestamp
+-                                   windowNumber: windowNum
+-                                        context: context
+-                                        subtype: subtype
+-                                          data1: data1
+-                                          data2: data2] autorelease];
++    NSEvent *event = [[[NSEvent_other alloc] initWithType: type
++                                                 location: location
++                                            modifierFlags: flags
++                                                timestamp: timestamp
++                                             windowNumber: windowNum
++                                                  context: context
++                                                  subtype: subtype
++                                                    data1: data1
++                                                    data2: data2] autorelease];
++    [event _setContext: context];
++    return event;
+ }
+ 
+ - (NSEventType) type {
+diff --git a/AppKit/include/AppKit/NSEvent.h b/AppKit/include/AppKit/NSEvent.h
+index e2e76366e..ee20f83db 100644
+--- a/AppKit/include/AppKit/NSEvent.h
++++ b/AppKit/include/AppKit/NSEvent.h
+@@ -464,6 +464,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
+ @property (readonly) NSEventModifierFlags modifierFlags;
+ @property (nullable, readonly, weak) NSWindow *window;
+ @property(nonatomic, readonly) NSInteger windowNumber;
++@property(nullable, readonly, strong) NSGraphicsContext *context;
+ 
+ @property (readonly) NSInteger clickCount;
+ @property (readonly) NSInteger eventNumber;

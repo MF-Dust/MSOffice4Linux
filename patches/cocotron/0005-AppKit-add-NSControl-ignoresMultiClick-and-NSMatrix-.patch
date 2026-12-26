@@ -1,0 +1,130 @@
+From bdacc3ee851aa072af1292d917217a9df37b0640 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 07:27:08 +0800
+Subject: [PATCH 05/43] AppKit: add NSControl ignoresMultiClick and NSMatrix
+ addRowWithCells:
+
+---
+ AppKit/NSControl.m                         | 10 ++++++++++
+ AppKit/NSControlAuxiliary.m                |  8 ++++++++
+ AppKit/NSMatrix.m                          | 15 +++++++++++++++
+ AppKit/include/AppKit/NSControl.h          |  1 +
+ AppKit/include/AppKit/NSControlAuxiliary.h |  3 +++
+ AppKit/include/AppKit/NSMatrix.h           |  1 +
+ 6 files changed, 38 insertions(+)
+
+diff --git a/AppKit/NSControl.m b/AppKit/NSControl.m
+index 8ed515f89..3f0d54a4f 100644
+--- a/AppKit/NSControl.m
++++ b/AppKit/NSControl.m
+@@ -325,6 +325,16 @@ static NSMutableDictionary *cellClassDictionary = nil;
+     return [_cell refusesFirstResponder];
+ }
+ 
++- (BOOL) ignoresMultiClick {
++    return _aux != nil ? [_aux ignoresMultiClick] : NO;
++}
++
++- (void) setIgnoresMultiClick: (BOOL) flag {
++    if (_aux == nil)
++        _aux = [[NSControlAuxiliary alloc] init];
++    [_aux setIgnoresMultiClick: flag];
++}
++
+ - (id) formatter {
+     return [_cell formatter];
+ }
+diff --git a/AppKit/NSControlAuxiliary.m b/AppKit/NSControlAuxiliary.m
+index f31eff901..413813fad 100644
+--- a/AppKit/NSControlAuxiliary.m
++++ b/AppKit/NSControlAuxiliary.m
+@@ -27,4 +27,12 @@
+     _action = action;
+ }
+ 
++- (BOOL) ignoresMultiClick {
++    return _ignoresMultiClick;
++}
++
++- (void) setIgnoresMultiClick: (BOOL) flag {
++    _ignoresMultiClick = flag;
++}
++
+ @end
+diff --git a/AppKit/NSMatrix.m b/AppKit/NSMatrix.m
+index c6af57f59..cb31c12e9 100644
+--- a/AppKit/NSMatrix.m
++++ b/AppKit/NSMatrix.m
+@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSRaise.h>
+ #import <AppKit/NSWindow.h>
+ #import <Foundation/NSKeyedArchiver.h>
++#include <stdio.h>
+ 
+ @implementation NSMatrix
+ 
+@@ -604,6 +605,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+     _numberOfRows++;
+ }
+ 
++- (void) addRowWithCells: (NSArray *) cells {
++    NSInteger i;
++
++    for (i = 0; i < _numberOfColumns; i++) {
++        NSCell *cell = (cells != nil && i < (NSInteger) [cells count])
++            ? [cells objectAtIndex: i]
++            : [self makeCellAtRow: _numberOfRows column: i];
++        [_cells addObject: cell];
++    }
++
++    _numberOfRows++;
++    [self setNeedsDisplay: YES];
++}
++
+ - (void) insertRow: (NSInteger) row {
+     NSInteger i;
+ 
+diff --git a/AppKit/include/AppKit/NSControl.h b/AppKit/include/AppKit/NSControl.h
+index f64f7609f..3aa35f1f9 100644
+--- a/AppKit/include/AppKit/NSControl.h
++++ b/AppKit/include/AppKit/NSControl.h
+@@ -87,6 +87,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
+ @property(nonatomic, getter=isBezeled) BOOL bezeled;
+ @property(nonatomic, getter=isContinuous) BOOL continuous;
+ @property(nonatomic) BOOL refusesFirstResponder;
++@property(nonatomic) BOOL ignoresMultiClick;
+ @property(null_unspecified, nonatomic, retain) id formatter;
+ @property NSLineBreakMode lineBreakMode;
+ @property(nonatomic) BOOL usesSingleLineMode;
+diff --git a/AppKit/include/AppKit/NSControlAuxiliary.h b/AppKit/include/AppKit/NSControlAuxiliary.h
+index 30f9a398d..698ef5caa 100644
+--- a/AppKit/include/AppKit/NSControlAuxiliary.h
++++ b/AppKit/include/AppKit/NSControlAuxiliary.h
+@@ -4,6 +4,7 @@
+     NSInteger _tag;
+     id _target;
+     SEL _action;
++    BOOL _ignoresMultiClick;
+ }
+ 
+ - (id) target;
+@@ -13,5 +14,7 @@
+ - (void) setTag: (NSInteger) tag;
+ - (void) setAction: (SEL) action;
+ - (void) setTarget: (id) target;
++- (BOOL) ignoresMultiClick;
++- (void) setIgnoresMultiClick: (BOOL) flag;
+ 
+ @end
+diff --git a/AppKit/include/AppKit/NSMatrix.h b/AppKit/include/AppKit/NSMatrix.h
+index 0370f120a..b4e1b0209 100644
+--- a/AppKit/include/AppKit/NSMatrix.h
++++ b/AppKit/include/AppKit/NSMatrix.h
+@@ -137,6 +137,7 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
+           column: (NSInteger) column;
+ 
+ - (void) addRow;
++- (void) addRowWithCells: (nullable NSArray<NSCell *> *) cells;
+ - (void) insertRow: (NSInteger) row;
+ - (void) removeRow: (NSInteger) row;
+ - (void) insertRow: (NSInteger) row withCells: (nullable NSArray<NSCell *> *) cells;

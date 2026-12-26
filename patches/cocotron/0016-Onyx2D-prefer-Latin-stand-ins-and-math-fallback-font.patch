@@ -1,0 +1,359 @@
+From 4902e2fd1307d1afbf739159859b00f78a3be17b Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Fri, 25 Dec 2026 18:29:46 +0800
+Subject: [PATCH 16/43] Onyx2D: prefer Latin stand-ins and math fallback fonts
+
+---
+ Onyx2D/O2Font_freetype.m | 297 +++++++++++++++++++++++++++++++--------
+ 1 file changed, 241 insertions(+), 56 deletions(-)
+
+diff --git a/Onyx2D/O2Font_freetype.m b/Onyx2D/O2Font_freetype.m
+index f7c581b39..5c18d0393 100644
+--- a/Onyx2D/O2Font_freetype.m
++++ b/Onyx2D/O2Font_freetype.m
+@@ -388,6 +388,7 @@ FcConfig *O2FontSharedFontConfig() {
+ 
+ // Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when fonts are registered.
+ static NSMutableDictionary *standardFamilyCache = nil;
++static NSMutableDictionary *genericStandInCache = nil;
+ // The font file and face index each name passed to -initWithFontName: resolved to, as an array of
+ // the file name and an NSNumber. The fonts only change when fonts are registered, which drops it.
+ static NSMutableDictionary *fontFileCache = nil;
+@@ -411,6 +412,7 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
+             return O2FontRegistrationUnrecognized;
+         [registered addObject: path];
+         [standardFamilyCache removeAllObjects];
++        [genericStandInCache removeAllObjects];
+         [fontFileCache removeAllObjects];
+         [installedFontByName removeAllObjects];
+         [installedFontByFace removeAllObjects];
+@@ -686,8 +688,108 @@ static const struct { const char *family; const char *generic; } standardFamilie
+     { "Menlo", "monospace" },      { "Monaco", "monospace" },
+ };
+ 
+-// The fontconfig pattern for a font name that is one of the families macOS ships: the name
+-// followed by its generic class, as "Menlo,monospace". Nil for any other name.
++// Ordered, path-independent stand-in families per generic CSS/macOS class.
++// Prevents CJK host locale defaults (e.g. sans-serif -> Microsoft YaHei under zh_CN)
++// from hijacking Latin/UI standard families like Helvetica, San Francisco, Times, or Menlo.
++static const char *const sansSerifStandIns[] = {
++    "Helvetica Neue", "Arial", "Liberation Sans", "Noto Sans",
++    "DejaVu Sans", "Calibri", "FreeSans", NULL
++};
++static const char *const serifStandIns[] = {
++    "Times New Roman", "Liberation Serif", "Noto Serif",
++    "DejaVu Serif", "Georgia", "Cambria", "FreeSerif", NULL
++};
++static const char *const monospaceStandIns[] = {
++    "Courier New", "Consolas", "Liberation Mono", "Noto Sans Mono",
++    "DejaVu Sans Mono", "FreeMono", NULL
++};
++static const char *const mathStandIns[] = {
++    "Cambria Math", "STIX Two Math", "Latin Modern Math",
++    "DejaVu Math TeX Gyre", "Noto Sans Math", "Symbol", NULL
++};
++
++static const char *const *standInsForGeneric(const char *generic) {
++    if (generic == NULL)
++        return NULL;
++    if (strcmp(generic, "sans-serif") == 0)
++        return sansSerifStandIns;
++    if (strcmp(generic, "serif") == 0)
++        return serifStandIns;
++    if (strcmp(generic, "monospace") == 0)
++        return monospaceStandIns;
++    return NULL;
++}
++
++static NSString *copyPreferredStandInForGeneric(const char *generic) {
++    const char *const *list = standInsForGeneric(generic);
++    if (list == NULL)
++        return nil;
++    NSString *key = [NSString stringWithUTF8String: generic];
++    id cached;
++    @synchronized([O2Font_freetype class]) {
++        cached = [[genericStandInCache objectForKey: key] retain];
++    }
++    if (cached != nil) {
++        if (![cached isKindOfClass: [NSString class]]) {
++            [cached release];
++            return nil;
++        }
++        return cached;
++    }
++
++    NSString *chosen = nil;
++    for (size_t i = 0; list[i] != NULL && chosen == nil; i++) {
++        NSString *candidate = [NSString stringWithUTF8String: list[i]];
++        NSArray *faces = O2FontCopyInstalledFaces(candidate, nil, nil, nil);
++        if ([faces count] > 0)
++            chosen = [candidate retain];
++        [faces release];
++    }
++
++    @synchronized([O2Font_freetype class]) {
++        if (genericStandInCache == nil)
++            genericStandInCache = [[NSMutableDictionary alloc] init];
++        [genericStandInCache setObject: chosen != nil ? (id) chosen : [NSNull null]
++                                forKey: key];
++    }
++    return chosen;
++}
++
++static const char *genericClassForName(NSString *name) {
++    if (name == nil)
++        return NULL;
++    if ([name caseInsensitiveCompare: @"sans-serif"] == NSOrderedSame)
++        return "sans-serif";
++    if ([name caseInsensitiveCompare: @"serif"] == NSOrderedSame)
++        return "serif";
++    if ([name caseInsensitiveCompare: @"monospace"] == NSOrderedSame)
++        return "monospace";
++    return NULL;
++}
++
++static BOOL isMathCodePoint(uint32_t cp) {
++    return cp == 0x00B2 || cp == 0x00B3 || cp == 0x00B9 ||
++           (cp >= 0x0391 && cp <= 0x03C9) ||
++           (cp >= 0x2070 && cp <= 0x209F) ||
++           (cp >= 0x2100 && cp <= 0x214F) ||
++           (cp >= 0x2190 && cp <= 0x21FF) ||
++           (cp >= 0x2200 && cp <= 0x22FF) ||
++           (cp >= 0x27C0 && cp <= 0x27EF) ||
++           (cp >= 0x2980 && cp <= 0x2AFF) ||
++           (cp >= 0x1D400 && cp <= 0x1D7FF);
++}
++
++static BOOL containsMathCodePoint(const uint32_t *codePoints, size_t count) {
++    for (size_t i = 0; i < count; i++) {
++        if (isMathCodePoint(codePoints[i]))
++            return YES;
++    }
++    return NO;
++}
++
++// The fontconfig pattern for a font name that is one of the families macOS ships (or a bare
++// generic family): prefers an installed Latin-safe stand-in family before falling back to
++// "<name>,<generic>:lang=en". Nil for any other name.
+ static NSString *standardFamilyPattern(NSString *name, NSString **canonicalName) {
+     if (name == nil)
+         return nil;
+@@ -696,10 +798,30 @@ static NSString *standardFamilyPattern(NSString *name, NSString **canonicalName)
+         if ([candidate caseInsensitiveCompare: name] == NSOrderedSame) {
+             if (canonicalName != NULL)
+                 *canonicalName = candidate;
+-            return [NSString stringWithFormat: @"%@,%s", candidate,
++            NSString *standIn = copyPreferredStandInForGeneric(standardFamilies[i].generic);
++            if (standIn != nil) {
++                NSString *pat = [NSString stringWithFormat: @"%@,%@,%s:lang=en",
++                                                            candidate, standIn,
++                                                            standardFamilies[i].generic];
++                [standIn release];
++                return pat;
++            }
++            return [NSString stringWithFormat: @"%@,%s:lang=en", candidate,
+                                                standardFamilies[i].generic];
+         }
+     }
++    const char *generic = genericClassForName(name);
++    if (generic != NULL) {
++        if (canonicalName != NULL)
++            *canonicalName = [NSString stringWithUTF8String: generic];
++        NSString *standIn = copyPreferredStandInForGeneric(generic);
++        if (standIn != nil) {
++            NSString *pat = [NSString stringWithFormat: @"%@,%s:lang=en", standIn, generic];
++            [standIn release];
++            return pat;
++        }
++        return [NSString stringWithFormat: @"%s:lang=en", generic];
++    }
+     return nil;
+ }
+ 
+@@ -983,70 +1105,133 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
+ 
+     O2FontLockFontConfig();
+     FcConfig *config = O2FontSharedFontConfig();
+-    if (config == NULL || !FcConfigSubstitute(config, pattern, FcMatchPattern)) {
++    if (config == NULL) {
+         O2FontUnlockFontConfig();
+         FcPatternDestroy(pattern);
+         return nil;
+     }
+-    FcDefaultSubstitute(pattern);
+-    // The best match can be a color bitmap font (some emoji fonts cover
+-    // symbols such as U+2699), which this renderer cannot draw: take the first
+-    // font, in fontconfig's order, that has every code point as outlines.
+-    FcCharSet *required = NULL; // owned by the pattern
+-    FcPatternGetCharSet(pattern, FC_CHARSET, 0, &required);
+-    FcResult result;
+-    FcFontSet *candidates = FcFontSort(config, pattern, FcFalse, NULL, &result);
+-    if (candidates == NULL) {
++    FT_Face face = NULL;
++    NSString *sourcePath = nil;
++    int sourceFaceIndex = 0;
++
++    // For mathematical symbols/operators without an explicit CJK language hint,
++    // prefer installed math fonts (e.g. Cambria Math, STIX Two Math, Latin Modern Math)
++    // before falling back to generic fontconfig sort order.
++    if (!hasLanguage && containsMathCodePoint(codePoints, count)) {
++        for (size_t m = 0; mathStandIns[m] != NULL && face == NULL; ++m) {
++            FcPattern *mp = FcPatternCreate();
++            if (mp == NULL)
++                break;
++            FcPatternAddString(mp, FC_FAMILY, (const FcChar8 *)mathStandIns[m]);
++            FcObjectSet *mos = FcObjectSetCreate();
++            if (mos != NULL) {
++                FcObjectSetAdd(mos, FC_FILE);
++                FcObjectSetAdd(mos, FC_INDEX);
++                FcObjectSetAdd(mos, FC_OUTLINE);
++                FcObjectSetAdd(mos, FC_COLOR);
++                FcFontSet *mset = FcFontList(config, mp, mos);
++                for (int i = 0; mset != NULL && i < mset->nfont && face == NULL; ++i) {
++                    FcBool outline = FcTrue, color = FcFalse;
++                    FcPatternGetBool(mset->fonts[i], FC_OUTLINE, 0, &outline);
++                    FcPatternGetBool(mset->fonts[i], FC_COLOR, 0, &color);
++                    if (!outline)
++                        continue;
++                    int mIndex = 0;
++                    FcChar8 *mFile = NULL;
++                    if (FcPatternGetString(mset->fonts[i], FC_FILE, 0, &mFile) != FcResultMatch)
++                        continue;
++                    FcPatternGetInteger(mset->fonts[i], FC_INDEX, 0, &mIndex);
++                    if (mIndex < 0)
++                        continue;
++                    if (FT_New_Face(O2FontSharedFreeTypeLibrary(), (const char *)mFile,
++                                    mIndex, &face) != 0) {
++                        face = NULL;
++                        continue;
++                    }
++                    BOOL covers = FT_Select_Charmap(face, FT_ENCODING_UNICODE) == 0;
++                    for (size_t idx = 0; covers && idx < count; ++idx)
++                        covers = FT_Get_Char_Index(face, codePoints[idx]) != 0;
++                    if (covers && color)
++                        covers = O2FontFaceHasOutlines(face, codePoints, count);
++                    if (covers) {
++                        sourceFaceIndex = mIndex;
++                        sourcePath = [[NSString alloc] initWithUTF8String: (const char *)mFile];
++                    } else {
++                        FT_Done_Face(face);
++                        face = NULL;
++                    }
++                }
++                if (mset != NULL)
++                    FcFontSetDestroy(mset);
++                FcObjectSetDestroy(mos);
++            }
++            FcPatternDestroy(mp);
++        }
++    }
++
++    if (face == NULL && !FcConfigSubstitute(config, pattern, FcMatchPattern)) {
+         O2FontUnlockFontConfig();
+         FcPatternDestroy(pattern);
+         return nil;
+     }
+-
+-    FT_Face face = NULL;
+-    NSString *sourcePath = nil;
+-    int sourceFaceIndex = 0;
+-    for (int candidate = 0; candidate < candidates->nfont && face == NULL; ++candidate) {
+-        FcPattern *font = candidates->fonts[candidate];
+-        FcBool outline = FcTrue, color = FcFalse;
+-        FcPatternGetBool(font, FC_OUTLINE, 0, &outline);
+-        FcPatternGetBool(font, FC_COLOR, 0, &color);
+-        if (!outline)
+-            continue;
+-        // FcFontSort lists every installed font, and opening a face reads its
+-        // file: skip the ones fontconfig knows lack a code point.
+-        FcCharSet *coverage = NULL;
+-        if (required != NULL &&
+-            FcPatternGetCharSet(font, FC_CHARSET, 0, &coverage) == FcResultMatch &&
+-            !FcCharSetIsSubset(required, coverage))
+-            continue;
+-        int faceIndex = 0;
+-        FcChar8 *filename = NULL;
+-        FcResult indexResult = FcPatternGetInteger(font, FC_INDEX, 0, &faceIndex);
+-        if (FcPatternGetString(font, FC_FILE, 0, &filename) != FcResultMatch ||
+-            (indexResult != FcResultMatch && indexResult != FcResultNoMatch) ||
+-            faceIndex < 0)
+-            continue;
+-        // FC_FILE is a host path and FreeType is a host library: no guest-to-host
+-        // path mapping applies here (that is for paths guest code supplies).
+-        if (FT_New_Face(O2FontSharedFreeTypeLibrary(), (const char *)filename,
+-                        faceIndex, &face) != 0) {
+-            face = NULL;
+-            continue;
++    if (face == NULL) {
++        FcDefaultSubstitute(pattern);
++        // The best match can be a color bitmap font (some emoji fonts cover
++        // symbols such as U+2699), which this renderer cannot draw: take the first
++        // font, in fontconfig's order, that has every code point as outlines.
++        FcCharSet *required = NULL; // owned by the pattern
++        FcPatternGetCharSet(pattern, FC_CHARSET, 0, &required);
++        FcResult result;
++        FcFontSet *candidates = FcFontSort(config, pattern, FcFalse, NULL, &result);
++        if (candidates == NULL) {
++            O2FontUnlockFontConfig();
++            FcPatternDestroy(pattern);
++            return nil;
+         }
+-        BOOL covers = FT_Select_Charmap(face, FT_ENCODING_UNICODE) == 0;
+-        for (size_t index = 0; covers && index < count; ++index)
+-            covers = FT_Get_Char_Index(face, codePoints[index]) != 0;
+-        if (covers && color)
+-            covers = O2FontFaceHasOutlines(face, codePoints, count);
+-        if (covers) {
+-            sourceFaceIndex = faceIndex;
+-            sourcePath = [[NSString alloc] initWithUTF8String: (const char *)filename];
+-        } else {
+-            FT_Done_Face(face);
+-            face = NULL;
++
++        for (int candidate = 0; candidate < candidates->nfont && face == NULL; ++candidate) {
++            FcPattern *font = candidates->fonts[candidate];
++            FcBool outline = FcTrue, color = FcFalse;
++            FcPatternGetBool(font, FC_OUTLINE, 0, &outline);
++            FcPatternGetBool(font, FC_COLOR, 0, &color);
++            if (!outline)
++                continue;
++            // FcFontSort lists every installed font, and opening a face reads its
++            // file: skip the ones fontconfig knows lack a code point.
++            FcCharSet *coverage = NULL;
++            if (required != NULL &&
++                FcPatternGetCharSet(font, FC_CHARSET, 0, &coverage) == FcResultMatch &&
++                !FcCharSetIsSubset(required, coverage))
++                continue;
++            int faceIndex = 0;
++            FcChar8 *filename = NULL;
++            FcResult indexResult = FcPatternGetInteger(font, FC_INDEX, 0, &faceIndex);
++            if (FcPatternGetString(font, FC_FILE, 0, &filename) != FcResultMatch ||
++                (indexResult != FcResultMatch && indexResult != FcResultNoMatch) ||
++                faceIndex < 0)
++                continue;
++            // FC_FILE is a host path and FreeType is a host library: no guest-to-host
++            // path mapping applies here (that is for paths guest code supplies).
++            if (FT_New_Face(O2FontSharedFreeTypeLibrary(), (const char *)filename,
++                            faceIndex, &face) != 0) {
++                face = NULL;
++                continue;
++            }
++            BOOL covers = FT_Select_Charmap(face, FT_ENCODING_UNICODE) == 0;
++            for (size_t index = 0; covers && index < count; ++index)
++                covers = FT_Get_Char_Index(face, codePoints[index]) != 0;
++            if (covers && color)
++                covers = O2FontFaceHasOutlines(face, codePoints, count);
++            if (covers) {
++                sourceFaceIndex = faceIndex;
++                sourcePath = [[NSString alloc] initWithUTF8String: (const char *)filename];
++            } else {
++                FT_Done_Face(face);
++                face = NULL;
++            }
+         }
++        FcFontSetDestroy(candidates);
+     }
+-    FcFontSetDestroy(candidates);
+     FcPatternDestroy(pattern);
+     O2FontUnlockFontConfig();
+     O2Font_freetype *font = nil;

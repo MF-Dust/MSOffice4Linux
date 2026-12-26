@@ -7,8 +7,8 @@
 
 ## 1. 本机已验证的 Darling 运行基线（✅）
 
-环境：独立 DPREFIX `/home/mf/MSOffice4Linux/dprefix-m0`，`DARLING_ROOTLESS=1`，安装前缀
-`/home/mf/MSOffice4Linux/opt/darling`，X11 后端 + Xvfb `:99`（1280x800）。
+环境：独立 DPREFIX `<REPO_ROOT>/dprefix-m0`，`DARLING_ROOTLESS=1`，安装前缀
+`<REPO_ROOT>/opt/darling`，X11 后端 + Xvfb `:99`（1280x800）。
 原始日志：`logs/runtime-*.txt`、`logs/runtime-script-output.txt`。
 
 | 验证项 | 结果 | 证据 |
@@ -71,7 +71,7 @@
 ```sh
 python3 tools/macho_scan.py /path/to/Microsoft\ Word.app \
     --arch x86_64 \
-    --darling-root /home/mf/MSOffice4Linux/opt/darling/libexec/darling \
+    --darling-root <REPO_ROOT>/opt/darling/libexec/darling \
     --json  logs/office-word-scan.json \
     --tsv   logs/office-word-scan.tsv \
     --tsv-libraries logs/office-word-scan-libs.tsv

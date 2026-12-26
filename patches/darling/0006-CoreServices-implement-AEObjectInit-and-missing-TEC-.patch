@@ -1,0 +1,167 @@
+From 87cf0b270e04de1f36275b916e45eeb91b4d7708 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:54 +0800
+Subject: [PATCH 06/11] CoreServices: implement AEObjectInit and missing TEC
+ encoding/sniffer entry points
+
+---
+ src/frameworks/CoreServices/include/AE/AE.h   |  3 +
+ .../CarbonCore/TextEncodingConverter.h        |  5 ++
+ src/frameworks/CoreServices/src/AE/AEEvents.c | 16 ++++++
+ .../src/CarbonCore/TextEncodingConverter.cpp  | 55 ++++++++++++++++---
+ 4 files changed, 70 insertions(+), 9 deletions(-)
+
+diff --git a/src/frameworks/CoreServices/include/AE/AE.h b/src/frameworks/CoreServices/include/AE/AE.h
+index 82eb5789f..f2f42666c 100644
+--- a/src/frameworks/CoreServices/include/AE/AE.h
++++ b/src/frameworks/CoreServices/include/AE/AE.h
+@@ -120,6 +120,9 @@ OSStatus vAEBuildAppleEvent(AEEventClass theClass, AEEventID theID, DescType add
+ 	long addressLength, SInt16 returnID, SInt32 transactionID, AppleEvent *result, AEBuildError *error,
+ 	const char *paramsFmt, va_list args);
+ 
++// Initializes the Apple Event Object Manager (idempotent; thread safe since 10.2).
++OSErr AEObjectInit(void);
++
+ // AEStream: build a descriptor, list, record or Apple Event by appending to a stream.
+ typedef struct OpaqueAEStreamRef* AEStreamRef;
+ 
+diff --git a/src/frameworks/CoreServices/include/CarbonCore/TextEncodingConverter.h b/src/frameworks/CoreServices/include/CarbonCore/TextEncodingConverter.h
+index 81ab564c3..6e44ebc59 100644
+--- a/src/frameworks/CoreServices/include/CarbonCore/TextEncodingConverter.h
++++ b/src/frameworks/CoreServices/include/CarbonCore/TextEncodingConverter.h
+@@ -38,6 +38,8 @@ OSStatus TECClearConverterContextInfo(TECObjectRef encodingConverter);
+ 
+ OSStatus TECGetTextEncodingFromInternetName(TextEncoding *encoding, ConstStr255Param internetName);
+ 
++OSStatus TECGetTextEncodingInternetName(TextEncoding textEncoding, Str255 encodingName);
++
+ OSStatus TECDisposeConverter(TECObjectRef newEncodingConverter);
+ 
+ // The encodings the web uses in a region, the preferred one first.
+@@ -56,6 +58,9 @@ typedef struct OpaqueTECSnifferObjectRef* TECSnifferObjectRef;
+ OSStatus TECCreateSniffer(TECSnifferObjectRef* encodingSniffer, const TextEncoding testEncodings[], ItemCount numTextEncodings);
+ OSStatus TECSniffTextEncoding(TECSnifferObjectRef encodingSniffer, ConstTextPtr inputBuffer, ByteCount inputBufferLength, TextEncoding testEncodings[], ItemCount numTextEncodings, ItemCount numErrsArray[], ItemCount maxErrs, ItemCount numFeaturesArray[], ItemCount maxFeatures);
+ OSStatus TECDisposeSniffer(TECSnifferObjectRef encodingSniffer);
++// Darling has no sniffer statistics tables: the calls report kTECMissingTableErr and a zero count.
++OSStatus TECCountAvailableSniffers(ItemCount *numberOfEncodings);
++OSStatus TECGetAvailableSniffers(TextEncoding availableSniffers[], ItemCount maxAvailableSniffers, ItemCount *actualAvailableSniffers);
+ OSStatus TECClearSnifferContextInfo(TECSnifferObjectRef encodingSniffer);
+ 
+ #ifdef __cplusplus
+diff --git a/src/frameworks/CoreServices/src/AE/AEEvents.c b/src/frameworks/CoreServices/src/AE/AEEvents.c
+index dad09c556..ea92447d1 100644
+--- a/src/frameworks/CoreServices/src/AE/AEEvents.c
++++ b/src/frameworks/CoreServices/src/AE/AEEvents.c
+@@ -62,6 +62,22 @@ static size_t g_handlerCount, g_handlerCapacity;
+ 
+ static void startReceiver(void);
+ 
++// The Object Manager's accessor callbacks are not needed by Darling's Apple event transport (object
++// specifiers are resolved by the caller or by launchservicesd). AEObjectInit is still the documented
++// process-wide initialization entry point and is idempotent and thread safe; running it through
++// pthread_once gives callers the same guarantee without maintaining unused global state.
++static pthread_once_t g_objectInitOnce = PTHREAD_ONCE_INIT;
++
++static void objectInitOnce(void)
++{
++}
++
++OSErr AEObjectInit(void)
++{
++	pthread_once(&g_objectInitOnce, objectInitOnce);
++	return noErr;
++}
++
+ static AEHandlerEntry* findExact(AEEventClass eventClass, AEEventID eventID, Boolean system)
+ {
+ 	for (size_t i = 0; i < g_handlerCount; i++) {
+diff --git a/src/frameworks/CoreServices/src/CarbonCore/TextEncodingConverter.cpp b/src/frameworks/CoreServices/src/CarbonCore/TextEncodingConverter.cpp
+index 721bba248..dfa4fb7c6 100644
+--- a/src/frameworks/CoreServices/src/CarbonCore/TextEncodingConverter.cpp
++++ b/src/frameworks/CoreServices/src/CarbonCore/TextEncodingConverter.cpp
+@@ -261,15 +261,13 @@ OSStatus TECClearConverterContextInfo(TECObjectRef conv)
+ 	return noErr;
+ }
+ 
+-OSStatus TECGetTextEncodingFromInternetName(TextEncoding *encoding, ConstStr255Param internetName)
++struct InternetName
+ {
+-	struct InternetName
+-	{
+-		const char* name;
+-		TextEncoding encoding;
+-	};
++	const char* name;
++	TextEncoding encoding;
++};
+ 
+-	static const InternetName names[] = {
++static const InternetName internetNames[] = {
+ 		{ "utf-8", CreateTextEncoding(kTextEncodingUnicodeDefault, kUnicodeNoSubset, kUnicodeUTF8Format) },
+ 		{ "utf-16", CreateTextEncoding(kTextEncodingUnicodeDefault, kUnicodeNoSubset, kUnicodeUTF16Format) },
+ 		{ "utf-16be", CreateTextEncoding(kTextEncodingUnicodeDefault, kUnicodeNoSubset, kUnicodeUTF16BEFormat) },
+@@ -284,8 +282,10 @@ OSStatus TECGetTextEncodingFromInternetName(TextEncoding *encoding, ConstStr255P
+ 		{ "latin1", kTextEncodingWindowsLatin1 },
+ 		{ "macintosh", CreateTextEncoding(kTextEncodingMacRoman, 2, 0) },
+ 		{ "shift_jis", CreateTextEncoding(0xa01, 1, 0) },
+-	};
++};
+ 
++OSStatus TECGetTextEncodingFromInternetName(TextEncoding *encoding, ConstStr255Param internetName)
++{
+ 	if (!encoding || !internetName)
+ 		return paramErr;
+ 
+@@ -296,7 +296,7 @@ OSStatus TECGetTextEncodingFromInternetName(TextEncoding *encoding, ConstStr255P
+ 		name[i] = (char) tolower((unsigned char) internetName[1 + i]);
+ 	name[len] = '\0';
+ 
+-	for (const InternetName& entry : names)
++	for (const InternetName& entry : internetNames)
+ 	{
+ 		if (strcmp(entry.name, name) == 0)
+ 		{
+@@ -309,6 +309,43 @@ OSStatus TECGetTextEncodingFromInternetName(TextEncoding *encoding, ConstStr255P
+ 	return kTextUnsupportedEncodingErr;
+ }
+ 
++OSStatus TECGetTextEncodingInternetName(TextEncoding textEncoding, Str255 encodingName)
++{
++	if (!encodingName)
++		return paramErr;
++	encodingName[0] = 0;
++	for (const InternetName& entry : internetNames)
++	{
++		if (entry.encoding == textEncoding)
++		{
++			size_t len = strlen(entry.name);
++			if (len > 255)
++				len = 255;
++			encodingName[0] = (unsigned char) len;
++			memcpy(encodingName + 1, entry.name, len);
++			return noErr;
++		}
++	}
++	return kTextUnsupportedEncodingErr;
++}
++
++OSStatus TECCountAvailableSniffers(ItemCount *numberOfEncodings)
++{
++	if (numberOfEncodings == NULL)
++		return paramErr;
++	*numberOfEncodings = 0;
++	return kTECMissingTableErr;
++}
++
++OSStatus TECGetAvailableSniffers(TextEncoding availableSniffers[], ItemCount maxAvailableSniffers, ItemCount *actualAvailableSniffers)
++{
++	(void) availableSniffers;
++	(void) maxAvailableSniffers;
++	if (actualAvailableSniffers != NULL)
++		*actualAvailableSniffers = 0;
++	return kTECMissingTableErr;
++}
++
+ OSStatus TECDisposeConverter(TECObjectRef conv)
+ {
+ 	ucnv_close(conv->inputConverter);

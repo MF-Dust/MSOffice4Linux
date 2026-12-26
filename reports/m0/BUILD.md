@@ -9,7 +9,7 @@
 | 项目 | 值 |
 |---|---|
 | 仓库 | `https://github.com/darlinghq/darling.git` |
-| 克隆位置 | `/home/mf/MSOffice4Linux/upstream/darling`（未提交到本项目 git，见 `.gitignore`） |
+| 克隆位置 | `<REPO_ROOT>/upstream/darling`（未提交到本项目 git，见 `.gitignore`） |
 | 上游分支 | `master` |
 | 完整 commit SHA | `9d3e7fc337a4533cb6337d222e682cbb32b81914` |
 | commit 时间 | `2026-12-19T00:02:48+01:00` |
@@ -54,7 +54,7 @@
 - 依赖核对结果见 `ENVIRONMENT.md` §6 与 `logs/09-arch-deps.txt`。缺失项及 M0 处理：
   | 缺失项 | M0 处理 |
   |---|---|
-  | `python3-yaml` (PyYAML) | 项目内 `.venv`（`python3 -m venv --system-site-packages`）+ `pip install pyyaml==6.0.5`，配置时 `-DPython3_EXECUTABLE=/home/mf/MSOffice4Linux/.venv/bin/python3` |
+  | `python3-yaml` (PyYAML) | 项目内 `.venv`（`python3 -m venv --system-site-packages`）+ `pip install pyyaml==6.0.5`，配置时 `-DPython3_EXECUTABLE=<REPO_ROOT>/.venv/bin/python3` |
   | `vulkan-headers` | 克隆 `KhronosGroup/Vulkan-Headers` 到 `upstream/third-party/Vulkan-Headers`，配置 `-DVulkan_INCLUDE_DIR=.../include`；`libvulkan.so` 系统已有 |
   | `wayland-protocols` | 克隆 `wayland-protocols` 到 `upstream/third-party/wayland-protocols`，生成 `upstream/third-party/pkgconfig/wayland-protocols.pc`，配置时设置 `PKG_CONFIG_PATH` |
   | `git-lfs` | 见 §2，按需下载/重建 LFS 内容 |
@@ -82,16 +82,16 @@ xz -9e -c tmp/build/data/out/icudt78l.dat > darling/data/icudt78l.dat.xz
 
 ## 5. 配置（CMake）
 
-构建目录：`/home/mf/MSOffice4Linux/build`
-安装前缀：`/home/mf/MSOffice4Linux/opt/darling`（自定义 `CMAKE_INSTALL_PREFIX`，不触碰 `/opt/darling` 与系统目录）
+构建目录：`<REPO_ROOT>/build`
+安装前缀：`<REPO_ROOT>/opt/darling`（自定义 `CMAKE_INSTALL_PREFIX`，不触碰 `/opt/darling` 与系统目录）
 
 ```sh
-cd /home/mf/MSOffice4Linux/build
-export PKG_CONFIG_PATH=/home/mf/MSOffice4Linux/upstream/third-party/pkgconfig
+cd <REPO_ROOT>/build
+export PKG_CONFIG_PATH=<REPO_ROOT>/upstream/third-party/pkgconfig
 cmake ../upstream/darling \
   -GNinja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DCMAKE_INSTALL_PREFIX=/home/mf/MSOffice4Linux/opt/darling \
+  -DCMAKE_INSTALL_PREFIX=<REPO_ROOT>/opt/darling \
   -DCMAKE_C_COMPILER=clang \
   -DCMAKE_CXX_COMPILER=clang++ \
   -DCMAKE_C_FLAGS_INIT="-Wno-incompatible-pointer-types" \
@@ -101,8 +101,8 @@ cmake ../upstream/darling \
   -DCOMPONENTS=cli,gui_stubs \
   -DSWIFT_TOOLCHAIN=OFF \
   -DDARLING_BUILD_OPENSWIFTUI=OFF \
-  -DPython3_EXECUTABLE=/home/mf/MSOffice4Linux/.venv/bin/python3 \
-  -DVulkan_INCLUDE_DIR=/home/mf/MSOffice4Linux/upstream/third-party/Vulkan-Headers/include
+  -DPython3_EXECUTABLE=<REPO_ROOT>/.venv/bin/python3 \
+  -DVulkan_INCLUDE_DIR=<REPO_ROOT>/upstream/third-party/Vulkan-Headers/include
 ```
 
 配置结果（`logs/13-cmake-configure.txt`）：
@@ -121,7 +121,7 @@ cmake ../upstream/darling \
 ## 6. 编译与安装
 
 ```sh
-cd /home/mf/MSOffice4Linux/build
+cd <REPO_ROOT>/build
 ninja -j12            # 日志: logs/15-build.txt
 DARLING_ROOTLESS=1 ninja install   # 日志: logs/17-install.txt
 ```
@@ -134,12 +134,12 @@ DARLING_ROOTLESS=1 ninja install   # 日志: logs/17-install.txt
 - 安装结果：**成功**（`logs/17-install.txt` 末尾 `INSTALL_EXIT=0`）。
   - 首次不带 `DARLING_ROOTLESS=1` 的安装尝试失败（顶层 `shutdown-user.sh` 要求 root 并尝试 sudo），失败原始日志保留在
     `logs/17-install-attempt1-no-rootless.txt`（`INSTALL_EXIT=1`）；后续使用 `DARLING_ROOTLESS=1` 安装成功。
-  - 安装位置：`/home/mf/MSOffice4Linux/opt/darling`；文件 11558 个、符号链接 1902 个、约 523 MiB。
+  - 安装位置：`<REPO_ROOT>/opt/darling`；文件 11558 个、符号链接 1902 个、约 523 MiB。
   - 安装脚本顶层的 `tools/shutdown-user.sh` 默认要求 root（会调用 sudo）；使用 `DARLING_ROOTLESS=1` 环境变量后按
     rootless 模式检查本用户容器（当前无运行中容器），安装通过。
   - 安装阶段 `setcap` 因非 root 失败，仅产生 CMake Warning：
     `setcap failed (1)`（`usr/sbin/fseventsd`，`logs/17-install.txt` 第 13052 行附近）；未影响安装完成。
-  - 安装后 `darling status --json` 显示：`install_prefix=/home/mf/MSOffice4Linux/opt/darling`，
+  - 安装后 `darling status --json` 显示：`install_prefix=<REPO_ROOT>/opt/darling`，
     `mode.selected=rootless`（reason `DARLING_ROOTLESS`），prefix 状态 `initialized`、`overlayfs`、无 warnings
     （`logs/runtime-status.json`）。
 - 关键产物确认：
@@ -153,9 +153,9 @@ DARLING_ROOTLESS=1 ninja install   # 日志: logs/17-install.txt
 
 由于安装在用户目录且未设置 setuid，启动器要求使用 rootless 模式（`src/startup/darling.c` 提示）：
 ```sh
-export PATH=/home/mf/MSOffice4Linux/opt/darling/bin:$PATH
+export PATH=<REPO_ROOT>/opt/darling/bin:$PATH
 export DARLING_ROOTLESS=1
-export DPREFIX=/home/mf/MSOffice4Linux/dprefix-m0   # 独立 prefix，不使用 ~/.darling
+export DPREFIX=<REPO_ROOT>/dprefix-m0   # 独立 prefix，不使用 ~/.darling
 darling status --json
 darling shell echo "Hello world"
 ```
@@ -178,18 +178,18 @@ git checkout -b darlingoffice/m0
 
 # 3) 配置与构建（见 §5、§6）
 cd build
-export PKG_CONFIG_PATH=/home/mf/MSOffice4Linux/upstream/third-party/pkgconfig
+export PKG_CONFIG_PATH=<REPO_ROOT>/upstream/third-party/pkgconfig
 cmake ../upstream/darling -GNinja \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-  -DCMAKE_INSTALL_PREFIX=/home/mf/MSOffice4Linux/opt/darling \
+  -DCMAKE_INSTALL_PREFIX=<REPO_ROOT>/opt/darling \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
   -DCMAKE_C_FLAGS_INIT="-Wno-incompatible-pointer-types" \
   -DCMAKE_CXX_FLAGS_INIT="-Wno-incompatible-pointer-types" \
   -DDARLING_ARCHS=x86_64 -DDARLING_NO_DSYM=ON \
   -DCOMPONENTS=cli,gui_stubs \
   -DSWIFT_TOOLCHAIN=OFF -DDARLING_BUILD_OPENSWIFTUI=OFF \
-  -DPython3_EXECUTABLE=/home/mf/MSOffice4Linux/.venv/bin/python3 \
-  -DVulkan_INCLUDE_DIR=/home/mf/MSOffice4Linux/upstream/third-party/Vulkan-Headers/include
+  -DPython3_EXECUTABLE=<REPO_ROOT>/.venv/bin/python3 \
+  -DVulkan_INCLUDE_DIR=<REPO_ROOT>/upstream/third-party/Vulkan-Headers/include
 ninja -j12
 DARLING_ROOTLESS=1 ninja install
 ```

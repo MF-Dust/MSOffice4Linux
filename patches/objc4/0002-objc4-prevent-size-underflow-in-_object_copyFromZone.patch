@@ -1,0 +1,27 @@
+From 9632f131cc591639e8573dcf43b432a1d762f93e Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 10:09:02 +0800
+Subject: [PATCH 2/3] objc4: prevent size underflow in _object_copyFromZone
+ when size < sizeof(Class)
+
+---
+ runtime/objc-runtime-new.mm | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/runtime/objc-runtime-new.mm b/runtime/objc-runtime-new.mm
+index 5d14c7d..dad05bb 100644
+--- a/runtime/objc-runtime-new.mm
++++ b/runtime/objc-runtime-new.mm
+@@ -8386,8 +8386,10 @@ _object_copyFromZone(id oldObj, size_t extraBytes, void *zone)
+     // Copy everything except the isa, which was already set above.
+     uint8_t *copyDst = (uint8_t *)obj + sizeof(Class);
+     uint8_t *copySrc = (uint8_t *)oldObj + sizeof(Class);
+-    size_t copySize = size - sizeof(Class);
+-    memmove(copyDst, copySrc, copySize);
++    size_t copySize = (size > sizeof(Class)) ? (size - sizeof(Class)) : 0;
++    if (copySize > 0) {
++        memmove(copyDst, copySrc, copySize);
++    }
+ 
+     fixupCopiedIvars(obj, oldObj);
+ 

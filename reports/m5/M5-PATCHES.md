@@ -15,7 +15,7 @@ All fixes target real thread-safety and ownership defects in Darling (`CoreFound
 | `src/external/corefoundation` | `4dca1d2` | `CFCalendar.c` | Add per-instance `CFLock_t _lock` to `struct __CFCalendar`; serialize all `UCalendar *_cal`, `_localeID`, and `_tz` accesses/mutators; properly `CFRetain` `calendar->_localeID` on creation and NULL-guard release/retain in `CFCalendarSetLocale` |
 | `src/external/cocotron` | `d9f4f0b6b` | `Onyx2D/include/Onyx2D/O2Font_freetype.h`, `Onyx2D/O2Font_freetype.m`, `AppKit/DarlingDisplay.m` | Export recursive mutex helpers `O2FontLockFontConfig()` / `O2FontUnlockFontConfig()`; publish `fontConfig` in `O2FontSharedFontConfig()` only after `FcConfigBuildFonts`, `addSystemFontDirectory`, and `addAppFont` complete; guard every fontconfig call site in `O2Font_freetype.m` and `DarlingDisplay.m` |
 
-### Project repository (`/home/mf/MSOffice4Linux`, branch `m5`)
+### Project repository (`<REPO_ROOT>`, branch `m5`)
 - Baseline: `m4.5` / tag `m4.5` (`206251d`)
 - New / updated files:
   - `tests/run_tests.sh` — unified flat regression runner (`--fast`, `--full`, `--soak`, `--rebuild`)

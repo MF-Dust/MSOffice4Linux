@@ -1,0 +1,977 @@
+From 486f36647f5f477442eed217437686964dfe9103 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 12:31:25 +0800
+Subject: [PATCH 32/43] Onyx2D/AppKit: SSE2 solid/pattern/masked fills, pooled
+ layer surfaces, and zero-copy unlockFocus
+
+---
+ AppKit/NSView.m                         | 136 +++++++++--
+ Onyx2D/O2BitmapContext.m                |  32 +++
+ Onyx2D/O2Context_builtin.m              | 309 +++++++++++++++++++++++-
+ Onyx2D/O2Image.m                        |  36 ++-
+ Onyx2D/O2Surface.m                      | 196 ++++++++++++++-
+ Onyx2D/O2argb8u.m                       |  14 ++
+ Onyx2D/include/Onyx2D/O2BitmapContext.h |   7 +
+ Onyx2D/include/Onyx2D/O2Surface.h       |   6 +
+ 8 files changed, 700 insertions(+), 36 deletions(-)
+
+diff --git a/AppKit/NSView.m b/AppKit/NSView.m
+index 8d288cc88..509a67a02 100644
+--- a/AppKit/NSView.m
++++ b/AppKit/NSView.m
+@@ -51,7 +51,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+ #import <AppKit/NSWindowController.h>
+ #import <CoreGraphics/CGWindowPrivate.h>
+ #import <Foundation/NSKeyedArchiver.h>
++#import <Onyx2D/O2BitmapContext.h>
+ #import <Onyx2D/O2Context.h>
++#import <Onyx2D/O2DataProvider.h>
+ #import <QuartzCore/CALayerContext.h>
+ #import <QuartzCore/CATransaction.h>
+ #import <AppKit/NSLayoutAnchor.h>
+@@ -3897,6 +3899,26 @@ static NSView *viewBeingPrinted = nil;
+     NS_EXTRA(NSView, self)->_canDrawConcurrently = canDraw;
+ }
+ 
++enum { kMaxOwnedLayerFocusDepth = 32 };
++static __thread CGContextRef tOwnedLayerFocusContexts[kMaxOwnedLayerFocusDepth];
++static __thread int tOwnedLayerFocusDepth = 0;
++static __thread BOOL tSkipPreviousLayerCopy = NO;
++
++static void pushOwnedLayerFocusContext(CGContextRef ctx) {
++    if (tOwnedLayerFocusDepth < kMaxOwnedLayerFocusDepth)
++        tOwnedLayerFocusContexts[tOwnedLayerFocusDepth++] = ctx;
++}
++
++static BOOL popOwnedLayerFocusContextIfMatches(CGContextRef ctx) {
++    if (tOwnedLayerFocusDepth > 0 &&
++        tOwnedLayerFocusContexts[tOwnedLayerFocusDepth - 1] == ctx) {
++        tOwnedLayerFocusDepth--;
++        tOwnedLayerFocusContexts[tOwnedLayerFocusDepth] = NULL;
++        return YES;
++    }
++    return NO;
++}
++
+ - (void) _lockFocusInContext: (NSGraphicsContext *) context {
+     NSGraphicsContext *windowContext = [_window graphicsContext];
+     BOOL ownsLayerBitmap = NO;
+@@ -3912,24 +3934,92 @@ static NSView *viewBeingPrinted = nil;
+             size_t width = (size_t) ceil(_frame.size.width * scale);
+             size_t height = (size_t) ceil(_frame.size.height * scale);
+             ownsLayerBitmap = YES;
+-            CGContextRef graphicsPort = CGBitmapContextCreate(
+-                    NULL, width, height, 8, 0, colorSpace,
+-                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+-            // The layer keeps what the view drew before: drawing (a redisplay
+-            // of a dirty rect, or a lockFocus of the view) only changes the
+-            // part it draws, as in a window's backing store.
++            const CGBitmapInfo expectedInfo =
++                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host;
++            CGContextRef graphicsPort = NULL;
+             id previous = [_layer contents];
+-            if (graphicsPort != NULL && previous != nil &&
++            BOOL canSkipCopy = tSkipPreviousLayerCopy;
++            tSkipPreviousLayerCopy = NO;
++
++            // Fast path: when we have a matching direct-access previous CGImage
++            // (and we are not about to clear the entire bitmap), borrow a hot
++            // pooled buffer without mmap/page-faulting and memcpy directly from
++            // the provider bytes (avoiding CGDataProviderCopyData's extra copy).
++            if (!canSkipCopy && previous != nil &&
+                 CFGetTypeID((CFTypeRef) previous) == CGImageGetTypeID()) {
+                 CGImageRef image = (CGImageRef) previous;
+-                size_t pixelsWide = CGBitmapContextGetWidth(graphicsPort);
+-                size_t pixelsHigh = CGBitmapContextGetHeight(graphicsPort);
+-                if (CGImageGetWidth(image) == pixelsWide &&
+-                    CGImageGetHeight(image) == pixelsHigh)
+-                    CGContextDrawImage(graphicsPort,
+-                                       CGRectMake(0, 0, pixelsWide, pixelsHigh),
+-                                       image);
++                if (CGImageGetWidth(image) == width &&
++                    CGImageGetHeight(image) == height &&
++                    CGImageGetBitsPerComponent(image) == 8 &&
++                    CGImageGetBitsPerPixel(image) == 32 &&
++                    CGImageGetBitmapInfo(image) == expectedInfo) {
++                    O2DataProvider *provider =
++                            (O2DataProvider *) CGImageGetDataProvider(image);
++                    if (provider != nil && [provider isDirectAccess]) {
++                        graphicsPort = (CGContextRef) O2BitmapContextCreatePooledLayer(
++                                width, height, 8, 0,
++                                (O2ColorSpaceRef) colorSpace, expectedInfo);
++                        if (graphicsPort != NULL) {
++                            size_t srcBPR = CGImageGetBytesPerRow(image);
++                            size_t dstBPR = CGBitmapContextGetBytesPerRow(graphicsPort);
++                            uint8_t *dstBytes = (uint8_t *) CGBitmapContextGetData(graphicsPort);
++                            const uint8_t *srcBytes = (const uint8_t *) [provider bytes];
++                            size_t srcLen = [provider length];
++                            if (dstBytes != NULL && srcBytes != NULL &&
++                                srcBPR >= width * 4 && dstBPR >= width * 4 &&
++                                srcLen >= srcBPR * height) {
++                                if (srcBPR == dstBPR) {
++                                    memcpy(dstBytes, srcBytes, dstBPR * height);
++                                } else {
++                                    size_t rowBytes = width * 4;
++                                    size_t padBytes = dstBPR - rowBytes;
++                                    for (size_t y = 0; y < height; y++) {
++                                        uint8_t *dstRow = dstBytes + y * dstBPR;
++                                        memcpy(dstRow, srcBytes + y * srcBPR, rowBytes);
++                                        if (padBytes > 0)
++                                            memset(dstRow + rowBytes, 0, padBytes);
++                                    }
++                                }
++                            } else {
++                                memset(dstBytes, 0, dstBPR * height);
++                                CGContextDrawImage(graphicsPort,
++                                                   CGRectMake(0, 0, width, height),
++                                                   image);
++                            }
++                        }
++                    }
++                }
++            } else if (canSkipCopy) {
++                graphicsPort = (CGContextRef) O2BitmapContextCreatePooledLayer(
++                        width, height, 8, 0,
++                        (O2ColorSpaceRef) colorSpace, expectedInfo);
++                if (graphicsPort != NULL) {
++                    size_t dstBPR = CGBitmapContextGetBytesPerRow(graphicsPort);
++                    uint8_t *dstBytes = (uint8_t *) CGBitmapContextGetData(graphicsPort);
++                    if (dstBytes != NULL && dstBPR > 0 && height > 0)
++                        memset(dstBytes, 0, dstBPR * height);
++                }
+             }
++
++            if (graphicsPort == NULL) {
++                graphicsPort = CGBitmapContextCreate(
++                        NULL, width, height, 8, 0, colorSpace, expectedInfo);
++                // The layer keeps what the view drew before: drawing (a redisplay
++                // of a dirty rect, or a lockFocus of the view) only changes the
++                // part it draws, as in a window's backing store.
++                if (!canSkipCopy && graphicsPort != NULL && previous != nil &&
++                    CFGetTypeID((CFTypeRef) previous) == CGImageGetTypeID()) {
++                    CGImageRef image = (CGImageRef) previous;
++                    size_t pixelsWide = CGBitmapContextGetWidth(graphicsPort);
++                    size_t pixelsHigh = CGBitmapContextGetHeight(graphicsPort);
++                    if (CGImageGetWidth(image) == pixelsWide &&
++                        CGImageGetHeight(image) == pixelsHigh)
++                        CGContextDrawImage(graphicsPort,
++                                           CGRectMake(0, 0, pixelsWide, pixelsHigh),
++                                           image);
++                }
++            }
++            pushOwnedLayerFocusContext(graphicsPort);
+             context = [NSGraphicsContext
+                     graphicsContextWithGraphicsPort: graphicsPort
+                                             flipped: NO];
+@@ -4007,9 +4097,17 @@ static NSView *viewBeingPrinted = nil;
+ - (void) unlockFocus {
+     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
+     CGContextRef context = [graphicsContext graphicsPort];
++    BOOL ownedLayerBitmap = popOwnedLayerFocusContextIfMatches(context);
+ 
+     if (viewBeingPrinted == nil && [self _viewDrawingBecomesLayerContents]) {
+-        CGImageRef image = CGBitmapContextCreateImage(context);
++        CGImageRef image;
++        if (ownedLayerBitmap &&
++            CFGetRetainCount((CFTypeRef) context) == 1 &&
++            O2BitmapContextGetSurfaceRetainCount((O2ContextRef) context) == 1) {
++            image = (CGImageRef) O2BitmapContextCreateImageNoCopy((O2ContextRef) context);
++        } else {
++            image = CGBitmapContextCreateImage(context);
++        }
+         [_layer setContentsScale: backingScaleFactor(self)];
+         [_layer setContents:(id)image];
+         CGImageRelease(image);
+@@ -4345,7 +4443,15 @@ display_subviews:
+         } else {
+             // This view must be locked/unlocked prior to drawing subviews otherwise
+             // gState changes may affect subviews.
++            const NSRect *preRects = NULL;
++            NSInteger preRectsCount = 0;
++            if (_layer != nil && viewBeingPrinted == nil) {
++                [self getRectsBeingDrawn: &preRects count: &preRectsCount];
++                if (preRectsCount <= 1 && NSContainsRect(rect, [self bounds]))
++                    tSkipPreviousLayerCopy = YES;
++            }
+             [self lockFocus];
++            tSkipPreviousLayerCopy = NO;
+ 
+             NSGraphicsContext *context = [NSGraphicsContext currentContext];
+             CGContextRef graphicsPort = [context graphicsPort];
+diff --git a/Onyx2D/O2BitmapContext.m b/Onyx2D/O2BitmapContext.m
+index 282719afb..957109f66 100644
+--- a/Onyx2D/O2BitmapContext.m
++++ b/Onyx2D/O2BitmapContext.m
+@@ -127,6 +127,25 @@ O2ContextRef O2BitmapContextCreate(void *data, size_t width, size_t height,
+                                          NULL, NULL);
+ }
+ 
++O2ContextRef O2BitmapContextCreatePooledLayer(size_t width, size_t height,
++                                              size_t bitsPerComponent,
++                                              size_t bytesPerRow,
++                                              O2ColorSpaceRef colorSpace,
++                                              O2BitmapInfo bitmapInfo)
++{
++    O2Surface *surface = O2SurfaceCreatePooledLayerSurface(
++            width, height, bitsPerComponent, bytesPerRow, colorSpace,
++            bitmapInfo);
++    if (surface == nil)
++        return nil;
++    Class ctxClass = NSClassFromString(@"O2Context_builtin");
++    if (ctxClass == Nil)
++        ctxClass = [O2BitmapContext class];
++    O2ContextRef ctx = [[ctxClass alloc] initWithSurface: surface flipped: NO];
++    [surface release];
++    return ctx;
++}
++
+ void *O2BitmapContextGetData(O2ContextRef selfX) {
+     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
+ 
+@@ -224,4 +243,17 @@ O2ImageRef O2BitmapContextCreateImage(O2ContextRef selfX) {
+     return O2SurfaceCreateImage(self->_surface);
+ }
+ 
++O2ImageRef O2BitmapContextCreateImageNoCopy(O2ContextRef selfX) {
++    O2BitmapContextRef self = (O2BitmapContextRef) selfX;
++
++    return O2SurfaceCreateImageNoCopy(self->_surface);
++}
++
++size_t O2BitmapContextGetSurfaceRetainCount(O2ContextRef selfX) {
++    O2BitmapContextRef self = (O2BitmapContextRef) selfX;
++    if (self == NULL || self->_surface == NULL)
++        return 0;
++    return (size_t) CFGetRetainCount((CFTypeRef) self->_surface);
++}
++
+ @end
+diff --git a/Onyx2D/O2Context_builtin.m b/Onyx2D/O2Context_builtin.m
+index 33a87f270..8ae2801eb 100644
+--- a/Onyx2D/O2Context_builtin.m
++++ b/Onyx2D/O2Context_builtin.m
+@@ -42,6 +42,8 @@
+ 
+ #if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+ #include <arm_neon.h>
++#elif defined(__x86_64__)
++#include <emmintrin.h>
+ #endif
+ 
+ #define MAX_SAMPLES COVERAGE_MULTIPLIER
+@@ -641,6 +643,70 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
+     return result;
+ }
+ 
++ONYX2D_STATIC void fillSolidSpanMasked(O2argb8u solid, O2argb8u *dst,
++                                       const uint8_t *maskRow, int length,
++                                       BOOL useCopy)
++{
++    if (length <= 0)
++        return;
++    if (maskRow == NULL) {
++        if (useCopy)
++            O2argb8u_copy_solid_by_coverage(solid, dst, COVERAGE_MULTIPLIER, length);
++        else
++            O2argb8u_sover_solid_by_coverage(solid, dst, COVERAGE_MULTIPLIER, length);
++        return;
++    }
++
++    int x = 0;
++#if defined(__x86_64__)
++    const __m128i v_zero = _mm_setzero_si128();
++    const __m128i v_ff = _mm_set1_epi8((char)0xFF);
++#endif
++    while (x < length) {
++        // Skip contiguous 0x00 mask runs.
++#if defined(__x86_64__)
++        while (x + 16 <= length) {
++            __m128i mv = _mm_loadu_si128((const __m128i *)(maskRow + x));
++            if (_mm_movemask_epi8(_mm_cmpeq_epi8(mv, v_zero)) != 0xFFFF)
++                break;
++            x += 16;
++        }
++#endif
++        while (x < length && maskRow[x] == 0)
++            x++;
++        if (x >= length)
++            break;
++
++        if (maskRow[x] == 0xFF) {
++            int runStart = x;
++#if defined(__x86_64__)
++            while (x + 16 <= length) {
++                __m128i mv = _mm_loadu_si128((const __m128i *)(maskRow + x));
++                if (_mm_movemask_epi8(_mm_cmpeq_epi8(mv, v_ff)) != 0xFFFF)
++                    break;
++                x += 16;
++            }
++#endif
++            while (x < length && maskRow[x] == 0xFF)
++                x++;
++            int runLen = x - runStart;
++            if (useCopy)
++                O2argb8u_copy_solid_by_coverage(solid, dst + runStart,
++                                                COVERAGE_MULTIPLIER, runLen);
++            else
++                O2argb8u_sover_solid_by_coverage(solid, dst + runStart,
++                                                 COVERAGE_MULTIPLIER, runLen);
++        } else {
++            unsigned cov = maskRow[x];
++            if (useCopy)
++                O2argb8u_copy_solid_by_coverage(solid, dst + x, cov, 1);
++            else
++                O2argb8u_sover_solid_by_coverage(solid, dst + x, cov, 1);
++            x++;
++        }
++    }
++}
++
+ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
+                                                 O2GState *gState,
+                                                 O2PathDrawingMode drawingMode)
+@@ -656,15 +722,16 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
+ 
+     if (drawingMode != kO2PathFill && drawingMode != kO2PathEOFill)
+         return NO;
+-    if (self->_clipMask != nil)
+-        return NO;
+ 
+     O2BlendMode mode = gState->_blendMode;
+     if (mode != kO2BlendModeNormal && mode != kO2BlendModeCopy &&
+         mode != kO2BlendModeClear)
+         return NO;
+-    if (mode != kO2BlendModeClear &&
+-        (gState->_fillColor == NULL || O2ColorGetPattern(gState->_fillColor) != NULL))
++
++    O2PatternRef pattern = (mode != kO2BlendModeClear && gState->_fillColor != NULL)
++            ? O2ColorGetPattern(gState->_fillColor)
++            : NULL;
++    if (mode != kO2BlendModeClear && gState->_fillColor == NULL)
+         return NO;
+ 
+     O2Surface *surface = ([self->_layerStack count] > 0)
+@@ -673,6 +740,22 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
+     if (surface == nil)
+         return NO;
+ 
++    const uint8_t *maskPixels = NULL;
++    size_t maskBPR = 0;
++    if (self->_clipMask != nil) {
++        O2BitmapInfo mInfo = O2ImageGetBitmapInfo(self->_clipMask);
++        if (O2ImageGetBitsPerComponent(self->_clipMask) != 8 ||
++            O2ImageGetBitsPerPixel(self->_clipMask) != 8 ||
++            (mInfo & kO2BitmapAlphaInfoMask) != kO2ImageAlphaNone ||
++            O2ImageGetWidth(self->_clipMask) != O2ImageGetWidth(surface) ||
++            O2ImageGetHeight(self->_clipMask) != O2ImageGetHeight(surface))
++            return NO;
++        maskPixels = (const uint8_t *) O2SurfaceGetPixelBytes(self->_clipMask);
++        maskBPR = O2SurfaceGetBytesPerRow(self->_clipMask);
++        if (maskPixels == NULL || maskBPR < O2ImageGetWidth(surface))
++            return NO;
++    }
++
+     O2BitmapInfo surfaceInfo = O2ImageGetBitmapInfo(surface);
+     O2BitmapInfo surfaceAlpha = surfaceInfo & kO2BitmapAlphaInfoMask;
+     if (O2ImageGetBitsPerComponent(surface) != 8 ||
+@@ -742,6 +825,180 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
+         ry1[i] = (long)rb;
+     }
+ 
++    if (pattern != NULL) {
++        if (gState->_alpha != 1.0f || !O2PatternIsColored(pattern))
++            return NO;
++        if (mode != kO2BlendModeNormal && mode != kO2BlendModeCopy)
++            return NO;
++
++        O2Size patSize = [pattern bounds].size;
++        if (!isfinite(patSize.width) || !isfinite(patSize.height) ||
++            patSize.width < 1.0f || patSize.height < 1.0f)
++            return NO;
++        size_t tw = (size_t) patSize.width;
++        size_t th = (size_t) patSize.height;
++        if (tw == 0 || th == 0 || tw > 1024 || th > 1024 ||
++            (double) patSize.width != (double) tw ||
++            (double) patSize.height != (double) th)
++            return NO;
++
++        if (count > 1 && (!sameDirection || drawingMode == kO2PathEOFill ||
++                          mode != kO2BlendModeCopy)) {
++            for (NSUInteger i = 0; i < count; i++) {
++                for (NSUInteger j = i + 1; j < count; j++) {
++                    if (rx0[i] < rx1[j] && rx0[j] < rx1[i] &&
++                        ry0[i] < ry1[j] && ry0[j] < ry1[i])
++                        return NO;
++                }
++            }
++        }
++
++        O2Surface *patSurface = [self createSurfaceWithWidth: tw height: th];
++        if (patSurface == nil)
++            return NO;
++        O2BitmapContext *patCtx =
++                [[[self class] alloc] initWithSurface: patSurface flipped: NO];
++        O2ContextClearRect(patCtx, O2RectMake(0, 0, patSize.width, patSize.height));
++        [pattern drawInContext: patCtx];
++
++        uint8_t *patPixels = O2SurfaceGetPixelBytes(patSurface);
++        size_t patBPR = O2SurfaceGetBytesPerRow(patSurface);
++        O2BitmapInfo patInfo = O2ImageGetBitmapInfo(patSurface);
++        if (patPixels == NULL ||
++            (patInfo & kO2BitmapByteOrderMask) != kO2BitmapByteOrder32Little ||
++            (patInfo & kO2BitmapAlphaInfoMask) != kO2ImageAlphaPremultipliedFirst ||
++            O2ImageGetBitsPerComponent(patSurface) != 8 ||
++            O2ImageGetBitsPerPixel(patSurface) != 32) {
++            O2ContextRelease(patCtx);
++            [patSurface release];
++            return NO;
++        }
++
++        uint32_t firstWord = *(const uint32_t *) patPixels;
++        BOOL allOpaque = YES;
++        BOOL allUniform = YES;
++        for (size_t py = 0; py < th; py++) {
++            const uint32_t *row = (const uint32_t *) (patPixels + py * patBPR);
++            for (size_t px = 0; px < tw; px++) {
++                uint32_t w = row[px];
++                if (w != firstWord)
++                    allUniform = NO;
++                if ((w & 0xFF000000u) != 0xFF000000u)
++                    allOpaque = NO;
++                if (!allUniform && !allOpaque)
++                    break;
++            }
++            if (!allUniform && !allOpaque)
++                break;
++        }
++
++        BOOL patCopy = (mode == kO2BlendModeCopy || allOpaque);
++        if (!patCopy && surfaceAlpha == kO2ImageAlphaNoneSkipFirst) {
++            O2ContextRelease(patCtx);
++            [patSurface release];
++            return NO;
++        }
++
++        O2argb8u uniformSolid;
++        memcpy(&uniformSolid, &firstWord, sizeof(uniformSolid));
++
++        long surfW = (long) O2ImageGetWidth(surface);
++        long surfH = (long) O2ImageGetHeight(surface);
++        long vx0 = MAX(0L, (long) self->_vpx);
++        long vy0 = MAX(0L, (long) self->_vpy);
++        long vx1 = MIN(surfW, (long) self->_vpx + (long) self->_vpwidth);
++        long vy1 = MIN(surfH, (long) self->_vpy + (long) self->_vpheight);
++        if (vx0 < vx1 && vy0 < vy1 &&
++            !(mode == kO2BlendModeNormal && allUniform && firstWord == 0)) {
++            size_t bytesPerRow = O2SurfaceGetBytesPerRow(surface);
++            for (NSUInteger i = 0; i < count; i++) {
++                long x0 = MAX(vx0, rx0[i]);
++                long x1 = MIN(vx1, rx1[i]);
++                long y0 = MAX(vy0, ry0[i]);
++                long y1 = MIN(vy1, ry1[i]);
++                if (x0 >= x1 || y0 >= y1)
++                    continue;
++                int spanLen = (int) (x1 - x0);
++                if (allUniform) {
++                    for (long y = y0; y < y1; y++) {
++                        O2argb8u *dst =
++                                (O2argb8u *) (pixels + (size_t) y * bytesPerRow) + x0;
++                        const uint8_t *mRow = maskPixels ? (maskPixels + (size_t) y * maskBPR + x0) : NULL;
++                        fillSolidSpanMasked(uniformSolid, dst, mRow, spanLen, patCopy);
++                    }
++                } else if (tw == 1) {
++                    for (long y = y0; y < y1; y++) {
++                        size_t py = (size_t) (y % (long) th);
++                        O2argb8u rowColor =
++                                *(const O2argb8u *) (patPixels + py * patBPR);
++                        O2argb8u *dst =
++                                (O2argb8u *) (pixels + (size_t) y * bytesPerRow) + x0;
++                        const uint8_t *mRow = maskPixels ? (maskPixels + (size_t) y * maskBPR + x0) : NULL;
++                        fillSolidSpanMasked(rowColor, dst, mRow, spanLen, patCopy);
++                    }
++                } else if (maskPixels != NULL) {
++                    O2ContextRelease(patCtx);
++                    [patSurface release];
++                    return NO;
++                } else {
++                    for (long y = y0; y < y1; y++) {
++                        size_t py = (size_t) (y % (long) th);
++                        const O2argb8u *patRow =
++                                (const O2argb8u *) (patPixels + py * patBPR);
++                        O2argb8u *dst =
++                                (O2argb8u *) (pixels + (size_t) y * bytesPerRow) + x0;
++                        size_t px = (size_t) (x0 % (long) tw);
++                        if (patCopy) {
++                            int first = (int) (tw - px);
++                            if (first > spanLen)
++                                first = spanLen;
++                            memcpy(dst, patRow + px, (size_t) first * sizeof(O2argb8u));
++                            int done = first;
++                            if (done < spanLen && px != 0) {
++                                int head = (int) px;
++                                if (head > spanLen - done)
++                                    head = spanLen - done;
++                                memcpy(dst + done, patRow, (size_t) head * sizeof(O2argb8u));
++                                done += head;
++                            }
++                            if (done < spanLen) {
++                                int period = (int) tw;
++                                while (done < spanLen) {
++                                    int copyCount = done < period ? done : period;
++                                    if (copyCount > spanLen - done)
++                                        copyCount = spanLen - done;
++                                    memcpy(dst + done, dst + done - period,
++                                           (size_t) copyCount * sizeof(O2argb8u));
++                                    done += copyCount;
++                                    period <<= 1;
++                                    if (period > spanLen)
++                                        period = spanLen;
++                                }
++                            }
++                        } else {
++                            int done = 0;
++                            while (done < spanLen) {
++                                int chunk = spanLen - done;
++                                int avail = (int) (tw - px);
++                                if (chunk > avail)
++                                    chunk = avail;
++                                O2argb8u_sover_by_coverage(patRow + px, dst + done,
++                                                           COVERAGE_MULTIPLIER, chunk);
++                                done += chunk;
++                                px = 0;
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        O2ContextRelease(patCtx);
++        [patSurface release];
++        O2PathReset(self->_path);
++        return YES;
++    }
++
+     O2argb8u solid = {0, 0, 0, 0};
+     O2BlendMode effectiveMode = mode;
+     if (mode == kO2BlendModeClear) {
+@@ -794,10 +1051,8 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
+             int spanLen = (int)(x1 - x0);
+             for (long y = y0; y < y1; y++) {
+                 O2argb8u *dst = (O2argb8u *)(pixels + (size_t)y * bytesPerRow) + x0;
+-                if (useCopy)
+-                    O2argb8u_copy_solid_by_coverage(solid, dst, COVERAGE_MULTIPLIER, spanLen);
+-                else
+-                    O2argb8u_sover_solid_by_coverage(solid, dst, COVERAGE_MULTIPLIER, spanLen);
++                const uint8_t *mRow = maskPixels ? (maskPixels + (size_t)y * maskBPR + x0) : NULL;
++                fillSolidSpanMasked(solid, dst, mRow, spanLen, useCopy);
+             }
+         }
+     }
+@@ -1124,6 +1379,44 @@ ONYX2D_STATIC_INLINE void O2BlendPixelSpan_PRE(const uint32_t *from,
+         uint8x8_t sh = vshrn_n_u16(vaddq_u16(hi, vshrq_n_u16(hi, 8)), 8);
+         vst1q_u8((uint8_t *)(to + i), vqaddq_u8(s8, vcombine_u8(sl, sh)));
+     }
++#elif defined(__x86_64__)
++    const __m128i v_ag_mask = _mm_set1_epi32((int)0xFF00FF00u);
++    const __m128i v_alpha_mask = _mm_set1_epi32((int)0xFF000000u);
++    for (; i + 4 <= count; i += 4) {
++        __m128i raw = _mm_loadu_si128((const __m128i *)(from + i));
++        __m128i s = swap
++                ? _mm_or_si128(
++                        _mm_and_si128(raw, v_ag_mask),
++                        _mm_or_si128(
++                                _mm_slli_epi32(_mm_and_si128(raw, _mm_set1_epi32(0x000000FF)), 16),
++                                _mm_srli_epi32(_mm_and_si128(raw, _mm_set1_epi32(0x00FF0000)), 16)))
++                : raw;
++        if (_mm_movemask_epi8(_mm_cmpeq_epi32(s, _mm_setzero_si128())) == 0xFFFF)
++            continue;
++        if (_mm_movemask_epi8(_mm_cmpeq_epi32(_mm_and_si128(s, v_alpha_mask), v_alpha_mask)) == 0xFFFF) {
++            _mm_storeu_si128((__m128i *)(to + i), s);
++            continue;
++        }
++        for (int j = 0; j < 4; j++) {
++            uint32_t pixel = from[i + j];
++            if (swap)
++                pixel = (pixel & 0xFF00FF00u) | ((pixel & 0xFFu) << 16) |
++                        ((pixel >> 16) & 0xFFu);
++            uint32_t a = pixel >> 24;
++            if (a == 255) {
++                to[i + j] = pixel;
++                continue;
++            }
++            if (pixel == 0)
++                continue;
++            uint32_t under = to[i + j], keep = 255 - a;
++            uint32_t rb = (under & 0x00FF00FFu) * keep + 0x00800080u;
++            rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
++            uint32_t ag = ((under >> 8) & 0x00FF00FFu) * keep + 0x00800080u;
++            ag = (ag + ((ag >> 8) & 0x00FF00FFu)) & 0xFF00FF00u;
++            to[i + j] = pixel + rb + ag;
++        }
++    }
+ #endif
+     for (; i < count; i++) {
+         uint32_t pixel = from[i];
+diff --git a/Onyx2D/O2Image.m b/Onyx2D/O2Image.m
+index e5e87482e..5e06070f1 100644
+--- a/Onyx2D/O2Image.m
++++ b/Onyx2D/O2Image.m
+@@ -1956,17 +1956,26 @@ O2Float *O2ImageReadSpan_Af_MASK(O2Image *self, int x, int y, O2Float *coverage,
+ void O2ImageReadTexelTileRepeat_largb8u_PRE(O2Image *self, int u, int v,
+                                             O2argb8u *span, int length)
+ {
+-    int i;
+-
+-    v = RI_INT_MOD(v, self->_height);
++    if (length <= 0 || self->_width == 0 || self->_height == 0)
++        return;
+ 
+-    for (i = 0; i < length; i++, u++) {
+-        u = RI_INT_MOD(u, self->_width);
++    int w = (int) self->_width;
++    v = RI_INT_MOD(v, (int) self->_height);
++    u = RI_INT_MOD(u, w);
+ 
+-        O2argb8u *direct = O2Image_read_argb8u(self, u, v, span + i, 1);
++    int done = 0;
++    while (done < length) {
++        int chunk = length - done;
++        int avail = w - u;
++        if (chunk > avail)
++            chunk = avail;
+ 
++        O2argb8u *direct = O2Image_read_argb8u(self, u, v, span + done, chunk);
+         if (direct != NULL)
+-            span[i] = direct[0];
++            memcpy(span + done, direct, (size_t) chunk * sizeof(O2argb8u));
++
++        done += chunk;
++        u = 0;
+     }
+ }
+ 
+@@ -2030,6 +2039,19 @@ void O2ImagePattern_PointSampling_largb8u_PRE(O2Image *self, O2Float x,
+                                               int length,
+                                               O2AffineTransform surfaceToImage)
+ {
++    if (length <= 0)
++        return;
++
++    if (surfaceToImage.a == 1.0f && surfaceToImage.b == 0.0f &&
++        surfaceToImage.c == 0.0f && surfaceToImage.d == 1.0f) {
++        double du = (x + 0.5) + surfaceToImage.tx;
++        double dv = (y + 0.5) + surfaceToImage.ty;
++        O2ImageReadTexelTileRepeat_largb8u_PRE(self, RI_FLOOR_TO_INT(du),
++                                               RI_FLOOR_TO_INT(dv), span,
++                                               length);
++        return;
++    }
++
+     double du = (x + 0.5) * surfaceToImage.a + (y + 0.5) * surfaceToImage.c +
+                 surfaceToImage.tx;
+     double dv = (x + 0.5) * surfaceToImage.b + (y + 0.5) * surfaceToImage.d +
+diff --git a/Onyx2D/O2Surface.m b/Onyx2D/O2Surface.m
+index c7c1b20f0..6650a4a11 100644
+--- a/Onyx2D/O2Surface.m
++++ b/Onyx2D/O2Surface.m
+@@ -698,6 +698,20 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
+ // demand-zero pages on first write instead of eagerly memset-ing megabytes
+ // of recycled heap memory, and munmap returns physical pages immediately.
+ static const size_t kO2SurfaceMmapThreshold = 64 * 1024;
++static const size_t kO2SurfacePoolMaxSingle = 24 * 1024 * 1024;
++static const size_t kO2SurfacePoolMaxTotal = 36 * 1024 * 1024;
++enum { kO2SurfacePoolMaxSlots = 4 };
++
++typedef struct {
++    void *ptr;
++    size_t size;
++    uint64_t stamp;
++} O2SurfacePoolSlot;
++
++static pthread_mutex_t gO2SurfacePoolLock = PTHREAD_MUTEX_INITIALIZER;
++static O2SurfacePoolSlot gO2SurfacePool[kO2SurfacePoolMaxSlots];
++static size_t gO2SurfacePoolTotal = 0;
++static uint64_t gO2SurfacePoolStamp = 0;
+ 
+ static void o2SurfaceReleaseMmap(void *info, const void *data, size_t size) {
+     (void) info;
+@@ -705,14 +719,93 @@ static void o2SurfaceReleaseMmap(void *info, const void *data, size_t size) {
+         munmap((void *) data, size);
+ }
+ 
+-static O2DataProvider *o2SurfaceCreateOwnedProvider(size_t size) {
++static void o2SurfaceReleaseMmapToPool(void *info, const void *data, size_t size) {
++    (void) info;
++    if (data == NULL || size == 0)
++        return;
++    if (size < kO2SurfaceMmapThreshold || size > kO2SurfacePoolMaxSingle) {
++        munmap((void *) data, size);
++        return;
++    }
++
++    void *evicted[kO2SurfacePoolMaxSlots];
++    size_t evictedSizes[kO2SurfacePoolMaxSlots];
++    int evictedCount = 0;
++
++    pthread_mutex_lock(&gO2SurfacePoolLock);
++    int freeSlot = -1;
++    for (int i = 0; i < kO2SurfacePoolMaxSlots; i++) {
++        if (gO2SurfacePool[i].ptr == NULL) {
++            freeSlot = i;
++            break;
++        }
++    }
++    while (freeSlot < 0 || gO2SurfacePoolTotal + size > kO2SurfacePoolMaxTotal) {
++        int oldest = -1;
++        for (int i = 0; i < kO2SurfacePoolMaxSlots; i++) {
++            if (gO2SurfacePool[i].ptr != NULL &&
++                (oldest < 0 || gO2SurfacePool[i].stamp < gO2SurfacePool[oldest].stamp))
++                oldest = i;
++        }
++        if (oldest < 0)
++            break;
++        evicted[evictedCount] = gO2SurfacePool[oldest].ptr;
++        evictedSizes[evictedCount] = gO2SurfacePool[oldest].size;
++        evictedCount++;
++        gO2SurfacePoolTotal -= gO2SurfacePool[oldest].size;
++        gO2SurfacePool[oldest].ptr = NULL;
++        gO2SurfacePool[oldest].size = 0;
++        gO2SurfacePool[oldest].stamp = 0;
++        if (freeSlot < 0)
++            freeSlot = oldest;
++    }
++    if (freeSlot >= 0 && gO2SurfacePoolTotal + size <= kO2SurfacePoolMaxTotal) {
++        gO2SurfacePool[freeSlot].ptr = (void *) data;
++        gO2SurfacePool[freeSlot].size = size;
++        gO2SurfacePool[freeSlot].stamp = ++gO2SurfacePoolStamp;
++        gO2SurfacePoolTotal += size;
++        pthread_mutex_unlock(&gO2SurfacePoolLock);
++    } else {
++        pthread_mutex_unlock(&gO2SurfacePoolLock);
++        munmap((void *) data, size);
++    }
++
++    for (int i = 0; i < evictedCount; i++)
++        munmap(evicted[i], evictedSizes[i]);
++}
++
++static void *o2SurfacePoolTake(size_t size) {
++    if (size < kO2SurfaceMmapThreshold || size > kO2SurfacePoolMaxSingle)
++        return NULL;
++    void *found = NULL;
++    pthread_mutex_lock(&gO2SurfacePoolLock);
++    for (int i = 0; i < kO2SurfacePoolMaxSlots; i++) {
++        if (gO2SurfacePool[i].ptr != NULL && gO2SurfacePool[i].size == size) {
++            found = gO2SurfacePool[i].ptr;
++            gO2SurfacePoolTotal -= size;
++            gO2SurfacePool[i].ptr = NULL;
++            gO2SurfacePool[i].size = 0;
++            gO2SurfacePool[i].stamp = 0;
++            break;
++        }
++    }
++    pthread_mutex_unlock(&gO2SurfacePoolLock);
++    return found;
++}
++
++static O2DataProvider *o2SurfaceCreateOwnedProviderEx(size_t size, BOOL allowPool) {
+     if (size >= kO2SurfaceMmapThreshold) {
+-        void *mem = mmap(NULL, size, PROT_READ | PROT_WRITE,
+-                         MAP_PRIVATE | MAP_ANON, -1, 0);
+-        if (mem == MAP_FAILED)
+-            return nil;
++        void *mem = allowPool ? o2SurfacePoolTake(size) : NULL;
++        if (mem == NULL) {
++            mem = mmap(NULL, size, PROT_READ | PROT_WRITE,
++                       MAP_PRIVATE | MAP_ANON, -1, 0);
++            if (mem == MAP_FAILED)
++                return nil;
++        }
++        O2DataProviderReleaseDataCallback rel =
++                allowPool ? o2SurfaceReleaseMmapToPool : o2SurfaceReleaseMmap;
+         O2DataProvider *provider = O2DataProviderCreateWithData(
+-                NULL, mem, size, o2SurfaceReleaseMmap);
++                NULL, mem, size, rel);
+         if (provider == nil)
+             munmap(mem, size);
+         return provider;
+@@ -727,6 +820,10 @@ static O2DataProvider *o2SurfaceCreateOwnedProvider(size_t size) {
+     return provider;
+ }
+ 
++static O2DataProvider *o2SurfaceCreateOwnedProvider(size_t size) {
++    return o2SurfaceCreateOwnedProviderEx(size, NO);
++}
++
+ - initWithBytes: (void *) bytes
+                    width: (size_t) width
+                   height: (size_t) height
+@@ -897,6 +994,93 @@ size_t O2SurfaceGetBytesPerRow(O2Surface *surface) {
+     return surface->_bytesPerRow;
+ }
+ 
++- (id) _initWithPooledWidth: (size_t) width
++                     height: (size_t) height
++           bitsPerComponent: (size_t) bitsPerComponent
++                bytesPerRow: (size_t) bytesPerRow
++                 colorSpace: (O2ColorSpaceRef) colorSpace
++                 bitmapInfo: (O2BitmapInfo) bitmapInfo
++{
++    int bitsPerPixel =
++            bitsPerPixelForParameters(bitsPerComponent, colorSpace, bitmapInfo);
++    pthread_mutex_init(&_lock, NULL);
++    if (width > SIZE_MAX / (size_t) bitsPerPixel) {
++        [self release];
++        return nil;
++    }
++    size_t minimumRowBytes = width * (size_t) bitsPerPixel / 8;
++    if (bytesPerRow == 0)
++        bytesPerRow = minimumRowBytes;
++    if (bytesPerRow < minimumRowBytes ||
++        (bytesPerRow != 0 && height > SIZE_MAX / bytesPerRow)) {
++        [self release];
++        return nil;
++    }
++
++    O2DataProvider *provider =
++            o2SurfaceCreateOwnedProviderEx(bytesPerRow * height, YES);
++    if (provider == nil) {
++        [self release];
++        return nil;
++    }
++    m_ownsData = YES;
++
++    if ([super initWithWidth: width
++                          height: height
++                bitsPerComponent: bitsPerComponent
++                    bitsPerPixel: bitsPerPixel
++                     bytesPerRow: bytesPerRow
++                      colorSpace: colorSpace
++                      bitmapInfo: bitmapInfo
++                         decoder: NULL
++                        provider: provider
++                          decode: NULL
++                     interpolate: YES
++                 renderingIntent: kO2RenderingIntentDefault] == nil) {
++        [provider release];
++        return nil;
++    }
++
++    if ([provider isDirectAccess])
++        _pixelBytes = (void *) [provider bytes];
++    [provider release];
++
++    if (!initFunctionsForParameters(self, bitsPerComponent, _bitsPerPixel,
++                                    colorSpace, bitmapInfo))
++        NSLog(@"O2Surface -_initWithPooledWidth error, return");
++
++    _clampExternalPixels = NO;
++    return self;
++}
++
++O2Surface *O2SurfaceCreatePooledLayerSurface(size_t width, size_t height,
++                                             size_t bitsPerComponent,
++                                             size_t bytesPerRow,
++                                             O2ColorSpaceRef colorSpace,
++                                             O2BitmapInfo bitmapInfo)
++{
++    return [[O2Surface alloc] _initWithPooledWidth: width
++                                            height: height
++                                  bitsPerComponent: bitsPerComponent
++                                       bytesPerRow: bytesPerRow
++                                        colorSpace: colorSpace
++                                        bitmapInfo: bitmapInfo];
++}
++
++O2ImageRef O2SurfaceCreateImageNoCopy(O2Surface *self) {
++    if (self == nil)
++        return NULL;
++    if (self->m_ownsData && self->_provider != nil &&
++        [self->_provider isDirectAccess]) {
++        return O2ImageCreate(
++                self->_width, self->_height, self->_bitsPerComponent,
++                self->_bitsPerPixel, self->_bytesPerRow, self->_colorSpace,
++                self->_bitmapInfo, self->_provider, self->_decode,
++                self->_interpolate, self->_renderingIntent);
++    }
++    return O2SurfaceCreateImage(self);
++}
++
+ O2ImageRef O2SurfaceCreateImage(O2Surface *self) {
+     NSData *data =
+             [[NSData alloc] initWithBytes: self->_pixelBytes
+diff --git a/Onyx2D/O2argb8u.m b/Onyx2D/O2argb8u.m
+index aa020654d..f25b60de5 100644
+--- a/Onyx2D/O2argb8u.m
++++ b/Onyx2D/O2argb8u.m
+@@ -3,6 +3,8 @@
+ 
+ #if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+ #include <arm_neon.h>
++#elif defined(__x86_64__)
++#include <emmintrin.h>
+ #endif
+ 
+ void O2ApplyCoverageAndMaskToSpan_largb8u_PRE(O2argb8u *dst, uint32_t icoverage,
+@@ -409,6 +411,18 @@ void O2argb8u_copy_solid_by_coverage(O2argb8u source, O2argb8u *dst, unsigned co
+         }
+         for (; i + 4 <= length; i += 4)
+             vst1q_u8((uint8_t *)(dst + i), v8);
++#elif defined(__x86_64__)
++        uint32_t s_word;
++        memcpy(&s_word, &source, sizeof(s_word));
++        __m128i v4 = _mm_set1_epi32((int)s_word);
++        for (; i + 16 <= length; i += 16) {
++            _mm_storeu_si128((__m128i *)(dst + i), v4);
++            _mm_storeu_si128((__m128i *)(dst + i + 4), v4);
++            _mm_storeu_si128((__m128i *)(dst + i + 8), v4);
++            _mm_storeu_si128((__m128i *)(dst + i + 12), v4);
++        }
++        for (; i + 4 <= length; i += 4)
++            _mm_storeu_si128((__m128i *)(dst + i), v4);
+ #endif
+         for (; i < length; i++)
+             dst[i] = source;
+diff --git a/Onyx2D/include/Onyx2D/O2BitmapContext.h b/Onyx2D/include/Onyx2D/O2BitmapContext.h
+index d0e6b53ed..5cf86f3e2 100644
+--- a/Onyx2D/include/Onyx2D/O2BitmapContext.h
++++ b/Onyx2D/include/Onyx2D/O2BitmapContext.h
+@@ -47,6 +47,11 @@ O2ContextRef O2BitmapContextCreate(void *bytes, size_t width, size_t height,
+                                    size_t bitsPerComponent, size_t bytesPerRow,
+                                    O2ColorSpaceRef colorSpace,
+                                    O2BitmapInfo bitmapInfo);
++O2ContextRef O2BitmapContextCreatePooledLayer(size_t width, size_t height,
++                                              size_t bitsPerComponent,
++                                              size_t bytesPerRow,
++                                              O2ColorSpaceRef colorSpace,
++                                              O2BitmapInfo bitmapInfo);
+ 
+ void *O2BitmapContextGetData(O2ContextRef self);
+ size_t O2BitmapContextGetWidth(O2ContextRef self);
+@@ -58,6 +63,8 @@ O2ColorSpaceRef O2BitmapContextGetColorSpace(O2ContextRef self);
+ O2ImageAlphaInfo O2BitmapContextGetAlphaInfo(O2ContextRef self);
+ O2BitmapInfo O2BitmapContextGetBitmapInfo(O2ContextRef self);
+ O2ImageRef O2BitmapContextCreateImage(O2ContextRef self);
++O2ImageRef O2BitmapContextCreateImageNoCopy(O2ContextRef self);
++size_t O2BitmapContextGetSurfaceRetainCount(O2ContextRef self);
+ 
+ @end
+ 
+diff --git a/Onyx2D/include/Onyx2D/O2Surface.h b/Onyx2D/include/Onyx2D/O2Surface.h
+index e0bbd161e..12a6b3e52 100644
+--- a/Onyx2D/include/Onyx2D/O2Surface.h
++++ b/Onyx2D/include/Onyx2D/O2Surface.h
+@@ -92,6 +92,12 @@ size_t O2SurfaceGetHeight(O2Surface *surface);
+ size_t O2SurfaceGetBytesPerRow(O2Surface *surface);
+ 
+ O2ImageRef O2SurfaceCreateImage(O2Surface *surface);
++O2ImageRef O2SurfaceCreateImageNoCopy(O2Surface *surface);
++O2Surface *O2SurfaceCreatePooledLayerSurface(size_t width, size_t height,
++                                             size_t bitsPerComponent,
++                                             size_t bytesPerRow,
++                                             O2ColorSpaceRef colorSpace,
++                                             O2BitmapInfo bitmapInfo);
+ 
+ void O2SurfaceLock(O2Surface *surface);
+ void O2SurfaceUnlock(O2Surface *surface);

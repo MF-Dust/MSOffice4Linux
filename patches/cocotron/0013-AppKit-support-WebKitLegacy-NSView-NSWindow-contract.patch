@@ -1,0 +1,110 @@
+From 419f40fa43e93fbf7f673281588659e19718e9ea Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 13:16:14 +0800
+Subject: [PATCH 13/43] AppKit: support WebKitLegacy NSView/NSWindow contracts
+ (displayRootView, backgroundColor, _hasKeyAppearance,
+ _enableScreenUpdatesIfNeeded, _oldFirstResponderBeforeBecoming)
+
+---
+ AppKit/NSView.m   | 15 ++++++++++++++-
+ AppKit/NSWindow.m | 47 ++++++++++++++++++++++++++++++++++++++++++++++-
+ 2 files changed, 60 insertions(+), 2 deletions(-)
+
+diff --git a/AppKit/NSView.m b/AppKit/NSView.m
+index 047b2615a..8d288cc88 100644
+--- a/AppKit/NSView.m
++++ b/AppKit/NSView.m
+@@ -3730,7 +3730,7 @@ static void clearNeedsDisplay(NSView *self) {
+ // behind it repainted.
+ // Test: tests/appkit-layer-draw-cost.m
+ static NSView *displayRootView(NSView *view) {
+-    if (view->_layer != nil)
++    if (view->_layer != nil || view->_superview == nil)
+         return view;
+     NSView *opaque = [view opaqueAncestor];
+     if (opaque != nil)
+@@ -4135,6 +4135,19 @@ static NSView *viewBeingPrinted = nil;
+     return YES;
+ }
+ 
++static char viewBackgroundColorKey;
++
++- (NSColor *) backgroundColor {
++    return objc_getAssociatedObject(self, &viewBackgroundColorKey);
++}
++
++- (void) setBackgroundColor: (NSColor *) color {
++    objc_setAssociatedObject(self, &viewBackgroundColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    if (_layer != nil) {
++        [_layer setBackgroundColor: color != nil ? [color CGColor] : NULL];
++    }
++}
++
+ - (NSView *) opaqueAncestor {
+     if ([self isOpaque])
+         return self;
+diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
+index dfb6b0a5b..4abf2ae84 100644
+--- a/AppKit/NSWindow.m
++++ b/AppKit/NSWindow.m
+@@ -1910,6 +1910,44 @@ static NSArray *onScreenWindowDescriptions(void) {
+     [_platformWindow syncDelegateProperties];
+ }
+ 
++static char shouldPostEventNotificationsKey;
++
++- (BOOL) _shouldPostEventNotifications {
++    NSNumber *v = objc_getAssociatedObject(self, &shouldPostEventNotificationsKey);
++    return v != nil ? [v boolValue] : NO;
++}
++
++- (void) _setShouldPostEventNotifications: (BOOL) flag {
++    objc_setAssociatedObject(self, &shouldPostEventNotificationsKey,
++                             [NSNumber numberWithBool: flag],
++                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++}
++
++- (BOOL) _hasKeyAppearance {
++    return [self isKeyWindow];
++}
++
++- (BOOL) _hasMainAppearance {
++    return [self isMainWindow];
++}
++
++- (void) _enableScreenUpdatesIfNeeded {
++    if (NS_EXTRA(NSWindow, self)->_flushDisabled > 0) {
++        [self enableFlushWindow];
++        [self flushWindowIfNeeded];
++    }
++}
++
++- (BOOL) _wrapsCarbonWindow {
++    return NO;
++}
++
++static char oldFirstResponderBeforeBecomingKey;
++
++- (id) _oldFirstResponderBeforeBecoming {
++    return objc_getAssociatedObject(self, &oldFirstResponderBeforeBecomingKey);
++}
++
+ - (void) setExcludedFromWindowsMenu: (BOOL) value {
+     NS_EXTRA(NSWindow, self)->_excludedFromWindowsMenu = value;
+ }
+@@ -2938,7 +2976,14 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
+     NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
+ 
+     [self _setCurrentFirstResponder: target];
+-    BOOL became = [target becomeFirstResponder];
++    id savedOldFR = objc_getAssociatedObject(self, &oldFirstResponderBeforeBecomingKey);
++    objc_setAssociatedObject(self, &oldFirstResponderBeforeBecomingKey, previous, OBJC_ASSOCIATION_ASSIGN);
++    BOOL became = NO;
++    @try {
++        became = [target becomeFirstResponder];
++    } @finally {
++        objc_setAssociatedObject(self, &oldFirstResponderBeforeBecomingKey, savedOldFR, OBJC_ASSOCIATION_ASSIGN);
++    }
+     if (!became) {
+         [self _setCurrentFirstResponder: self];
+     }

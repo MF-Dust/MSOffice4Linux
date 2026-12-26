@@ -1,0 +1,191 @@
+From 606d454e4a8af725d73d815d399d09e73bad497b Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:54 +0800
+Subject: [PATCH 04/11] CoreMedia: add CMTextMarkup constants required by
+ PowerPoint
+
+---
+ src/frameworks/CoreMedia/CMakeLists.txt       |  1 +
+ .../include/CoreMedia/CMTextMarkup.h          | 75 +++++++++++++++++++
+ .../CoreMedia/include/CoreMedia/CoreMedia.h   |  1 +
+ src/frameworks/CoreMedia/src/CMTextMarkup.c   | 65 ++++++++++++++++
+ 4 files changed, 142 insertions(+)
+ create mode 100644 src/frameworks/CoreMedia/include/CoreMedia/CMTextMarkup.h
+ create mode 100644 src/frameworks/CoreMedia/src/CMTextMarkup.c
+
+diff --git a/src/frameworks/CoreMedia/CMakeLists.txt b/src/frameworks/CoreMedia/CMakeLists.txt
+index 6a6503511..406572b69 100644
+--- a/src/frameworks/CoreMedia/CMakeLists.txt
++++ b/src/frameworks/CoreMedia/CMakeLists.txt
+@@ -28,6 +28,7 @@ add_framework(CoreMedia
+         src/CMTimebase.c
+         src/CMSimpleQueue.c
+         src/CMMemoryPool.c
++        src/CMTextMarkup.c
+ 
+     DEPENDENCIES
+         system
+diff --git a/src/frameworks/CoreMedia/include/CoreMedia/CMTextMarkup.h b/src/frameworks/CoreMedia/include/CoreMedia/CMTextMarkup.h
+new file mode 100644
+index 000000000..86f3c324d
+--- /dev/null
++++ b/src/frameworks/CoreMedia/include/CoreMedia/CMTextMarkup.h
+@@ -0,0 +1,75 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#ifndef CMTEXTMARKUP_H
++#define CMTEXTMARKUP_H
++
++#include <CoreMedia/CMBase.h>
++#include <CoreFoundation/CoreFoundation.h>
++
++#if defined(__cplusplus)
++extern "C" {
++#endif
++
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_ForegroundColorARGB;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_BackgroundColorARGB;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_CharacterBackgroundColorARGB;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_BoldStyle;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_ItalicStyle;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_UnderlineStyle;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_FontFamilyName;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_GenericFontFamilyName;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_BaseFontSizePercentageRelativeToVideoHeight;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_RelativeFontSize;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_VerticalLayout;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_Alignment;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_TextPositionPercentageRelativeToWritingDirection;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_WritingDirectionSizePercentage;
++CM_EXPORT const CFStringRef kCMTextMarkupAttribute_CharacterEdgeStyle;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_Default;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_Serif;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_SansSerif;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_Monospace;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_ProportionalSerif;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_ProportionalSansSerif;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_MonospaceSerif;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_MonospaceSansSerif;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_Casual;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_Cursive;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_Fantasy;
++CM_EXPORT const CFStringRef kCMTextMarkupGenericFontName_SmallCapital;
++CM_EXPORT const CFStringRef kCMTextVerticalLayout_LeftToRight;
++CM_EXPORT const CFStringRef kCMTextVerticalLayout_RightToLeft;
++CM_EXPORT const CFStringRef kCMTextMarkupAlignmentType_Start;
++CM_EXPORT const CFStringRef kCMTextMarkupAlignmentType_Middle;
++CM_EXPORT const CFStringRef kCMTextMarkupAlignmentType_End;
++CM_EXPORT const CFStringRef kCMTextMarkupAlignmentType_Left;
++CM_EXPORT const CFStringRef kCMTextMarkupAlignmentType_Right;
++CM_EXPORT const CFStringRef kCMTextMarkupCharacterEdgeStyle_None;
++CM_EXPORT const CFStringRef kCMTextMarkupCharacterEdgeStyle_Raised;
++CM_EXPORT const CFStringRef kCMTextMarkupCharacterEdgeStyle_Depressed;
++CM_EXPORT const CFStringRef kCMTextMarkupCharacterEdgeStyle_Uniform;
++CM_EXPORT const CFStringRef kCMTextMarkupCharacterEdgeStyle_DropShadow;
++
++#if defined(__cplusplus)
++}
++#endif
++
++#endif /* CMTEXTMARKUP_H */
+diff --git a/src/frameworks/CoreMedia/include/CoreMedia/CoreMedia.h b/src/frameworks/CoreMedia/include/CoreMedia/CoreMedia.h
+index 543c1d823..fae452529 100644
+--- a/src/frameworks/CoreMedia/include/CoreMedia/CoreMedia.h
++++ b/src/frameworks/CoreMedia/include/CoreMedia/CoreMedia.h
+@@ -33,6 +33,7 @@
+ #include <CoreMedia/CMSync.h>
+ #include <CoreMedia/CMAttachment.h>
+ #include <CoreMedia/CMMemoryPool.h>
++#include <CoreMedia/CMTextMarkup.h>
+ 
+ void* AudioToolbox_AudioConverterDispose(void);
+ void* AudioToolbox_AudioConverterGetProperty(void);
+diff --git a/src/frameworks/CoreMedia/src/CMTextMarkup.c b/src/frameworks/CoreMedia/src/CMTextMarkup.c
+new file mode 100644
+index 000000000..f62158d2d
+--- /dev/null
++++ b/src/frameworks/CoreMedia/src/CMTextMarkup.c
+@@ -0,0 +1,65 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#include <CoreMedia/CMTextMarkup.h>
++
++// Values for the CoreMedia text markup constants. These strings match the
++// public CoreMedia text-markup keys as implemented by the WinObjC CoreMedia
++// compatibility layer (MIT) and their internal naming scheme; the public
++// declarations and value types come from the MacOSX SDK's CMTextMarkup.h.
++const CFStringRef kCMTextMarkupAttribute_ForegroundColorARGB = CFSTR("CMForegroundColorARGB");
++const CFStringRef kCMTextMarkupAttribute_BackgroundColorARGB = CFSTR("CMBackgroundColorARGB");
++const CFStringRef kCMTextMarkupAttribute_CharacterBackgroundColorARGB = CFSTR("CMCharacterBackgroundColorARGB");
++const CFStringRef kCMTextMarkupAttribute_BoldStyle = CFSTR("CMBoldStyle");
++const CFStringRef kCMTextMarkupAttribute_ItalicStyle = CFSTR("CMItalicStyle");
++const CFStringRef kCMTextMarkupAttribute_UnderlineStyle = CFSTR("CMUnderlineStyle");
++const CFStringRef kCMTextMarkupAttribute_FontFamilyName = CFSTR("CMFontFamilyName");
++const CFStringRef kCMTextMarkupAttribute_GenericFontFamilyName = CFSTR("CMGenericFontFamilyName");
++const CFStringRef kCMTextMarkupAttribute_BaseFontSizePercentageRelativeToVideoHeight = CFSTR("CMBaseFontSizePercentage");
++const CFStringRef kCMTextMarkupAttribute_RelativeFontSize = CFSTR("CMRelativeFontSize");
++const CFStringRef kCMTextMarkupAttribute_VerticalLayout = CFSTR("CMVerticalLayout");
++const CFStringRef kCMTextMarkupAttribute_Alignment = CFSTR("CMWritingDirectionAlignment");
++const CFStringRef kCMTextMarkupAttribute_TextPositionPercentageRelativeToWritingDirection = CFSTR("CMWritingDirectionTextPositionPercentage");
++const CFStringRef kCMTextMarkupAttribute_OrthogonalLinePositionPercentageRelativeToWritingDirection = CFSTR("CMWritingDirectionOrthogonalLinePositionPercentage");
++const CFStringRef kCMTextMarkupAttribute_WritingDirectionSizePercentage = CFSTR("CMWritingDirectionSizePercentage");
++const CFStringRef kCMTextMarkupAttribute_CharacterEdgeStyle = CFSTR("CMCharacterEdgeStyle");
++const CFStringRef kCMTextMarkupGenericFontName_Default = CFSTR("CMGenericFontName_Default");
++const CFStringRef kCMTextMarkupGenericFontName_Serif = CFSTR("CMGenericFontName_Serif");
++const CFStringRef kCMTextMarkupGenericFontName_SansSerif = CFSTR("CMGenericFontName_SansSerif");
++const CFStringRef kCMTextMarkupGenericFontName_Monospace = CFSTR("CMGenericFontName_Monospace");
++const CFStringRef kCMTextMarkupGenericFontName_ProportionalSerif = CFSTR("CMGenericFontName_ProportionalSerif");
++const CFStringRef kCMTextMarkupGenericFontName_ProportionalSansSerif = CFSTR("CMGenericFontName_ProportionalSansSerif");
++const CFStringRef kCMTextMarkupGenericFontName_MonospaceSerif = CFSTR("CMGenericFontName_MonospaceSerif");
++const CFStringRef kCMTextMarkupGenericFontName_MonospaceSansSerif = CFSTR("CMGenericFontName_MonospaceSansSerif");
++const CFStringRef kCMTextMarkupGenericFontName_Casual = CFSTR("CMGenericFontName_Casual");
++const CFStringRef kCMTextMarkupGenericFontName_Cursive = CFSTR("CMGenericFontName_Cursive");
++const CFStringRef kCMTextMarkupGenericFontName_Fantasy = CFSTR("CMGenericFontName_Fantasy");
++const CFStringRef kCMTextMarkupGenericFontName_SmallCapital = CFSTR("CMGenericFontName_SmallCapital");
++const CFStringRef kCMTextVerticalLayout_LeftToRight = CFSTR("CMVerticalLayout_LeftToRight");
++const CFStringRef kCMTextVerticalLayout_RightToLeft = CFSTR("CMVerticalLayout_RightToLeft");
++const CFStringRef kCMTextMarkupAlignmentType_Start = CFSTR("CMWDA_start");
++const CFStringRef kCMTextMarkupAlignmentType_Middle = CFSTR("CMWDA_middle");
++const CFStringRef kCMTextMarkupAlignmentType_End = CFSTR("CMWDA_end");
++const CFStringRef kCMTextMarkupAlignmentType_Left = CFSTR("CMWDA_left");
++const CFStringRef kCMTextMarkupAlignmentType_Right = CFSTR("CMWDA_right");
++const CFStringRef kCMTextMarkupCharacterEdgeStyle_None = CFSTR("CMCharacterEdgeStyle_None");
++const CFStringRef kCMTextMarkupCharacterEdgeStyle_Raised = CFSTR("CMCharacterEdgeStyle_Raised");
++const CFStringRef kCMTextMarkupCharacterEdgeStyle_Depressed = CFSTR("CMCharacterEdgeStyle_Depressed");
++const CFStringRef kCMTextMarkupCharacterEdgeStyle_Uniform = CFSTR("CMCharacterEdgeStyle_Uniform");
++const CFStringRef kCMTextMarkupCharacterEdgeStyle_DropShadow = CFSTR("CMCharacterEdgeStyle_DropShadow");

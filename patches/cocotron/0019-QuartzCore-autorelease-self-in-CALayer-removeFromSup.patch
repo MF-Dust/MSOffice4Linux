@@ -1,0 +1,34 @@
+From 5458397933810b9bbe4b1f9eecd3b535d58c9805 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Fri, 25 Dec 2026 20:40:31 +0800
+Subject: [PATCH 19/43] QuartzCore: autorelease self in -[CALayer
+ removeFromSuperlayer] to match CoreAnimation
+
+---
+ QuartzCore/CALayer.m | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/QuartzCore/CALayer.m b/QuartzCore/CALayer.m
+index 4b4f4014f..663387f4f 100644
+--- a/QuartzCore/CALayer.m
++++ b/QuartzCore/CALayer.m
+@@ -2105,14 +2105,17 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
+ }
+ 
+ - (void) removeFromSuperlayer {
+-    // Keep self alive in case superlayer->_sublayers is its sole owner.
++    // Keep self alive across removal and until the enclosing autorelease pool
++    // drains: CoreAnimation callers (e.g. PowerPoint thumbnail teardown) remove
++    // a sole-owned layer from its superlayer and still message it immediately
++    // afterward before the run loop turn ends.
+     [self retain];
+     CALayer *superlayer = NS_EXTRA(CALayer, self)->_superlayer;
+     if (superlayer != nil)
+         [superlayer _removeSublayer: self];
+     NS_EXTRA(CALayer, self)->_superlayer = nil;
+     [self _setContext: nil];
+-    [self release];
++    [self autorelease];
+ }
+ 
+ // Darling renders model state directly without a separate render-server

@@ -1,0 +1,258 @@
+From 3734af868e50b2fc2a81d04a5f2fdfc7cbc1ddad Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:54 +0800
+Subject: [PATCH 03/11] AddressBook: add C API entry points and missing
+ property/label constants
+
+---
+ src/frameworks/AddressBook/CMakeLists.txt     |   1 +
+ .../include/AddressBook/ABAddressBookC.h      |  14 ++
+ .../include/AddressBook/ABGlobals.h           |  25 ++++
+ .../AddressBook/src/ABAddressBookC.m          | 132 ++++++++++++++++++
+ src/frameworks/AddressBook/src/ABGlobals.m    |  24 ++++
+ 5 files changed, 196 insertions(+)
+ create mode 100644 src/frameworks/AddressBook/src/ABAddressBookC.m
+
+diff --git a/src/frameworks/AddressBook/CMakeLists.txt b/src/frameworks/AddressBook/CMakeLists.txt
+index 16ea515c5..9aa32360a 100644
+--- a/src/frameworks/AddressBook/CMakeLists.txt
++++ b/src/frameworks/AddressBook/CMakeLists.txt
+@@ -65,6 +65,7 @@ add_framework(AddressBook
+         src/ABActionSocialProfileViewProfile.m
+         src/ABActionURLsOpenURL.m
+         src/ABAddressBook.m
++        src/ABAddressBookC.m
+         src/ABAddSuggestedValueTask.m
+         src/CNUISaveNonCuratedValueOntoContactCommand.m
+         src/ABAddressBookAPIAdapter.m
+diff --git a/src/frameworks/AddressBook/include/AddressBook/ABAddressBookC.h b/src/frameworks/AddressBook/include/AddressBook/ABAddressBookC.h
+index 9061bdda5..78685bf4e 100644
+--- a/src/frameworks/AddressBook/include/AddressBook/ABAddressBookC.h
++++ b/src/frameworks/AddressBook/include/AddressBook/ABAddressBookC.h
+@@ -29,9 +29,23 @@ extern "C" {
+ 
+ // The C API of the multi-value, toll-free bridged with ABMultiValue and ABMutableMultiValue. The Copy and Create functions (and the
+ // identifier answered through outIdentifier) return a +1 reference the caller releases.
++typedef void *ABRecordRef;
++typedef struct __ABPerson *ABPersonRef;
++typedef struct __ABGroup *ABGroupRef;
++typedef struct __ABAddressBookRef *ABAddressBookRef;
+ typedef const struct __ABMultiValue *ABMultiValueRef;
+ typedef struct __ABMultiValue *ABMutableMultiValueRef;
+ 
++extern ABAddressBookRef ABGetSharedAddressBook(void);
++extern ABPersonRef ABGetMe(ABAddressBookRef addressBook);
++extern CFArrayRef ABCopyArrayOfAllPeople(ABAddressBookRef addressBook);
++extern CFArrayRef ABCopyArrayOfAllGroups(ABAddressBookRef addressBook);
++extern ABRecordRef ABCopyRecordForUniqueId(ABAddressBookRef addressBook, CFStringRef uniqueId);
++extern CFTypeRef ABRecordCopyValue(ABRecordRef record, CFStringRef property);
++extern CFArrayRef ABGroupCopyArrayOfAllMembers(ABGroupRef group);
++extern CFArrayRef ABGroupCopyArrayOfAllSubgroups(ABGroupRef group);
++extern CFStringRef ABCreateFormattedAddressFromDictionary(ABAddressBookRef addressBook, CFDictionaryRef address);
++
+ extern ABMultiValueRef ABMultiValueCreate(void);
+ extern CFIndex ABMultiValueCount(ABMultiValueRef multiValue);
+ // NULL when the index is out of bounds.
+diff --git a/src/frameworks/AddressBook/include/AddressBook/ABGlobals.h b/src/frameworks/AddressBook/include/AddressBook/ABGlobals.h
+index 36e3d1ec1..8fb7a3198 100644
+--- a/src/frameworks/AddressBook/include/AddressBook/ABGlobals.h
++++ b/src/frameworks/AddressBook/include/AddressBook/ABGlobals.h
+@@ -47,3 +47,28 @@ extern NSString *const kABGroupNameProperty;
+ extern NSString *const kABDeletedRecords;
+ extern NSString *const kABInsertedRecords;
+ extern NSString *const kABUpdatedRecords;
++
++extern NSString *const kABNoteProperty;
++extern NSString *const kABHomePageLabel;
++extern NSString *const kABRelatedNamesProperty;
++extern NSString *const kABSpouseLabel;
++extern NSString *const kABAnniversaryLabel;
++
++extern NSString *const kABAddressStreetKey;
++extern NSString *const kABAddressCityKey;
++extern NSString *const kABAddressStateKey;
++extern NSString *const kABAddressZIPKey;
++extern NSString *const kABAddressCountryKey;
++extern NSString *const kABAddressHomeLabel;
++extern NSString *const kABAddressWorkLabel;
++
++extern NSString *const kABEmailHomeLabel;
++extern NSString *const kABEmailWorkLabel;
++
++extern NSString *const kABPhoneHomeLabel;
++extern NSString *const kABPhoneWorkLabel;
++extern NSString *const kABPhoneMobileLabel;
++extern NSString *const kABPhoneMainLabel;
++extern NSString *const kABPhoneHomeFAXLabel;
++extern NSString *const kABPhoneWorkFAXLabel;
++extern NSString *const kABPhonePagerLabel;
+diff --git a/src/frameworks/AddressBook/src/ABAddressBookC.m b/src/frameworks/AddressBook/src/ABAddressBookC.m
+new file mode 100644
+index 000000000..b4721194a
+--- /dev/null
++++ b/src/frameworks/AddressBook/src/ABAddressBookC.m
+@@ -0,0 +1,132 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <AddressBook/ABAddressBookC.h>
++#import <AddressBook/ABAddressBook.h>
++#import <AddressBook/ABGlobals.h>
++#import <AddressBook/ABPerson.h>
++#import <AddressBook/ABRecord.h>
++#import <Foundation/Foundation.h>
++
++static CFArrayRef copyArrayOrEmpty(NSArray *array)
++{
++    if (array == nil)
++        return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
++    CFArrayRef result = (CFArrayRef)[array copy];
++    return result != NULL ? result : CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
++}
++
++ABAddressBookRef ABGetSharedAddressBook(void)
++{
++    // There is only one address book; the Get function returns it without transferring ownership.
++    return (ABAddressBookRef)[ABAddressBook sharedAddressBook];
++}
++
++ABPersonRef ABGetMe(ABAddressBookRef addressBook)
++{
++    if (addressBook == NULL)
++        return NULL;
++    return (ABPersonRef)[(ABAddressBook *)addressBook me];
++}
++
++CFArrayRef ABCopyArrayOfAllPeople(ABAddressBookRef addressBook)
++{
++    if (addressBook == NULL)
++        return copyArrayOrEmpty(nil);
++    return copyArrayOrEmpty([(ABAddressBook *)addressBook people]);
++}
++
++CFArrayRef ABCopyArrayOfAllGroups(ABAddressBookRef addressBook)
++{
++    if (addressBook == NULL)
++        return copyArrayOrEmpty(nil);
++    return copyArrayOrEmpty([(ABAddressBook *)addressBook groups]);
++}
++
++ABRecordRef ABCopyRecordForUniqueId(ABAddressBookRef addressBook, CFStringRef uniqueId)
++{
++    if (addressBook == NULL || uniqueId == NULL)
++        return NULL;
++    id record = [(ABAddressBook *)addressBook recordForUniqueId:(NSString *)uniqueId];
++    return record != nil ? (ABRecordRef)[record retain] : NULL;
++}
++
++CFTypeRef ABRecordCopyValue(ABRecordRef record, CFStringRef property)
++{
++    if (record == NULL || property == NULL)
++        return NULL;
++    id value = [(ABRecord *)record valueForProperty:(NSString *)property];
++    return value != nil ? (CFTypeRef)[value retain] : NULL;
++}
++
++static CFArrayRef copyGroupArray(ABGroupRef group, SEL selector)
++{
++    if (group != NULL && [(id)group respondsToSelector:selector]) {
++        NSArray *array = [(id)group performSelector:selector];
++        return copyArrayOrEmpty(array);
++    }
++    return copyArrayOrEmpty(nil);
++}
++
++CFArrayRef ABGroupCopyArrayOfAllMembers(ABGroupRef group)
++{
++    return copyGroupArray(group, @selector(members));
++}
++
++CFArrayRef ABGroupCopyArrayOfAllSubgroups(ABGroupRef group)
++{
++    return copyGroupArray(group, @selector(subgroups));
++}
++
++static void appendAddressPart(CFMutableStringRef out, CFStringRef value, CFStringRef separator)
++{
++    if (value == NULL || CFStringGetLength(value) == 0)
++        return;
++    if (CFStringGetLength(out) > 0)
++        CFStringAppend(out, separator);
++    CFStringAppend(out, value);
++}
++
++CFStringRef ABCreateFormattedAddressFromDictionary(ABAddressBookRef addressBook, CFDictionaryRef address)
++{
++    (void)addressBook;
++    CFMutableStringRef out = CFStringCreateMutable(kCFAllocatorDefault, 0);
++    if (out == NULL)
++        return NULL;
++    if (address == NULL)
++        return (CFStringRef)out;
++
++    CFStringRef street = CFDictionaryGetValue(address, kABAddressStreetKey);
++    CFStringRef city = CFDictionaryGetValue(address, kABAddressCityKey);
++    CFStringRef state = CFDictionaryGetValue(address, kABAddressStateKey);
++    CFStringRef zip = CFDictionaryGetValue(address, kABAddressZIPKey);
++    CFStringRef country = CFDictionaryGetValue(address, kABAddressCountryKey);
++
++    appendAddressPart(out, street, CFSTR("\n"));
++    if (city || state || zip) {
++        CFMutableStringRef locality = CFStringCreateMutable(kCFAllocatorDefault, 0);
++        appendAddressPart(locality, city, CFSTR(" "));
++        appendAddressPart(locality, state, CFSTR(" "));
++        appendAddressPart(locality, zip, CFSTR(" "));
++        appendAddressPart(out, locality, CFSTR("\n"));
++        CFRelease(locality);
++    }
++    appendAddressPart(out, country, CFSTR("\n"));
++    return (CFStringRef)out;
++}
+diff --git a/src/frameworks/AddressBook/src/ABGlobals.m b/src/frameworks/AddressBook/src/ABGlobals.m
+index d4df2c3a6..154e91a9b 100644
+--- a/src/frameworks/AddressBook/src/ABGlobals.m
++++ b/src/frameworks/AddressBook/src/ABGlobals.m
+@@ -58,3 +58,27 @@ NSString *const kABUpdatedRecords=@"ABUpdatedRecords";
+ 
+ // This one is not exported by any header but is required by libraries
+ NSString *const kABRestoreFromBackup=@"ABRestoreFromBackup";
++
++// Property names and multi-value labels from the public AddressBook headers. The label values use
++// the AddressBook label format (_$!<Label>!$_); the values match the public AddressBook tables.
++NSString *const kABNoteProperty=@"Note";
++NSString *const kABHomePageLabel=@"_$!<HomePage>!$_";
++NSString *const kABRelatedNamesProperty=@"ABRelatedNames";
++NSString *const kABSpouseLabel=@"_$!<Spouse>!$_";
++NSString *const kABAnniversaryLabel=@"_$!<Anniversary>!$_";
++NSString *const kABAddressStreetKey=@"Street";
++NSString *const kABAddressCityKey=@"City";
++NSString *const kABAddressStateKey=@"State";
++NSString *const kABAddressZIPKey=@"ZIP";
++NSString *const kABAddressCountryKey=@"Country";
++NSString *const kABAddressHomeLabel=@"_$!<Home>!$_";
++NSString *const kABAddressWorkLabel=@"_$!<Work>!$_";
++NSString *const kABEmailHomeLabel=@"_$!<Home>!$_";
++NSString *const kABEmailWorkLabel=@"_$!<Work>!$_";
++NSString *const kABPhoneHomeLabel=@"_$!<Home>!$_";
++NSString *const kABPhoneWorkLabel=@"_$!<Work>!$_";
++NSString *const kABPhoneMobileLabel=@"_$!<Mobile>!$_";
++NSString *const kABPhoneMainLabel=@"_$!<Main>!$_";
++NSString *const kABPhoneHomeFAXLabel=@"_$!<HomeFAX>!$_";
++NSString *const kABPhoneWorkFAXLabel=@"_$!<WorkFAX>!$_";
++NSString *const kABPhonePagerLabel=@"_$!<Pager>!$_";

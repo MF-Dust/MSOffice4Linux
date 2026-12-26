@@ -1,0 +1,24 @@
+From 2765ac09847aa1f77cfcba07aefb92af59425011 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 07:27:08 +0800
+Subject: [PATCH 3/6] CFDateFormatter: reject NULL formatter, string or output
+ in GetAbsoluteTimeFromString
+
+---
+ CFDateFormatter.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/CFDateFormatter.c b/CFDateFormatter.c
+index 1fbe327..110e460 100644
+--- a/CFDateFormatter.c
++++ b/CFDateFormatter.c
+@@ -1681,6 +1681,9 @@ CFDateRef CFDateFormatterCreateDateFromString(CFAllocatorRef allocator, CFDateFo
+ }
+ 
+ Boolean CFDateFormatterGetAbsoluteTimeFromString(CFDateFormatterRef formatter, CFStringRef string, CFRange *rangep, CFAbsoluteTime *atp) {
++    if (formatter == NULL || string == NULL || atp == NULL) {
++        return false;
++    }
+     __CFGenericValidateType(formatter, CFDateFormatterGetTypeID());
+     __CFGenericValidateType(string, CFStringGetTypeID());
+     CFRange range = {0, 0};

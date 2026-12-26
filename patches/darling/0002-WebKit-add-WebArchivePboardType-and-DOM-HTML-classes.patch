@@ -1,0 +1,262 @@
+From 6136470c2d1dca8c613b0c7daecfc41ad5036c4c Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:54 +0800
+Subject: [PATCH 02/11] WebKit: add WebArchivePboardType and DOM HTML classes
+ required by Office
+
+---
+ src/frameworks/WebKit/CMakeLists.txt          |  3 +++
+ .../include/WebKit/DOMHTMLButtonElement.h     | 23 ++++++++++++++++
+ .../include/WebKit/DOMHTMLLabelElement.h      | 23 ++++++++++++++++
+ .../WebKit/include/WebKit/DOMText.h           | 23 ++++++++++++++++
+ .../WebKit/include/WebKit/WebArchive.h        |  3 +++
+ .../WebKit/src/DOMHTMLButtonElement.m         | 27 +++++++++++++++++++
+ .../WebKit/src/DOMHTMLLabelElement.m          | 27 +++++++++++++++++++
+ src/frameworks/WebKit/src/DOMText.m           | 27 +++++++++++++++++++
+ src/frameworks/WebKit/src/WebArchive.m        |  5 ++++
+ 9 files changed, 161 insertions(+)
+ create mode 100644 src/frameworks/WebKit/include/WebKit/DOMHTMLButtonElement.h
+ create mode 100644 src/frameworks/WebKit/include/WebKit/DOMHTMLLabelElement.h
+ create mode 100644 src/frameworks/WebKit/include/WebKit/DOMText.h
+ create mode 100644 src/frameworks/WebKit/src/DOMHTMLButtonElement.m
+ create mode 100644 src/frameworks/WebKit/src/DOMHTMLLabelElement.m
+ create mode 100644 src/frameworks/WebKit/src/DOMText.m
+
+diff --git a/src/frameworks/WebKit/CMakeLists.txt b/src/frameworks/WebKit/CMakeLists.txt
+index 14d5e8fba..34bc1f23d 100644
+--- a/src/frameworks/WebKit/CMakeLists.txt
++++ b/src/frameworks/WebKit/CMakeLists.txt
+@@ -69,7 +69,9 @@ add_framework(WebKit
+         src/DOMElement.m
+         src/DOMHTMLAnchorElement.m
+         src/DOMHTMLAreaElement.m
++        src/DOMHTMLButtonElement.m
+         src/DOMHTMLElement.m
++        src/DOMHTMLLabelElement.m
+         src/DOMHTMLHeadingElement.m
+         src/DOMHTMLImageElement.m
+         src/DOMHTMLInputElement.m
+@@ -81,6 +83,7 @@ add_framework(WebKit
+         src/DOMNode.m
+         src/DOMObject.m
+         src/DOMRange.m
++        src/DOMText.m
+         src/WebView.m
+         src/WebArchive.m
+         src/WebBackForwardList.m
+diff --git a/src/frameworks/WebKit/include/WebKit/DOMHTMLButtonElement.h b/src/frameworks/WebKit/include/WebKit/DOMHTMLButtonElement.h
+new file mode 100644
+index 000000000..018ee1a5c
+--- /dev/null
++++ b/src/frameworks/WebKit/include/WebKit/DOMHTMLButtonElement.h
+@@ -0,0 +1,23 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <WebKit/DOMHTMLElement.h>
++
++@interface DOMHTMLButtonElement : DOMHTMLElement
++@end
+diff --git a/src/frameworks/WebKit/include/WebKit/DOMHTMLLabelElement.h b/src/frameworks/WebKit/include/WebKit/DOMHTMLLabelElement.h
+new file mode 100644
+index 000000000..0bf620ff8
+--- /dev/null
++++ b/src/frameworks/WebKit/include/WebKit/DOMHTMLLabelElement.h
+@@ -0,0 +1,23 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <WebKit/DOMHTMLElement.h>
++
++@interface DOMHTMLLabelElement : DOMHTMLElement
++@end
+diff --git a/src/frameworks/WebKit/include/WebKit/DOMText.h b/src/frameworks/WebKit/include/WebKit/DOMText.h
+new file mode 100644
+index 000000000..ae36ef82c
+--- /dev/null
++++ b/src/frameworks/WebKit/include/WebKit/DOMText.h
+@@ -0,0 +1,23 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <WebKit/DOMCharacterData.h>
++
++@interface DOMText : DOMCharacterData
++@end
+diff --git a/src/frameworks/WebKit/include/WebKit/WebArchive.h b/src/frameworks/WebKit/include/WebKit/WebArchive.h
+index 340aa61de..ae4cc777e 100644
+--- a/src/frameworks/WebKit/include/WebKit/WebArchive.h
++++ b/src/frameworks/WebKit/include/WebKit/WebArchive.h
+@@ -18,6 +18,9 @@
+ */
+ 
+ #import <Foundation/NSObject.h>
++#import <Foundation/NSString.h>
++
++extern NSString *WebArchivePboardType;
+ 
+ @interface WebArchive : NSObject
+ @end
+diff --git a/src/frameworks/WebKit/src/DOMHTMLButtonElement.m b/src/frameworks/WebKit/src/DOMHTMLButtonElement.m
+new file mode 100644
+index 000000000..aebbadf23
+--- /dev/null
++++ b/src/frameworks/WebKit/src/DOMHTMLButtonElement.m
+@@ -0,0 +1,27 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <WebKit/DOMHTMLButtonElement.h>
++#import "WKStubForwarding.h"
++
++@implementation DOMHTMLButtonElement
++
++WK_FORWARD_UNIMPLEMENTED_SELECTORS
++
++@end
+diff --git a/src/frameworks/WebKit/src/DOMHTMLLabelElement.m b/src/frameworks/WebKit/src/DOMHTMLLabelElement.m
+new file mode 100644
+index 000000000..98cdb5991
+--- /dev/null
++++ b/src/frameworks/WebKit/src/DOMHTMLLabelElement.m
+@@ -0,0 +1,27 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <WebKit/DOMHTMLLabelElement.h>
++#import "WKStubForwarding.h"
++
++@implementation DOMHTMLLabelElement
++
++WK_FORWARD_UNIMPLEMENTED_SELECTORS
++
++@end
+diff --git a/src/frameworks/WebKit/src/DOMText.m b/src/frameworks/WebKit/src/DOMText.m
+new file mode 100644
+index 000000000..8d0d875b5
+--- /dev/null
++++ b/src/frameworks/WebKit/src/DOMText.m
+@@ -0,0 +1,27 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#import <WebKit/DOMText.h>
++#import "WKStubForwarding.h"
++
++@implementation DOMText
++
++WK_FORWARD_UNIMPLEMENTED_SELECTORS
++
++@end
+diff --git a/src/frameworks/WebKit/src/WebArchive.m b/src/frameworks/WebKit/src/WebArchive.m
+index 6107c9b99..6a8c5722a 100644
+--- a/src/frameworks/WebKit/src/WebArchive.m
++++ b/src/frameworks/WebKit/src/WebArchive.m
+@@ -20,6 +20,11 @@
+ #import <WebKit/WebArchive.h>
+ #import "WKStubForwarding.h"
+ 
++// Public WebKitLegacy pasteboard type constant (value and type from
++// Source/WebKitLegacy/mac/WebView/WebArchive.mm and WebArchive.h in the
++// WebKit source tree).
++NSString *WebArchivePboardType = @"Apple Web Archive pasteboard type";
++
+ @implementation WebArchive
+ 
+ WK_FORWARD_UNIMPLEMENTED_SELECTORS

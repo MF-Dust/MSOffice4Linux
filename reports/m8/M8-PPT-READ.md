@@ -24,7 +24,7 @@
      ```
    - 随后触发：
      ```text
-     NSALERT setMessageText: Sorry, PowerPoint can't read /Volumes/SystemRoot/home/mf/MSOffice4Linux/samples/m5/sample.pptx.
+     NSALERT setMessageText: Sorry, PowerPoint can't read /Volumes/SystemRoot/<REPO_ROOT>/samples/m5/sample.pptx.
        nsal[2] AppKit+0x676f8 +[NSAlert alertWithError:]+0xd8
        nsal[3] AppKit+0x2c4c1 -[NSResponder presentError:]+0x211
        nsal[4] mso99+0x2bbbd4 DocsUITerminate+0x504d

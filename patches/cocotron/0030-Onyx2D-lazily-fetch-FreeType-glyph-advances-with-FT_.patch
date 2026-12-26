@@ -1,0 +1,154 @@
+From 0fe58251137e0c1718a98a94e60f935336a87121 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 11:58:49 +0800
+Subject: [PATCH 30/43] Onyx2D: lazily fetch FreeType glyph advances with
+ FT_LOAD_ADVANCE_ONLY and use 64KiB sequential read buffer
+
+---
+ Onyx2D/O2DataProvider.m  |  2 +-
+ Onyx2D/O2Font.m          | 17 +++++++---
+ Onyx2D/O2Font_freetype.m | 69 +++++++++++++++++++++++++++++++++-------
+ 3 files changed, 70 insertions(+), 18 deletions(-)
+
+diff --git a/Onyx2D/O2DataProvider.m b/Onyx2D/O2DataProvider.m
+index 4d2656384..49c930b19 100644
+--- a/Onyx2D/O2DataProvider.m
++++ b/Onyx2D/O2DataProvider.m
+@@ -119,7 +119,7 @@ O2DataProviderRef O2DataProviderCreateSequential(void *info, const O2DataProvide
+     if (_sequentialCallbacks.rewind != NULL)
+         _sequentialCallbacks.rewind(_sequentialInfo);
+     NSMutableData *content = [[NSMutableData alloc] init];
+-    unsigned char buffer[8192];
++    unsigned char buffer[65536];
+     for (;;) {
+         size_t count = _sequentialCallbacks.getBytes(_sequentialInfo, buffer, sizeof(buffer));
+         if (count == 0)
+diff --git a/Onyx2D/O2Font.m b/Onyx2D/O2Font.m
+index 38f9e63e3..806e964cb 100644
+--- a/Onyx2D/O2Font.m
++++ b/Onyx2D/O2Font.m
+@@ -519,15 +519,14 @@ size_t O2FontGetNumberOfGlyphs(O2FontRef self) {
+     return self->_numberOfGlyphs;
+ }
+ 
+-BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
+-                            int *advances)
++- (BOOL) getGlyphAdvances: (const O2Glyph *) glyphs
++                    count: (size_t) count
++                 advances: (int *) advances
+ {
+-    size_t i;
+-
+     if (self->_advances == NULL)
+         [self fetchAdvances];
+ 
+-    for (i = 0; i < count; i++) {
++    for (size_t i = 0; i < count; i++) {
+         O2Glyph glyph = glyphs[i];
+ 
+         if (glyph < self->_numberOfGlyphs)
+@@ -540,6 +539,14 @@ BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
+     return YES;
+ }
+ 
++BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
++                            int *advances)
++{
++    if (self == NULL || count == 0)
++        return YES;
++    return [self getGlyphAdvances: glyphs count: count advances: advances];
++}
++
+ BOOL O2FontGetGlyphVerticalAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
+                                     int *advances)
+ {
+diff --git a/Onyx2D/O2Font_freetype.m b/Onyx2D/O2Font_freetype.m
+index 3a7c28c59..726067d4a 100644
+--- a/Onyx2D/O2Font_freetype.m
++++ b/Onyx2D/O2Font_freetype.m
+@@ -1,4 +1,5 @@
+ #import <Onyx2D/O2Font_freetype.h>
++#import <objc/objc-sync.h>
+ #ifdef FREETYPE_PRESENT
+ #import <Onyx2D/O2Encoding.h>
+ 
+@@ -1836,23 +1837,67 @@ FT_Face O2FontFreeTypeFace(O2Font_freetype *self) {
+     return self->_face;
+ }
+ 
+-- (void) fetchAdvances {
++static const NSInteger kO2UnknownAdvance = NSIntegerMin;
++
++- (NSInteger *) _ensureAdvanceCache {
++    NSInteger *cache = __atomic_load_n(&_advances, __ATOMIC_ACQUIRE);
++    if (cache != NULL)
++        return cache;
+     @synchronized(self) {
+-        _advances = NSZoneMalloc(NULL, sizeof(NSInteger) * _numberOfGlyphs);
+-
+-        // Design-unit advances: unscaled and unhinted, so that scaling them to
+-        // any point size gives the exact fractional advance.
+-        for (O2Glyph glyph = 0; glyph < _numberOfGlyphs; glyph++) {
+-            if (FT_Load_Glyph(_face, glyph,
+-                              FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+-                                      FT_LOAD_IGNORE_TRANSFORM) == 0)
+-                _advances[glyph] = _face->glyph->advance.x;
+-            else
+-                _advances[glyph] = 0;
++        if (_advances == NULL) {
++            NSInteger count = _numberOfGlyphs > 0 ? _numberOfGlyphs : 0;
++            NSInteger *fresh = NSZoneMalloc(NULL, sizeof(NSInteger) * (size_t)(count > 0 ? count : 1));
++            for (NSInteger i = 0; i < count; i++)
++                fresh[i] = kO2UnknownAdvance;
++            __atomic_store_n(&_advances, fresh, __ATOMIC_RELEASE);
+         }
++        return _advances;
+     }
+ }
+ 
++- (void) fetchAdvances {
++    [self _ensureAdvanceCache];
++}
++
++- (BOOL) getGlyphAdvances: (const O2Glyph *) glyphs
++                    count: (size_t) count
++                 advances: (int *) advances
++{
++    NSInteger *cache = [self _ensureAdvanceCache];
++    BOOL locked = NO;
++
++    for (size_t i = 0; i < count; i++) {
++        O2Glyph glyph = glyphs[i];
++        if (glyph >= _numberOfGlyphs) {
++            NSLog(@"unknown glyph %d", glyph);
++            advances[i] = 0;
++            continue;
++        }
++        NSInteger adv = __atomic_load_n(&cache[glyph], __ATOMIC_RELAXED);
++        if (adv == kO2UnknownAdvance) {
++            if (!locked) {
++                objc_sync_enter(self);
++                locked = YES;
++            }
++            adv = __atomic_load_n(&cache[glyph], __ATOMIC_RELAXED);
++            if (adv == kO2UnknownAdvance) {
++                if (FT_Load_Glyph(_face, glyph,
++                                  FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
++                                          FT_LOAD_IGNORE_TRANSFORM |
++                                          FT_LOAD_ADVANCE_ONLY) == 0)
++                    adv = _face->glyph->advance.x;
++                else
++                    adv = 0;
++                __atomic_store_n(&cache[glyph], adv, __ATOMIC_RELAXED);
++            }
++        }
++        advances[i] = (int)adv;
++    }
++    if (locked)
++        objc_sync_exit(self);
++    return YES;
++}
++
+ - (int) verticalAdvanceForGlyph: (O2Glyph) glyph {
+     @synchronized(self) {
+         // With FT_LOAD_VERTICAL_LAYOUT the vertical advance is in advance.y; FreeType

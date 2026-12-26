@@ -1,0 +1,49 @@
+From 3812d55b45fc3026e051278bb4b118bf7cabc15e Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:54 +0800
+Subject: [PATCH 05/11] AVFoundation: add subtitle/closed-caption media types
+ and characteristics
+
+---
+ src/frameworks/AVFoundation/constants.m                     | 6 ++++++
+ .../AVFoundation/include/AVFoundation/AVMediaFormat.h       | 4 ++++
+ 2 files changed, 10 insertions(+)
+
+diff --git a/src/frameworks/AVFoundation/constants.m b/src/frameworks/AVFoundation/constants.m
+index 27daf3f08..9be17d1f6 100644
+--- a/src/frameworks/AVFoundation/constants.m
++++ b/src/frameworks/AVFoundation/constants.m
+@@ -188,9 +188,15 @@ const AVMediaType AVMediaTypeMuxed = @"muxx";
+ const AVMediaType AVMediaTypeVideo = @"vide";
+ const AVMediaType AVMediaTypeTimecode = @"tmcd";
+ const AVMediaType AVMediaTypeMetadata = @"meta";
++// Four-character media types; verified by WebKit's AVFoundationSoftLinkTest.mm on macOS.
++const AVMediaType AVMediaTypeClosedCaption = @"clcp";
++const AVMediaType AVMediaTypeSubtitle = @"sbtl";
+ 
+ NSString *const AVMediaCharacteristicVisual = @"AVMediaCharacteristicVisual";
+ NSString *const AVMediaCharacteristicAudible = @"AVMediaCharacteristicAudible";
++NSString *const AVMediaCharacteristicLegible = @"AVMediaCharacteristicLegible";
++// Public value documented in AVMediaFormat.h and verified by WebKit's AVFoundationSoftLinkTest.mm.
++NSString *const AVMediaCharacteristicContainsOnlyForcedSubtitles = @"public.subtitles.forced-only";
+ 
+ // The documentation gives no string value for this key space. macOS 26.7.3 and 10.14.4 report the
+ // four-character code "comn", like the sibling key spaces (black-box observation; the symbol name is
+diff --git a/src/frameworks/AVFoundation/include/AVFoundation/AVMediaFormat.h b/src/frameworks/AVFoundation/include/AVFoundation/AVMediaFormat.h
+index bb87ddf0c..e64400f49 100644
+--- a/src/frameworks/AVFoundation/include/AVFoundation/AVMediaFormat.h
++++ b/src/frameworks/AVFoundation/include/AVFoundation/AVMediaFormat.h
+@@ -27,9 +27,13 @@ extern const AVMediaType AVMediaTypeMuxed;
+ extern const AVMediaType AVMediaTypeVideo;
+ extern const AVMediaType AVMediaTypeTimecode;
+ extern const AVMediaType AVMediaTypeMetadata;
++extern const AVMediaType AVMediaTypeClosedCaption;
++extern const AVMediaType AVMediaTypeSubtitle;
+ 
+ extern NSString *const AVMediaCharacteristicVisual;
+ extern NSString *const AVMediaCharacteristicAudible;
++extern NSString *const AVMediaCharacteristicLegible;
++extern NSString *const AVMediaCharacteristicContainsOnlyForcedSubtitles;
+ 
+ extern const AVFileType AVFileTypeMPEG4;
+ extern const AVFileType AVFileTypeQuickTimeMovie;

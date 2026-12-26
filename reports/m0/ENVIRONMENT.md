@@ -71,7 +71,7 @@
 | lld / ld64.lld | 23.1.7 | `/usr/bin/lld`, `/usr/bin/ld64.lld` | 可链接 Mach-O（M0 工具测试用） |
 | gcc / g++ | 16.2.1 | `/usr/bin/gcc` | |
 | cmake | 4.5.2 | `/usr/bin/cmake` | Darling CI 要求 ≥4.2 |
-| ninja | 1.13.1 | `/home/mf/.local/bin/ninja` | pacman 也安装了 1.13.2 |
+| ninja | 1.13.1 | `$HOME/.local/bin/ninja` | pacman 也安装了 1.13.2 |
 | make | 4.4.1 | `/usr/bin/make` | |
 | python3 | 3.14.10 | `/usr/bin/python3` | 构建时另建 `.venv` 安装 PyYAML 6.0.5 |
 | git | 2.56.1 | `/usr/bin/git` | |
@@ -112,7 +112,7 @@
 - `pacman -Qs darling` 无结果。
 - `/opt/darling`、`/usr/local/libexec/darling`、`/usr/libexec/darling`、`/usr/lib/darling`、`~/.darling`、`/usr/share/darling` 均不存在。
 - 环境变量 `DPREFIX` 未设置；无任何 FUSE/Darling 挂载；`binfmt_misc` 无注册项。
-- 结论：**系统上没有已安装的 Darling**。M0 从源码构建并安装到项目隔离目录 `/home/mf/MSOffice4Linux/opt/darling`（自定义 `CMAKE_INSTALL_PREFIX`，不触碰 `/opt/darling` 与系统目录），并使用独立 prefix `/home/mf/MSOffice4Linux/dprefix-m0`。
+- 结论：**系统上没有已安装的 Darling**。M0 从源码构建并安装到项目隔离目录 `<REPO_ROOT>/opt/darling`（自定义 `CMAKE_INSTALL_PREFIX`，不触碰 `/opt/darling` 与系统目录），并使用独立 prefix `<REPO_ROOT>/dprefix-m0`。
 
 ## 8. 隔离措施与未修改项
 

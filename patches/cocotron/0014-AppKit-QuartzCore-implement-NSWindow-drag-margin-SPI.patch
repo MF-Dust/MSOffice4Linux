@@ -1,0 +1,52 @@
+From 08e0ed562158d9e2ecae060120c6828fae25cdc0 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 14:20:49 +0800
+Subject: [PATCH 14/43] AppKit/QuartzCore: implement NSWindow drag margin SPI
+ and CALayer regionBeingDrawn
+
+---
+ AppKit/NSWindow.m    | 13 +++++++++++++
+ QuartzCore/CALayer.m |  6 ++++++
+ 2 files changed, 19 insertions(+)
+
+diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
+index 4abf2ae84..57a7039de 100644
+--- a/AppKit/NSWindow.m
++++ b/AppKit/NSWindow.m
+@@ -1923,6 +1923,19 @@ static char shouldPostEventNotificationsKey;
+                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+ }
+ 
++static char needsToResetDragMarginsKey;
++
++- (BOOL) _needsToResetDragMargins {
++    NSNumber *v = objc_getAssociatedObject(self, &needsToResetDragMarginsKey);
++    return v != nil ? [v boolValue] : NO;
++}
++
++- (void) _setNeedsToResetDragMargins: (BOOL) flag {
++    objc_setAssociatedObject(self, &needsToResetDragMarginsKey,
++                             [NSNumber numberWithBool: flag],
++                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++}
++
+ - (BOOL) _hasKeyAppearance {
+     return [self isKeyWindow];
+ }
+diff --git a/QuartzCore/CALayer.m b/QuartzCore/CALayer.m
+index 1674824ff..4459726b2 100644
+--- a/QuartzCore/CALayer.m
++++ b/QuartzCore/CALayer.m
+@@ -2094,6 +2094,12 @@ static CFTimeInterval layerTimeFromAbsolute(CALayer *layer, CFTimeInterval time)
+         [NS_EXTRA(CALayer, self)->_delegate drawLayer: self inContext: context];
+ }
+ 
++// Darling renders full layers without sub-region CGSRegion tracking, so return
++// NULL to let callers (e.g. WebCore) fall back to clipBounds().
++- (void *) regionBeingDrawn {
++    return NULL;
++}
++
+ - (BOOL) needsDisplay {
+     return NS_EXTRA(CALayer, self)->_needsDisplay;
+ }

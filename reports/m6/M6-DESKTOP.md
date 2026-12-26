@@ -40,14 +40,14 @@ No host files, system packages, or Office binaries are modified.
 ## Verification Results
 
 ### 1. `--dry-run` checks (word / excel --slim / powerpoint)
-- `word --dry-run -- samples/m5/sample.docx`: resolved `RUNTIME=opt/darling-m2`, `PREFIX=dprefix-m6`, `DISPLAY=:0`, `XAUTHORITY=/run/user/1000/xauth_bJKidx`, `LANG=zh_CN.UTF-8`, `LC_CTYPE=zh_CN.UTF-8`, `XMODIFIERS=@im=fcitx`, mapped doc to `/Volumes/SystemRoot/home/mf/MSOffice4Linux/samples/m5/sample.docx`.
+- `word --dry-run -- samples/m5/sample.docx`: resolved `RUNTIME=opt/darling-m2`, `PREFIX=dprefix-m6`, `DISPLAY=:0`, `XAUTHORITY=/run/user/1000/xauth_<session>`, `LANG=zh_CN.UTF-8`, `LC_CTYPE=zh_CN.UTF-8`, `XMODIFIERS=@im=fcitx`, mapped doc to `/Volumes/SystemRoot/<REPO_ROOT>/samples/m5/sample.docx`.
 - `excel --slim --dry-run`: resolved `RUNTIME=opt/darling-slim`.
 - `powerpoint --im fcitx --dry-run`: resolved `XMODIFIERS=@im=fcitx`.
 
 ### 2. Non-destructive launch + `--kill` check (`Xvfb :98`)
 - Launched Word via `DISPLAY=:98 XMODIFIERS=@im=none tools/run_office_desktop.sh word --prefix dprefix-m6 -- samples/m5/sample.docx` (`logs/m6/desktop-script-word.txt`).
 - Word mapped window `0x200004` (`800×600`).
-- `tools/run_office_desktop.sh word --prefix dprefix-m6 --kill` stopped Word cleanly (`Stopped Microsoft Word in /home/mf/MSOffice4Linux/dprefix-m6`).
+- `tools/run_office_desktop.sh word --prefix dprefix-m6 --kill` stopped Word cleanly (`Stopped Microsoft Word in <REPO_ROOT>/dprefix-m6`).
 
 ### 3. Live KDE Plasma Desktop Notes (`DISPLAY=:0`, Wayland + XWayland + Fcitx5)
 - Earlier M5→M6 transition live desktop testing confirmed Word opens both `sample [Compatibility Mode]` (`800×600`) and `Word 2016 for Mac` (`580×695`) on KDE Plasma `DISPLAY=:0` with Fcitx5 XIM connected (`XOpenIM` succeeded, `XLocaleOfIM=zh_CN.UTF-8`).

@@ -1,0 +1,286 @@
+From 16eb80888e8b3b0bd7380fab28c9021e098861c6 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 08:35:44 +0800
+Subject: [PATCH 24/43] Fix cell tracking local coordinates and offscreen
+ shadow surface alpha
+
+---
+ AppKit/NSButtonCell.m                       | 12 ++++-----
+ AppKit/NSCell.m                             | 26 +++++++++-----------
+ AppKit/NSDatePickerCell.m                   |  3 +--
+ AppKit/NSSegmentedControl/NSSegmentedCell.m |  8 ++----
+ AppKit/NSSliderCell.m                       | 12 ++++-----
+ Onyx2D/O2Context_builtin.m                  | 27 +++++++++++++++------
+ 6 files changed, 46 insertions(+), 42 deletions(-)
+
+diff --git a/AppKit/NSButtonCell.m b/AppKit/NSButtonCell.m
+index a2c524073..30e08a335 100644
+--- a/AppKit/NSButtonCell.m
++++ b/AppKit/NSButtonCell.m
+@@ -2280,7 +2280,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
+     [[self retain] autorelease];
+     [[view retain] autorelease];
+ 
+-    NSPoint lastPoint = [event locationInWindow];
++    NSPoint lastPoint = [view convertPoint: [event locationInWindow] fromView: nil];
+     if (![self startTrackingAt: lastPoint inView: view])
+         return NO;
+ 
+@@ -2299,16 +2299,16 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
+ 
+         if ([event type] == NSLeftMouseUp) {
+             [self stopTracking: lastPoint
+-                            at: currentWindowPoint
++                            at: currentPoint
+                         inView: view
+                      mouseIsUp: YES];
+             result = isWithinCellFrame;
+             break;
+         }
+ 
+-        if (![self continueTracking: lastPoint at: currentWindowPoint inView: view]) {
++        if (![self continueTracking: lastPoint at: currentPoint inView: view]) {
+             [self stopTracking: lastPoint
+-                            at: currentWindowPoint
++                            at: currentPoint
+                         inView: view
+                      mouseIsUp: NO];
+             result = NO;
+@@ -2320,12 +2320,12 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
+                                         to: [(NSControl *) view target]];
+ 
+         [[view window] flushWindow];
+-        lastPoint = currentWindowPoint;
++        lastPoint = currentPoint;
+         event = [[view window] nextEventMatchingMask: NSLeftMouseUpMask |
+                                                       NSLeftMouseDraggedMask];
+         if (event == nil) {
+             [self stopTracking: lastPoint
+-                            at: currentWindowPoint
++                            at: currentPoint
+                         inView: view
+                      mouseIsUp: NO];
+             result = NO;
+diff --git a/AppKit/NSCell.m b/AppKit/NSCell.m
+index 6205a11cb..00fd44d51 100644
+--- a/AppKit/NSCell.m
++++ b/AppKit/NSCell.m
+@@ -1296,26 +1296,23 @@ static BOOL bindingValueIsTrue(id value) {
+               ofView: (NSView *) view
+         untilMouseUp: (BOOL) untilMouseUp
+ {
+-    NSPoint lastPoint;
++    NSPoint lastPoint = [view convertPoint: [event locationInWindow]
++                                  fromView: nil];
+     BOOL result = NO;
+ 
+-    if (![self startTrackingAt: [event locationInWindow] inView: view])
++    if (![self startTrackingAt: lastPoint inView: view])
+         return NO;
+ 
+     do {
+-        NSPoint currentPoint;
+-        BOOL isWithinCellFrame;
+-
+-        lastPoint = [event locationInWindow];
+-        currentPoint = [view convertPoint: [event locationInWindow]
+-                                 fromView: nil];
+-        isWithinCellFrame =
++        NSPoint currentPoint = [view convertPoint: [event locationInWindow]
++                                         fromView: nil];
++        BOOL isWithinCellFrame =
+                 NSMouseInRect(currentPoint, frame, [view isFlipped]);
+ 
+         if (untilMouseUp) {
+             if ([event type] == NSLeftMouseUp) {
+                 [self stopTracking: lastPoint
+-                                at: [event locationInWindow]
++                                at: currentPoint
+                             inView: view
+                          mouseIsUp: YES];
+                 result = YES;
+@@ -1324,7 +1321,7 @@ static BOOL bindingValueIsTrue(id value) {
+         } else if (isWithinCellFrame) {
+             if ([event type] == NSLeftMouseUp) {
+                 [self stopTracking: lastPoint
+-                                at: [event locationInWindow]
++                                at: currentPoint
+                             inView: view
+                          mouseIsUp: YES];
+                 result = YES;
+@@ -1332,7 +1329,7 @@ static BOOL bindingValueIsTrue(id value) {
+             }
+         } else {
+             [self stopTracking: lastPoint
+-                            at: [event locationInWindow]
++                            at: currentPoint
+                         inView: view
+                      mouseIsUp: NO];
+             result = NO;
+@@ -1341,7 +1338,7 @@ static BOOL bindingValueIsTrue(id value) {
+ 
+         if (untilMouseUp || isWithinCellFrame) {
+             if (![self continueTracking: lastPoint
+-                                     at: [event locationInWindow]
++                                     at: currentPoint
+                                  inView: view])
+                 break;
+ 
+@@ -1351,11 +1348,12 @@ static BOOL bindingValueIsTrue(id value) {
+         }
+ 
+         [[view window] flushWindow];
++        lastPoint = currentPoint;
+ 
+         event = [[view window] nextEventMatchingMask: NSLeftMouseUpMask |
+                                                       NSLeftMouseDraggedMask];
+ 
+-    } while (YES);
++    } while (event != nil);
+ 
+     return result;
+ }
+diff --git a/AppKit/NSDatePickerCell.m b/AppKit/NSDatePickerCell.m
+index 476be7498..29b0c8bc2 100644
+--- a/AppKit/NSDatePickerCell.m
++++ b/AppKit/NSDatePickerCell.m
+@@ -560,7 +560,6 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
+ }
+ 
+ - (BOOL) startTrackingAt: (NSPoint) startPoint inView: (NSView *) view {
+-    startPoint = [view convertPoint: startPoint fromView: nil];
+     [self selectComponentUnderPoint: startPoint inView: view];
+     [self incrementStepperUnderPoint: startPoint inView: view];
+     return YES;
+@@ -570,7 +569,7 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
+                        at: (NSPoint) currentPoint
+                    inView: (NSView *) view
+ {
+-    currentPoint = [view convertPoint: currentPoint fromView: nil];
++    (void) lastPoint;
+     [self selectComponentUnderPoint: currentPoint inView: view];
+     return YES;
+ }
+diff --git a/AppKit/NSSegmentedControl/NSSegmentedCell.m b/AppKit/NSSegmentedControl/NSSegmentedCell.m
+index 0a6367e52..f21c952be 100644
+--- a/AppKit/NSSegmentedControl/NSSegmentedCell.m
++++ b/AppKit/NSSegmentedControl/NSSegmentedCell.m
+@@ -859,9 +859,7 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
+ 
+ - (BOOL) startTrackingAt: (NSPoint) startPoint inView: (NSView *) controlView {
+     // save the segment clicked on and its state
+-    _firstTrackingSegmentIndex =
+-            [self _segmentForPoint: [controlView convertPoint: startPoint
+-                                                     fromView: nil]];
++    _firstTrackingSegmentIndex = [self _segmentForPoint: startPoint];
+     setTrackingSegment(self, _firstTrackingSegmentIndex == NSNotFound ? -1 : _firstTrackingSegmentIndex);
+     NSSegmentItem *trackingItem =
+             [_segments objectAtIndex: _firstTrackingSegmentIndex];
+@@ -879,9 +877,7 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
+                        at: (NSPoint) currentPoint
+                    inView: (NSView *) controlView
+ {
+-    currentPoint = [controlView convertPoint: currentPoint fromView: nil];
+-    lastPoint = [controlView convertPoint: lastPoint fromView: nil];
+-
++    (void) lastPoint;
+     NSInteger segmentUnderPointer = [self _segmentForPoint: currentPoint];
+ 
+     setTrackingSegment(self, segmentUnderPointer == NSNotFound ? -1 : segmentUnderPointer);
+diff --git a/AppKit/NSSliderCell.m b/AppKit/NSSliderCell.m
+index ceb84dfe3..a1f08f939 100644
+--- a/AppKit/NSSliderCell.m
++++ b/AppKit/NSSliderCell.m
+@@ -717,7 +717,7 @@ typedef struct {
+ - (BOOL) startTrackingLinearSliderAt: (NSPoint) startPoint
+                               inView: (NSView *) controlView
+ {
+-    NSPoint localPoint = [controlView convertPoint: startPoint fromView: nil];
++    NSPoint localPoint = startPoint;
+ 
+     if (NSMouseInRect(localPoint,
+                       [self knobRectFlipped: [controlView isFlipped]],
+@@ -732,7 +732,7 @@ typedef struct {
+ - (BOOL) startTrackingCircularSliderAt: (NSPoint) startPoint
+                                 inView: (NSView *) controlView
+ {
+-    NSPoint localPoint = [controlView convertPoint: startPoint fromView: nil];
++    NSPoint localPoint = startPoint;
+ 
+     [self _setCircularDoubleValueFromPoint: localPoint
+                                    flipped: [controlView isFlipped]];
+@@ -757,8 +757,8 @@ typedef struct {
+                                           at: (NSPoint) currentPoint
+                                       inView: (NSView *) controlView
+ {
+-    NSPoint localPoint = [controlView convertPoint: currentPoint fromView: nil];
+-    [self _setLinearDoubleValueFromPoint: localPoint];
++    (void) lastPoint;
++    [self _setLinearDoubleValueFromPoint: currentPoint];
+     [controlView setNeedsDisplayInRect: _lastRect];
+ 
+     return YES;
+@@ -768,8 +768,8 @@ typedef struct {
+                                             at: (NSPoint) currentPoint
+                                         inView: (NSView *) controlView
+ {
+-    NSPoint localPoint = [controlView convertPoint: currentPoint fromView: nil];
+-    [self _setCircularDoubleValueFromPoint: localPoint
++    (void) lastPoint;
++    [self _setCircularDoubleValueFromPoint: currentPoint
+                                    flipped: [controlView isFlipped]];
+     [controlView setNeedsDisplayInRect: _lastRect];
+     return YES;
+diff --git a/Onyx2D/O2Context_builtin.m b/Onyx2D/O2Context_builtin.m
+index d8dea9ea6..33a87f270 100644
+--- a/Onyx2D/O2Context_builtin.m
++++ b/Onyx2D/O2Context_builtin.m
+@@ -164,7 +164,22 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
+     O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), flip);
+ }
+ 
++static O2BitmapInfo alphaCapableBitmapInfo(O2BitmapInfo bitmapInfo) {
++    O2BitmapInfo alphaInfo = bitmapInfo & kO2BitmapAlphaInfoMask;
++
++    if (alphaInfo == kO2ImageAlphaNoneSkipFirst || alphaInfo == kO2ImageAlphaNone)
++        return (bitmapInfo & ~kO2BitmapAlphaInfoMask) |
++               kO2ImageAlphaPremultipliedFirst;
++    if (alphaInfo == kO2ImageAlphaNoneSkipLast)
++        return (bitmapInfo & ~kO2BitmapAlphaInfoMask) |
++               kO2ImageAlphaPremultipliedLast;
++    return bitmapInfo;
++}
++
+ - (O2Surface *) createSurfaceWithWidth: (size_t) width height: (size_t) height {
++    // Offscreen helper surfaces (transparency-layer shadows, pattern tiles)
++    // are composited back onto the context and must preserve alpha even when
++    // the destination window surface does not.
+     return [[[self surfaceClass] alloc]
+                initWithBytes: NULL
+                        width: width
+@@ -172,7 +187,8 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
+             bitsPerComponent: O2ImageGetBitsPerComponent(_surface)
+                  bytesPerRow: 0
+                   colorSpace: O2ImageGetColorSpace(_surface)
+-                  bitmapInfo: O2ImageGetBitmapInfo(_surface)];
++                  bitmapInfo: alphaCapableBitmapInfo(
++                                      O2ImageGetBitmapInfo(_surface))];
+ }
+ 
+ - (O2Size) size {
+@@ -184,13 +200,8 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
+ {
+     // A layer (a transparency layer, a CGLayer) holds content that is composited onto the context
+     // afterwards, so it needs an alpha channel even where the context's own surface has none.
+-    O2BitmapInfo bitmapInfo = O2ImageGetBitmapInfo(_surface);
+-    O2BitmapInfo alphaInfo = bitmapInfo & kO2BitmapAlphaInfoMask;
+-
+-    if (alphaInfo == kO2ImageAlphaNoneSkipFirst || alphaInfo == kO2ImageAlphaNone)
+-        bitmapInfo = (bitmapInfo & ~kO2BitmapAlphaInfoMask) | kO2ImageAlphaPremultipliedFirst;
+-    else if (alphaInfo == kO2ImageAlphaNoneSkipLast)
+-        bitmapInfo = (bitmapInfo & ~kO2BitmapAlphaInfoMask) | kO2ImageAlphaPremultipliedLast;
++    O2BitmapInfo bitmapInfo =
++            alphaCapableBitmapInfo(O2ImageGetBitmapInfo(_surface));
+ 
+     O2Surface *surface = [[[self surfaceClass] alloc] initWithBytes: NULL
+                                                               width: ceil(size.width)

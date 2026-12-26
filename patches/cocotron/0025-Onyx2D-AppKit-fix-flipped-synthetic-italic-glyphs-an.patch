@@ -1,0 +1,165 @@
+From 45d23e34e804c44aa7918c861582d453228f5b48 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 08:51:40 +0800
+Subject: [PATCH 25/43] Onyx2D/AppKit: fix flipped synthetic italic glyphs and
+ X11 client-side resize cursor updates
+
+---
+ AppKit/NSWindow.m               | 46 +++++++++++++++++++++++----------
+ AppKit/X11.backend/X11Display.m | 10 +++++--
+ AppKit/X11.backend/X11Window.m  |  4 ++-
+ Onyx2D/O2Context_builtin_FT.m   |  9 ++++---
+ 4 files changed, 49 insertions(+), 20 deletions(-)
+
+diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
+index b987eef35..98b0bdd8a 100644
+--- a/AppKit/NSWindow.m
++++ b/AppKit/NSWindow.m
+@@ -4199,17 +4199,23 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
+     }
+ }
+ 
+-// EWMH _NET_WM_MOVERESIZE direction codes for client-side resizing of frameless/hidden-titlebar windows:
+-// 0=TL, 1=T, 2=TR, 3=R, 4=BR, 5=B, 6=BL, 7=L, or -1 if interior / not resizable.
+-- (int) _resizeDirectionAtWindowPoint: (NSPoint) point {
++- (BOOL) _usesClientSideResize {
+     NSUInteger styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
+     if (!(styleMask & NSWindowStyleMaskResizable) ||
+         (styleMask & NSWindowStyleMaskFullScreen) ||
+         [self isSheet])
+-        return -1;
++        return NO;
+     // Only windows without native WM decorations need client-side edge resize hits.
+     if ((styleMask & NSWindowStyleMaskTitled) &&
+         ![self _hasInvisibleTitlebarForStyleMask: styleMask])
++        return NO;
++    return YES;
++}
++
++// EWMH _NET_WM_MOVERESIZE direction codes for client-side resizing of frameless/hidden-titlebar windows:
++// 0=TL, 1=T, 2=TR, 3=R, 4=BR, 5=B, 6=BL, 7=L, or -1 if interior / not resizable.
++- (int) _resizeDirectionAtWindowPoint: (NSPoint) point {
++    if (![self _usesClientSideResize])
+         return -1;
+     NSWindow *modal = [NSApp modalWindow];
+     if (modal != nil && modal != self)
+@@ -5955,6 +5961,28 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
+     return [NSApp modalWindow] != self;
+ }
+ 
++- (BOOL) _updateClientSideResizeCursor {
++    static const char resizeCursorActiveKey;
++    if (![self _usesClientSideResize]) {
++        if (objc_getAssociatedObject(self, &resizeCursorActiveKey) != nil) {
++            objc_setAssociatedObject(self, &resizeCursorActiveKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++            [[NSCursor arrowCursor] set];
++        }
++        return NO;
++    }
++    NSPoint mousePoint = [self mouseLocationOutsideOfEventStream];
++    int resizeDir = [self _resizeDirectionAtWindowPoint: mousePoint];
++    if (resizeDir >= 0) {
++        [[self _cursorForResizeDirection: resizeDir] set];
++        objc_setAssociatedObject(self, &resizeCursorActiveKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++        return YES;
++    } else if (objc_getAssociatedObject(self, &resizeCursorActiveKey) != nil) {
++        objc_setAssociatedObject(self, &resizeCursorActiveKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++        [[NSCursor arrowCursor] set];
++    }
++    return NO;
++}
++
+ - (BOOL) platformWindowSetCursorEvent: (CGWindow *) window {
+     NSMutableArray *exited = [NSMutableArray array];
+     NSMutableArray *entered = [NSMutableArray array];
+@@ -5970,16 +5998,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
+ 
+     // Update resize cursors for frameless/hidden-titlebar windows even when
+     // acceptsMouseMovedEvents is NO (e.g. Office CUIDocumentShellWindow).
+-    static const char resizeCursorActiveKey;
+-    int resizeDir = [self _resizeDirectionAtWindowPoint: mousePoint];
+-    if (resizeDir >= 0) {
+-        [[self _cursorForResizeDirection: resizeDir] set];
+-        objc_setAssociatedObject(self, &resizeCursorActiveKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++    if ([self _updateClientSideResizeCursor])
+         return YES;
+-    } else if (objc_getAssociatedObject(self, &resizeCursorActiveKey) != nil) {
+-        objc_setAssociatedObject(self, &resizeCursorActiveKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+-        [[NSCursor arrowCursor] set];
+-    }
+ 
+     // This collects only the active ones.
+     [self _resetTrackingAreas];
+diff --git a/AppKit/X11.backend/X11Display.m b/AppKit/X11.backend/X11Display.m
+index f3cc63df3..34415f9fa 100644
+--- a/AppKit/X11.backend/X11Display.m
++++ b/AppKit/X11.backend/X11Display.m
+@@ -574,18 +574,24 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
+                         [window logicalPoint: NSMakePoint(ev->xmotion.x, ev->xmotion.y)]];
+         [self pointerMoved];
+         BOOL moved = !(ev->xmotion.state & (Button1Mask | Button2Mask | Button3Mask));
+-        if (moved && ![delegate acceptsMouseMovedEvents])
++        if (moved && ![delegate acceptsMouseMovedEvents]) {
++            if ([delegate respondsToSelector: @selector(_updateClientSideResizeCursor)])
++                [delegate _updateClientSideResizeCursor];
+             break;
++        }
+         [delegate platformWindowSetCursorEvent: window];
+         break;
+     }
+ 
+     case EnterNotify:
+-        if (!_CGSNativeConnectionRelativeMouseState(NULL, NULL))
++        if (!_CGSNativeConnectionRelativeMouseState(NULL, NULL)) {
+             [window setLastKnownCursorPosition:
+                             [window logicalPoint: NSMakePoint(
+                                                           ev->xcrossing.x,
+                                                           ev->xcrossing.y)]];
++            if ([delegate respondsToSelector: @selector(_updateClientSideResizeCursor)])
++                [delegate _updateClientSideResizeCursor];
++        }
+         break;
+ 
+     case LeaveNotify:
+diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
+index 30f7d2f29..cf287f945 100644
+--- a/AppKit/X11.backend/X11Window.m
++++ b/AppKit/X11.backend/X11Window.m
+@@ -816,8 +816,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+                 VisibilityChangeMask | FocusChangeMask | PropertyChangeMask |
+                 SubstructureRedirectMask;
+ 
++    BOOL wantsEdgeResize = [_delegate respondsToSelector: @selector(_usesClientSideResize)] &&
++                           [_delegate _usesClientSideResize];
+     mask |= X11PointerMotionEventMask(
+-            [_delegate acceptsMouseMovedEvents],
++            [_delegate acceptsMouseMovedEvents] || wantsEdgeResize,
+             [(X11Display *) [NSDisplay currentDisplay] cursorAwaitsPointerMotion]);
+     XSelectInput(_display, _window, mask);
+     // Touch screens and pinch gestures are CoreGraphics': it selects them and posts them as CGEvents.
+diff --git a/Onyx2D/O2Context_builtin_FT.m b/Onyx2D/O2Context_builtin_FT.m
+index ef985bb3e..6c6d524da 100644
+--- a/Onyx2D/O2Context_builtin_FT.m
++++ b/Onyx2D/O2Context_builtin_FT.m
+@@ -277,16 +277,17 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
+         // Rotation, shear, and pure X/Y reflections of the text rendering
+         // matrix are applied to the glyph outlines; plain scaling is already
+         // folded into the size. Device y points down while FreeType's y points
+-        // up, so upright rendering corresponds to a > 0 and d < 0.
++        // up (bitmap row is originY - fy), so fx = dx and fy = -dy unconditionally:
++        //   fx =  Trm.a * gx +  Trm.c * gy
++        //   fy = -Trm.b * gx + -Trm.d * gy
+         O2FreeTypeGlyphMatrix glyphMatrix = { 0x10000, 0, 0, 0x10000 };
+         const O2FreeTypeGlyphMatrix *matrix = NULL;
+         O2Float scale = scaleY;
+         if (scale > 0 && (fabs(Trm.b) > 1e-6 || fabs(Trm.c) > 1e-6)) {
+-            O2Float flip = Trm.d < 0 || (Trm.d == 0 && Trm.b > 0) ? 1 : -1;
+             glyphMatrix.xx = (FT_Fixed) lround(Trm.a / scale * 0x10000);
+             glyphMatrix.xy = (FT_Fixed) lround(Trm.c / scale * 0x10000);
+-            glyphMatrix.yx = (FT_Fixed) lround(flip * -Trm.b / scale * 0x10000);
+-            glyphMatrix.yy = (FT_Fixed) lround(flip * -Trm.d / scale * 0x10000);
++            glyphMatrix.yx = (FT_Fixed) lround(-Trm.b / scale * 0x10000);
++            glyphMatrix.yy = (FT_Fixed) lround(-Trm.d / scale * 0x10000);
+             matrix = &glyphMatrix;
+         } else if (Trm.a < 0 || Trm.d > 0) {
+             glyphMatrix.xx = (FT_Fixed) (Trm.a < 0 ? -0x10000 : 0x10000);

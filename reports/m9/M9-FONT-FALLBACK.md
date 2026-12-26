@@ -2,7 +2,7 @@
 
 ## 结论
 
-**已修复**。在 [O2Font_freetype.m](file:///home/mf/MSOffice4Linux/upstream/darling/src/external/cocotron/Onyx2D/O2Font_freetype.m) 中建立了**无硬编码路径、跨环境兼容**的字体回退层次：拉丁无衬线/衬线/等宽标准字族不再被宿主 `zh_CN` locale 劫持到中文字体，中文继续稳定回退至 `Microsoft YaHei`（或宿主 CJK 字体），未被当前字体覆盖的数学符号优先回退至 `Cambria Math`（或宿主数学字体）。
+**已修复**。在 [O2Font_freetype.m](../../upstream/darling/src/external/cocotron/Onyx2D/O2Font_freetype.m) 中建立了**无硬编码路径、跨环境兼容**的字体回退层次：拉丁无衬线/衬线/等宽标准字族不再被宿主 `zh_CN` locale 劫持到中文字体，中文继续稳定回退至 `Microsoft YaHei`（或宿主 CJK 字体），未被当前字体覆盖的数学符号优先回退至 `Cambria Math`（或宿主数学字体）。
 
 ## 根因
 
@@ -49,12 +49,12 @@
 
 ## 截图对比
 
-- Word `cn_formula.docx`：修复前 [word-cn.png](file:///home/mf/MSOffice4Linux/logs/m8/word-cn.png) vs 修复后 [word-after.png](file:///home/mf/MSOffice4Linux/logs/m9/word-after.png)
-- PowerPoint `sample.pptx`：修复前 [ppt-sample-fixed2.png](file:///home/mf/MSOffice4Linux/logs/m8/ppt-sample-fixed2.png) vs 修复后 [ppt-after.png](file:///home/mf/MSOffice4Linux/logs/m9/ppt-after.png)
-- Excel `cn_formula.xlsx`：修复前 [excel-cn.png](file:///home/mf/MSOffice4Linux/logs/m8/excel-cn.png) vs 修复后 [excel-after.png](file:///home/mf/MSOffice4Linux/logs/m9/excel-after.png)
+- Word `cn_formula.docx`：修复前 [word-cn.png](../../logs/m8/word-cn.png) vs 修复后 [word-after.png](../../logs/m9/word-after.png)
+- PowerPoint `sample.pptx`：修复前 [ppt-sample-fixed2.png](../../logs/m8/ppt-sample-fixed2.png) vs 修复后 [ppt-after.png](../../logs/m9/ppt-after.png)
+- Excel `cn_formula.xlsx`：修复前 [excel-cn.png](../../logs/m8/excel-cn.png) vs 修复后 [excel-after.png](../../logs/m9/excel-after.png)
 
 三款应用 `"What's New"` 界面中的英文标题、正文与按钮标签（如 `"Get started >"`）均从宽扁偏高的微软雅黑度量切换为紧凑清晰的 `Helvetica Neue` 原生 macOS 无衬线度量，无缺字或截断。
 
 ## 单元测试
 
-[coretext_font_fallback_test.m](file:///home/mf/MSOffice4Linux/tests/m9/coretext_font_fallback_test.m)（22 项断言：比例/等宽字宽度量、非 CJK 劫持、精确字族、CJK 覆盖与数学符号回退）：**PASS**（已接入 `tests/run_tests.sh --fast` 与 `--full` 精简运行时测试）。
+[coretext_font_fallback_test.m](../../tests/m9/coretext_font_fallback_test.m)（22 项断言：比例/等宽字宽度量、非 CJK 劫持、精确字族、CJK 覆盖与数学符号回退）：**PASS**（已接入 `tests/run_tests.sh --fast` 与 `--full` 精简运行时测试）。

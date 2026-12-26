@@ -2,7 +2,7 @@
 # M4: open a locally built .docx with Word and record what happens.
 # Reported as evidence; a failure here is the M4 document-opening result.
 set -uo pipefail
-ROOT=/home/mf/MSOffice4Linux
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export DARLING_ROOT=$ROOT/opt/darling-m2/libexec/darling
 export PATH=$ROOT/opt/darling-m2/bin:$PATH
 export DARLING_ROOTLESS=1 DARLING_DISABLE_PTRAUTH=1

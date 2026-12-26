@@ -1,0 +1,81 @@
+From 81d787d281f661794b86e5a3ca5a907765870969 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 13:16:14 +0800
+Subject: [PATCH 2/3] CFNetwork: support WebKitLegacy NSURLConnection private
+ init, _timingData, didReceiveData:lengthReceived:, and
+ _protocolClassForRequest:skipAppSSO:
+
+---
+ src/URL/NSURLConnection.m | 27 +++++++++++++++++++++++++--
+ src/URL/NSURLProtocol.m   |  6 ++++++
+ 2 files changed, 31 insertions(+), 2 deletions(-)
+
+diff --git a/src/URL/NSURLConnection.m b/src/URL/NSURLConnection.m
+index c03099a..caf6268 100644
+--- a/src/URL/NSURLConnection.m
++++ b/src/URL/NSURLConnection.m
+@@ -308,7 +308,11 @@ static void data(const void *info, CFDataRef cfdata) {
+ #else
+     { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+ #endif
+-        [connectionInternal->_delegate connection:connectionInternal->_connection didReceiveData:(NSData *)data];
++        if ([connectionInternal->_delegate respondsToSelector:@selector(connection:didReceiveData:lengthReceived:)]) {
++            [(id)connectionInternal->_delegate connection:connectionInternal->_connection didReceiveData:(NSData *)data lengthReceived:(long long)[data length]];
++        } else {
++            [connectionInternal->_delegate connection:connectionInternal->_connection didReceiveData:(NSData *)data];
++        }
+ #if __BLOCKS__
+     };
+     if (connectionInternal->_delegateQueue == nil) {
+@@ -498,7 +502,8 @@ static CFCachedURLResponseRef cache(const void *info, CFCachedURLResponseRef cac
+         {
+             handler.response = &response;
+         }
+-        if ([_delegate respondsToSelector:@selector(connection:didReceiveData:)])
++        if ([_delegate respondsToSelector:@selector(connection:didReceiveData:lengthReceived:)] ||
++            [_delegate respondsToSelector:@selector(connection:didReceiveData:)])
+         {
+             handler.data = &data;
+         }
+@@ -735,6 +740,24 @@ static void *loaderThreadMain(void *unused)
+     return [self initWithRequest:request delegate:delegate startImmediately:YES];
+ }
+ 
++- (id)_initWithRequest:(NSURLRequest *)request
++              delegate:(id<NSURLConnectionDelegate>)delegate
++             usesCache:(BOOL)usesCache
++      maxContentLength:(long long)maxContentLength
++      startImmediately:(BOOL)startImmediately
++  connectionProperties:(NSDictionary *)connectionProperties
++{
++    (void)usesCache;
++    (void)maxContentLength;
++    (void)connectionProperties;
++    return [self initWithRequest:request delegate:delegate startImmediately:startImmediately];
++}
++
++- (NSDictionary *)_timingData
++{
++    return nil;
++}
++
+ - (void)dealloc
+ {
+     [_internal release];
+diff --git a/src/URL/NSURLProtocol.m b/src/URL/NSURLProtocol.m
+index 7a36afb..182597c 100644
+--- a/src/URL/NSURLProtocol.m
++++ b/src/URL/NSURLProtocol.m
+@@ -101,6 +101,12 @@ static NSMutableArray *sRegisteredClasses = nil;
+     return Nil;
+ }
+ 
+++ (Class)_protocolClassForRequest:(NSURLRequest *)request skipAppSSO:(BOOL)skipAppSSO
++{
++    (void)skipAppSSO;
++    return [self _protocolClassForRequest:request];
++}
++
+ 
+ + (BOOL)canInitWithRequest:(NSURLRequest *)request
+ {

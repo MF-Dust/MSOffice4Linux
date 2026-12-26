@@ -1,0 +1,72 @@
+From 54ad28817c7325d80f11cfefd09374a2c1434873 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:53 +0800
+Subject: [PATCH 2/6] CFURL: add kCFURLVolumeIsEncryptedKey and alias-record
+ bookmark conversion
+
+---
+ CFURLConstants.c |  1 +
+ NSURL.m          | 38 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 39 insertions(+)
+
+diff --git a/CFURLConstants.c b/CFURLConstants.c
+index 398845b..f49ab16 100644
+--- a/CFURLConstants.c
++++ b/CFURLConstants.c
+@@ -82,6 +82,7 @@ const CFStringRef kCFURLVolumeMaximumFileSizeKey = CFSTR("NSURLVolumeMaximumFile
+ const CFStringRef kCFURLVolumeIsEjectableKey = CFSTR("NSURLVolumeIsEjectableKey");
+ const CFStringRef kCFURLVolumeIsRemovableKey = CFSTR("NSURLVolumeIsRemovableKey");
+ const CFStringRef kCFURLVolumeIsInternalKey = CFSTR("NSURLVolumeIsInternalKey");
++const CFStringRef kCFURLVolumeIsEncryptedKey = CFSTR("NSURLVolumeIsEncryptedKey");
+ const CFStringRef kCFURLVolumeIsAutomountedKey = CFSTR("NSURLVolumeIsAutomountedKey");
+ const CFStringRef kCFURLVolumeIsLocalKey = CFSTR("NSURLVolumeIsLocalKey");
+ const CFStringRef kCFURLVolumeIsReadOnlyKey = CFSTR("NSURLVolumeIsReadOnlyKey");
+diff --git a/NSURL.m b/NSURL.m
+index 2e89389..ef15034 100644
+--- a/NSURL.m
++++ b/NSURL.m
+@@ -2025,6 +2025,44 @@ CFDataRef CFURLCreateBookmarkDataFromFile(CFAllocatorRef allocator, CFURLRef fil
+     return NULL;
+ }
+ 
++// Alias records produced by Darling's Carbon Alias Manager (FSNewAlias/FSNewAliasMinimal) use the
++// same 6-byte header (user type + big-endian size) and a 26-byte packed body carrying a UTF-8 path.
++// CFURLCreateBookmarkDataFromAliasRecord turns such a record into bookmark data for that path. Alias
++// records in Apple's older variable layout are not interpreted and yield NULL.
++CFDataRef CFURLCreateBookmarkDataFromAliasRecord(CFAllocatorRef allocatorRef, CFDataRef aliasRecordDataRef)
++{
++    if (aliasRecordDataRef == NULL || CFGetTypeID(aliasRecordDataRef) != CFDataGetTypeID())
++        return NULL;
++    CFIndex length = CFDataGetLength(aliasRecordDataRef);
++    if (length < 6 + 26)
++        return NULL;
++    const UInt8 *bytes = CFDataGetBytePtr(aliasRecordDataRef);
++    size_t recordedSize = ((size_t)bytes[4] << 8) | bytes[5];
++    if (recordedSize < 6 + 26 || recordedSize > (size_t)length)
++        return NULL;
++    uint16_t version = 0, nameLength = 0, volumeLength = 0, pathLength = 0;
++    memcpy(&version, bytes + 6, sizeof(version));
++    memcpy(&nameLength, bytes + 6 + 20, sizeof(nameLength));
++    memcpy(&volumeLength, bytes + 6 + 22, sizeof(volumeLength));
++    memcpy(&pathLength, bytes + 6 + 24, sizeof(pathLength));
++    if (version != 1)
++        return NULL;
++    size_t strings = (size_t)nameLength + volumeLength + pathLength;
++    if (6 + 26 + strings > recordedSize || pathLength == 0)
++        return NULL;
++    const UInt8 *pathBytes = bytes + 6 + 26 + nameLength + volumeLength;
++    CFStringRef path = CFStringCreateWithBytes(kCFAllocatorDefault, pathBytes, pathLength, kCFStringEncodingUTF8, false);
++    if (path == NULL)
++        return NULL;
++    CFURLRef url = CFURLCreateWithFileSystemPath(kCFAllocatorDefault, path, kCFURLPOSIXPathStyle, false);
++    CFRelease(path);
++    if (url == NULL)
++        return NULL;
++    CFDataRef bookmark = CFURLCreateBookmarkData(allocatorRef, url, 0, NULL, NULL, NULL);
++    CFRelease(url);
++    return bookmark;
++}
++
+ Boolean CFURLWriteBookmarkDataToFile(CFDataRef bookmarkRef, CFURLRef fileURL, CFURLBookmarkFileCreationOptions options, CFErrorRef *errorRef)
+ {
+ #warning TODO: FIXME

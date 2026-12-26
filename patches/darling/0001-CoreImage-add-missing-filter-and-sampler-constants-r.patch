@@ -1,0 +1,122 @@
+From 8fa927618cbf021b3703190db892d76cbedd6678 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:53 +0800
+Subject: [PATCH 01/11] CoreImage: add missing filter and sampler constants
+ required by Office
+
+---
+ .../CoreImage/include/CoreImage/CIFilter.h           |  8 ++++++++
+ .../CoreImage/include/CoreImage/CISampler.h          |  7 +++++++
+ src/frameworks/CoreImage/src/CIFilter.m              | 12 ++++++++++++
+ src/frameworks/CoreImage/src/CISampler.m             |  9 +++++++++
+ 4 files changed, 36 insertions(+)
+
+diff --git a/src/frameworks/CoreImage/include/CoreImage/CIFilter.h b/src/frameworks/CoreImage/include/CoreImage/CIFilter.h
+index 6b0bf0139..3e9959657 100644
+--- a/src/frameworks/CoreImage/include/CoreImage/CIFilter.h
++++ b/src/frameworks/CoreImage/include/CoreImage/CIFilter.h
+@@ -40,6 +40,8 @@ extern NSString *const kCICategoryStillImage;
+ extern NSString *const kCICategoryVideo;
+ extern NSString *const kCIOutputImageKey;
+ extern NSString *const kCIApplyOptionDefinition;
++extern NSString * const kCIApplyOptionExtent;
++extern NSString * const kCIApplyOptionUserInfo;
+ 
+ extern NSString *const kCIAttributeClass;
+ extern NSString *const kCIAttributeDefault;
+@@ -51,6 +53,11 @@ extern NSString *const kCIAttributeMin;
+ extern NSString *const kCIAttributeSliderMin;
+ extern NSString *const kCIAttributeSliderMax;
+ extern NSString *const kCIAttributeType;
++extern NSString * const kCIAttributeIdentity;
++extern NSString * const kCIAttributeTypeInteger;
++extern NSString * const kCIAttributeTypeCount;
++extern NSString * const kCIAttributeTypeOpaqueColor;
++extern NSString * const kCIAttributeTypeGradient;
+ 
+ extern NSString *const kCIAttributeTypeAngle;
+ extern NSString *const kCIAttributeTypeBoolean;
+@@ -62,6 +69,7 @@ extern NSString *const kCIAttributeTypeRectangle;
+ extern NSString *const kCIAttributeTypeScalar;
+ extern NSString *const kCIAttributeTypeTime;
+ 
++extern NSString * const kCICategoryColorAdjustment;
+ extern NSString *const kCICategoryCompositeOperation;
+ extern NSString *const kCICategoryGenerator;
+ extern NSString *const kCICategoryGradient;
+diff --git a/src/frameworks/CoreImage/include/CoreImage/CISampler.h b/src/frameworks/CoreImage/include/CoreImage/CISampler.h
+index 69a9c3c10..da0797fd6 100644
+--- a/src/frameworks/CoreImage/include/CoreImage/CISampler.h
++++ b/src/frameworks/CoreImage/include/CoreImage/CISampler.h
+@@ -19,6 +19,13 @@
+ 
+ #include <Foundation/Foundation.h>
+ 
++extern NSString * const kCISamplerFilterMode;
++extern NSString * const kCISamplerFilterNearest;
++extern NSString * const kCISamplerFilterLinear;
++extern NSString * const kCISamplerWrapMode;
++extern NSString * const kCISamplerWrapBlack;
++extern NSString * const kCISamplerWrapClamp;
++
+ @interface CISampler : NSObject
+ 
+ @end
+diff --git a/src/frameworks/CoreImage/src/CIFilter.m b/src/frameworks/CoreImage/src/CIFilter.m
+index 038d207e4..379fb2e59 100644
+--- a/src/frameworks/CoreImage/src/CIFilter.m
++++ b/src/frameworks/CoreImage/src/CIFilter.m
+@@ -54,6 +54,10 @@ NSString *const kCICategoryStillImage = @"CICategoryStillImage";
+ NSString *const kCICategoryVideo = @"CICategoryVideo";
+ NSString * const kCIOutputImageKey = @"outputImage";
+ NSString * const kCIApplyOptionDefinition = @"definition";
++// The apply option keys are the short names the apply-option methods document: definition,
++// extent and userInfo (the definition constant is already defined above).
++NSString * const kCIApplyOptionExtent = @"extent";
++NSString * const kCIApplyOptionUserInfo = @"userInfo";
+ 
+ NSString * const kCIAttributeClass = @"CIAttributeClass";
+ NSString * const kCIAttributeDefault = @"CIAttributeDefault";
+@@ -65,6 +69,9 @@ NSString * const kCIAttributeMin = @"CIAttributeMin";
+ NSString * const kCIAttributeSliderMin = @"CIAttributeSliderMin";
+ NSString * const kCIAttributeSliderMax = @"CIAttributeSliderMax";
+ NSString * const kCIAttributeType = @"CIAttributeType";
++// The attribute names are the public SDK header names without the leading "k", matching the
++// other kCIAttribute* constants in this file.
++NSString * const kCIAttributeIdentity = @"CIAttributeIdentity";
+ 
+ const CIFormat kCIFormatARGB8 = 265;
+ const CIFormat kCIFormatRGBA8 = 264;
+@@ -83,7 +90,12 @@ NSString * const kCIAttributeTypePosition3 = @"CIAttributeTypePosition3";
+ NSString * const kCIAttributeTypeRectangle = @"CIAttributeTypeRectangle";
+ NSString * const kCIAttributeTypeScalar = @"CIAttributeTypeScalar";
+ NSString * const kCIAttributeTypeTime = @"CIAttributeTypeTime";
++NSString * const kCIAttributeTypeInteger = @"CIAttributeTypeInteger";
++NSString * const kCIAttributeTypeCount = @"CIAttributeTypeCount";
++NSString * const kCIAttributeTypeOpaqueColor = @"CIAttributeTypeOpaqueColor";
++NSString * const kCIAttributeTypeGradient = @"CIAttributeTypeGradient";
+ 
++NSString * const kCICategoryColorAdjustment = @"CICategoryColorAdjustment";
+ NSString * const kCICategoryCompositeOperation = @"CICategoryCompositeOperation";
+ NSString * const kCICategoryGenerator = @"CICategoryGenerator";
+ NSString * const kCICategoryGradient = @"CICategoryGradient";
+diff --git a/src/frameworks/CoreImage/src/CISampler.m b/src/frameworks/CoreImage/src/CISampler.m
+index 06f1751a3..31056503b 100644
+--- a/src/frameworks/CoreImage/src/CISampler.m
++++ b/src/frameworks/CoreImage/src/CISampler.m
+@@ -20,6 +20,15 @@
+ #import <CoreImage/CISampler.h>
+ #import <darling-stub-forwarding.h>
+ 
++// Sampler option keys and values. Public SDK header names without the leading "k", following
++// the CoreImage convention used by the attribute/category constants in CIFilter.m.
++NSString * const kCISamplerFilterMode = @"CISamplerFilterMode";
++NSString * const kCISamplerFilterNearest = @"CISamplerFilterNearest";
++NSString * const kCISamplerFilterLinear = @"CISamplerFilterLinear";
++NSString * const kCISamplerWrapMode = @"CISamplerWrapMode";
++NSString * const kCISamplerWrapBlack = @"CISamplerWrapBlack";
++NSString * const kCISamplerWrapClamp = @"CISamplerWrapClamp";
++
+ @implementation CISampler
+ 
+ - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector {

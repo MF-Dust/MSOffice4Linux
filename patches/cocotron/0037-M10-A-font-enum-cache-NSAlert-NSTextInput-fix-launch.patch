@@ -1,0 +1,451 @@
+From 6c3cde97c507a039b3c8017e74280ad7487f3746 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 15:00:08 +0800
+Subject: [PATCH 37/43] M10-A: font enum cache, NSAlert/NSTextInput fix, launch
+ doc order & clean _exit
+
+---
+ AppKit/NSApplication.m                  | 36 +++++++++++---
+ AppKit/NSTextInput.m                    | 27 +++++++++-
+ AppKit/X11.backend/X11Window.m          |  5 +-
+ CoreGraphics/X11.backend/CGSWindowX11.m |  1 +
+ CoreText/CTFontDescriptor.m             | 66 +++++++++++++++++++++++--
+ CoreText/CTFontManager.m                | 52 ++++++++++++++++---
+ Onyx2D/O2Font_freetype.m                | 59 +++++++++++++++++++++-
+ Onyx2D/include/Onyx2D/O2Font_freetype.h |  4 ++
+ 8 files changed, 229 insertions(+), 21 deletions(-)
+
+diff --git a/AppKit/NSApplication.m b/AppKit/NSApplication.m
+index 5c1394dcb..32211b86a 100644
+--- a/AppKit/NSApplication.m
++++ b/AppKit/NSApplication.m
+@@ -690,6 +690,7 @@ static BOOL initialEventHandled = NO;
+ static BOOL launchComplete = NO;
+ static BOOL finishLaunchingDeferred = NO;
+ static BOOL argumentDocumentsOpened = NO;
++static NSArray *pendingArgumentDocuments = nil;
+ // Documents and URLs that arrive during launch after the initial event; opened when launching is done.
+ static NSMutableArray *pendingOpenFiles = nil;
+ static NSMutableArray *pendingOpenURLs = nil;
+@@ -1904,11 +1905,26 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
+ 
+     [self _closeSplashImage];
+ 
+-    // Documents named on the command line are opened first; an initial open-application event then
+-    // creates no untitled document.
+-    argumentDocumentsOpened = [self _openArgumentDocuments:
+-            NSApplicationDocumentsInArguments(
+-                    [[NSProcessInfo processInfo] arguments])];
++    // Defer opening documents named on the command line until after
++    // NSApplicationDidFinishLaunchingNotification has been delivered, matching
++    // macOS launch ordering (e.g. Office 2016 clears its pre-launch unlicensed
++    // read-only flag inside its did-finish-launching observer). Still mark
++    // argumentDocumentsOpened so the initial open-application event does not
++    // create an untitled document.
++    NSArray *argumentDocuments = NSApplicationDocumentsInArguments(
++            [[NSProcessInfo processInfo] arguments]);
++    BOOL willHandleArgumentDocuments =
++            [argumentDocuments count] > 0 &&
++            ([self _declaresDocumentTypes] ||
++             [_delegate respondsToSelector: @selector(application:openFiles:)] ||
++             [_delegate respondsToSelector: @selector(application:openFile:)]);
++    [pendingArgumentDocuments release];
++    pendingArgumentDocuments =
++            willHandleArgumentDocuments ? [argumentDocuments retain] : nil;
++    argumentDocumentsOpened =
++            [argumentDocuments count] > 0 &&
++            ([self _declaresDocumentTypes] ||
++             [_delegate respondsToSelector: @selector(application:openFiles:)]);
+ 
+     if (!initialEventHandled) {
+         if (initialEventKind != InitialEventNone) {
+@@ -2019,6 +2035,12 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
+     NS_ENDHANDLER
+ 
+     launchComplete = YES;
++    if ([pendingArgumentDocuments count] > 0) {
++        NSArray *documents = [pendingArgumentDocuments autorelease];
++
++        pendingArgumentDocuments = nil;
++        [self _openArgumentDocuments: documents];
++    }
+     if ([pendingOpenFiles count] > 0) {
+         NSArray *paths = [pendingOpenFiles autorelease];
+ 
+@@ -3162,7 +3184,9 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
+                 postNotificationName: NSApplicationWillTerminateNotification
+                               object: self];
+ 
+-        exit(0);
++        [[NSUserDefaults standardUserDefaults] synchronize];
++        fflush(NULL);
++        _exit(0);
+     }
+ }
+ 
+diff --git a/AppKit/NSTextInput.m b/AppKit/NSTextInput.m
+index 15898cca0..a6fe604b3 100644
+--- a/AppKit/NSTextInput.m
++++ b/AppKit/NSTextInput.m
+@@ -17,6 +17,7 @@
+ - (void) insertText: (id) string replacementRange: (NSRange) range;
+ - (void) doCommandBySelector: (SEL) selector;
+ - (void) unmarkText;
++- (BOOL) hasMarkedText;
+ @end
+ 
+ NSString *const NSTextInputContextKeyboardSelectionDidChangeNotification = @"NSTextInputContextKeyboardSelectionDidChangeNotification";
+@@ -90,10 +91,32 @@ static BOOL hidesCursorAccessories;
+     [self notifyDisplayOfCandidateRectChange];
+ }
+ 
++static char gDiscardingMarkedTextKey;
++
+ // Without an input method, the only marked text is the client's own.
++// Guard against clients whose -unmarkText calls back into -discardMarkedText
++// (e.g. Microsoft Excel 2016), and skip calling -unmarkText when the client
++// reports no marked text.
+ - (void) discardMarkedText {
+-    if ([_client respondsToSelector: @selector(unmarkText)])
+-        [_client unmarkText];
++    if (_client == nil)
++        return;
++    if (objc_getAssociatedObject(self, &gDiscardingMarkedTextKey) != nil)
++        return;
++    if ([_client respondsToSelector: @selector(hasMarkedText)] &&
++        ![_client hasMarkedText])
++        return;
++    objc_setAssociatedObject(self, &gDiscardingMarkedTextKey,
++                             (id) kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
++    NS_DURING
++        if ([_client respondsToSelector: @selector(unmarkText)])
++            [_client unmarkText];
++    NS_HANDLER
++        objc_setAssociatedObject(self, &gDiscardingMarkedTextKey,
++                                 nil, OBJC_ASSOCIATION_ASSIGN);
++        [localException raise];
++    NS_ENDHANDLER
++    objc_setAssociatedObject(self, &gDiscardingMarkedTextKey,
++                             nil, OBJC_ASSOCIATION_ASSIGN);
+ }
+ 
+ static BOOL isInsertableText(NSString *text) {
+diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
+index cf287f945..a5ddc9f9c 100644
+--- a/AppKit/X11.backend/X11Window.m
++++ b/AppKit/X11.backend/X11Window.m
+@@ -1062,7 +1062,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+ // back, so the unmap waits for the end of the pass and is dropped if the window is ordered in by then.
+ // Menus and the menu bar unmap at once.
+ - (void) hideWindow {
+-    if (!_mapped || _menuWindow || _dock) {
++    BOOL closedOrModal = (_delegate != nil &&
++                          ([_delegate _isClosedForRestoration] ||
++                           _level >= NSModalPanelWindowLevel));
++    if (!_mapped || _menuWindow || _dock || closedOrModal) {
+         [self unmapNow];
+         return;
+     }
+diff --git a/CoreGraphics/X11.backend/CGSWindowX11.m b/CoreGraphics/X11.backend/CGSWindowX11.m
+index 6d753febc..593494457 100644
+--- a/CoreGraphics/X11.backend/CGSWindowX11.m
++++ b/CoreGraphics/X11.backend/CGSWindowX11.m
+@@ -320,6 +320,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
+ 		case kCGSOrderOut:
+ 			XUnmapWindow(_display, _window);
+ 			_toplevelShown = NO;
++			XFlush(_display);
+ 			if (_holdsMenuInput)
+ 				[(CGSConnectionX11*) _connection menuWindowHidden: self];
+ 			if (_toplevel)
+diff --git a/CoreText/CTFontDescriptor.m b/CoreText/CTFontDescriptor.m
+index e8653dca8..dc8186619 100644
+--- a/CoreText/CTFontDescriptor.m
++++ b/CoreText/CTFontDescriptor.m
+@@ -109,7 +109,24 @@ const CFStringRef KTFontUIFontTypeAttribute = CFSTR("KTFontUIFontTypeAttribute")
+ }
+ 
+ - (NSUInteger) hash {
+-    return [_attributes hash];
++    // CoreFoundation's -[NSDictionary hash] only returns [self count], which causes
++    // O(N^2) collisions in NSSet/NSDictionary for font descriptor collections.
++    NSUInteger h = [_attributes count];
++    id ps = [_attributes objectForKey: (NSString *) kCTFontNameAttribute];
++    if (ps != nil)
++        h = h * 31 + [ps hash];
++    id family = [_attributes objectForKey: (NSString *) kCTFontFamilyNameAttribute];
++    if (family != nil)
++        h = h * 31 + [family hash];
++    id style = [_attributes objectForKey: (NSString *) kCTFontStyleNameAttribute];
++    if (style != nil)
++        h = h * 31 + [style hash];
++    id url = [_attributes objectForKey: (NSString *) kCTFontURLAttribute];
++    if (url != nil)
++        h = h * 31 + [url hash];
++    h = h * 31 + (NSUInteger) _faceIndex;
++    h = h * 31 + (NSUInteger) _options;
++    return h;
+ }
+ 
+ - (NSString *) description {
+@@ -401,6 +418,22 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
+     if (descriptor == NULL)
+         return NULL;
+     NSDictionary *query = [descriptorObject(descriptor) attributes];
++    BOOL isAllQuery = ([query count] == 0 &&
++                       (mandatoryAttributes == NULL || CFSetGetCount(mandatoryAttributes) == 0));
++    static pthread_mutex_t gAllMatchCacheLock = PTHREAD_MUTEX_INITIALIZER;
++    static uint64_t gAllMatchCacheGen = 0;
++    static NSArray *gAllMatchCache = nil;
++    uint64_t gen = 0;
++    if (isAllQuery) {
++        gen = O2FontInstalledFacesGeneration();
++        pthread_mutex_lock(&gAllMatchCacheLock);
++        if (gAllMatchCache != nil && gAllMatchCacheGen == gen) {
++            NSArray *hit = [gAllMatchCache copy];
++            pthread_mutex_unlock(&gAllMatchCacheLock);
++            return (CFArrayRef) hit;
++        }
++        pthread_mutex_unlock(&gAllMatchCacheLock);
++    }
+ 
+     // Match installed faces on the name attributes of the query. Faces are
+     // listed, not substituted: a family that is not installed matches
+@@ -422,7 +455,9 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
+     }
+ 
+     NSMutableArray *matches = [NSMutableArray array];
+-    NSMutableSet *seen = [NSMutableSet set];
++    // Bucket by a fast attribute hash so deduplication is O(N) instead of O(N^2)
++    // (CoreFoundation's -[NSDictionary hash] only returns count).
++    NSMutableDictionary *seenBuckets = [NSMutableDictionary dictionary];
+     for (NSDictionary *face in faces) {
+         NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+         NSString *value;
+@@ -479,9 +514,20 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
+ 
+         // Faces that differ only in properties not reported here produce
+         // equal descriptors; keep one of them.
+-        if ([seen containsObject: attributes])
++        NSUInteger attrHash = [[attributes objectForKey: (NSString *) kCTFontNameAttribute] hash];
++        attrHash = attrHash * 31 + [[attributes objectForKey: (NSString *) kCTFontFamilyNameAttribute] hash];
++        attrHash = attrHash * 31 + [[attributes objectForKey: (NSString *) kCTFontStyleNameAttribute] hash];
++        attrHash = attrHash * 31 + [[attributes objectForKey: (NSString *) kCTFontURLAttribute] hash];
++        NSNumber *bucketKey = [NSNumber numberWithUnsignedInteger: attrHash];
++        NSMutableArray *bucket = [seenBuckets objectForKey: bucketKey];
++        if (bucket != nil && [bucket containsObject: attributes])
+             continue;
+-        [seen addObject: attributes];
++        if (bucket == nil) {
++            bucket = [NSMutableArray arrayWithObject: attributes];
++            [seenBuckets setObject: bucket forKey: bucketKey];
++        } else {
++            [bucket addObject: attributes];
++        }
+ 
+         CTFontDescriptorRef match =
+                 CTFontDescriptorCreateWithAttributes((CFDictionaryRef) attributes);
+@@ -497,7 +543,17 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
+     // No match is reported as NULL, as CTFontCollection does.
+     if ([matches count] == 0)
+         return NULL;
+-    return (CFArrayRef) [matches copy];
++    NSArray *result = [matches copy];
++    if (isAllQuery) {
++        pthread_mutex_lock(&gAllMatchCacheLock);
++        if (O2FontInstalledFacesGeneration() == gen) {
++            [gAllMatchCache release];
++            gAllMatchCache = [result retain];
++            gAllMatchCacheGen = gen;
++        }
++        pthread_mutex_unlock(&gAllMatchCacheLock);
++    }
++    return (CFArrayRef) result;
+ }
+ 
+ // Not in the SDK headers, but exported by CoreText on macOS. Reading it on macOS 10.14.4 and 26.7.3: the third argument is a
+diff --git a/CoreText/CTFontManager.m b/CoreText/CTFontManager.m
+index ec69d15a2..2f2e3e9a3 100644
+--- a/CoreText/CTFontManager.m
++++ b/CoreText/CTFontManager.m
+@@ -40,8 +40,23 @@ bool CTFontManagerUnregisterGraphicsFont(CGFontRef font, CFErrorRef *error)
+     return false;
+ }
+ 
++static pthread_mutex_t gFontManagerCacheLock = PTHREAD_MUTEX_INITIALIZER;
++static uint64_t gCachedFamilyGen = 0;
++static NSArray *gCachedFamilyNames = nil;
++static uint64_t gCachedPostScriptGen = 0;
++static NSArray *gCachedPostScriptNames = nil;
++
+ CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
+ {
++    uint64_t gen = O2FontInstalledFacesGeneration();
++    pthread_mutex_lock(&gFontManagerCacheLock);
++    if (gCachedFamilyNames != nil && gCachedFamilyGen == gen) {
++        NSArray *hit = [gCachedFamilyNames copy];
++        pthread_mutex_unlock(&gFontManagerCacheLock);
++        return (CFArrayRef) hit;
++    }
++    pthread_mutex_unlock(&gFontManagerCacheLock);
++
+     NSArray *faces = O2FontCopyInstalledFaces(nil, nil, nil, nil);
+     NSMutableSet *families = [NSMutableSet set];
+     for (NSDictionary *face in faces) {
+@@ -50,9 +65,17 @@ CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
+             [families addObject: family];
+     }
+     [faces release];
+-    NSArray *sorted = [[families allObjects]
+-            sortedArrayUsingSelector: @selector(localizedStandardCompare:)];
+-    return (CFArrayRef) [sorted copy];
++    NSArray *sorted = [[[families allObjects]
++            sortedArrayUsingSelector: @selector(localizedStandardCompare:)] copy];
++
++    pthread_mutex_lock(&gFontManagerCacheLock);
++    if (O2FontInstalledFacesGeneration() == gen) {
++        [gCachedFamilyNames release];
++        gCachedFamilyNames = [sorted retain];
++        gCachedFamilyGen = gen;
++    }
++    pthread_mutex_unlock(&gFontManagerCacheLock);
++    return (CFArrayRef) sorted;
+ }
+ 
+ // The PostScript names of the faces installed in the font database (one per named face; variable
+@@ -60,6 +83,15 @@ CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
+ // the same name reported for several files appears once. Copy rule: the returned array is +1.
+ CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void)
+ {
++    uint64_t gen = O2FontInstalledFacesGeneration();
++    pthread_mutex_lock(&gFontManagerCacheLock);
++    if (gCachedPostScriptNames != nil && gCachedPostScriptGen == gen) {
++        NSArray *hit = [gCachedPostScriptNames copy];
++        pthread_mutex_unlock(&gFontManagerCacheLock);
++        return (CFArrayRef) hit;
++    }
++    pthread_mutex_unlock(&gFontManagerCacheLock);
++
+     NSArray *faces = O2FontCopyInstalledFaces(nil, nil, nil, nil);
+     NSMutableDictionary *byLowercase = [NSMutableDictionary dictionary];
+     for (NSDictionary *face in faces) {
+@@ -71,9 +103,17 @@ CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void)
+             [byLowercase setObject: name forKey: key];
+     }
+     [faces release];
+-    NSArray *sorted = [[byLowercase allValues]
+-            sortedArrayUsingSelector: @selector(localizedStandardCompare:)];
+-    return (CFArrayRef) [sorted copy];
++    NSArray *sorted = [[[byLowercase allValues]
++            sortedArrayUsingSelector: @selector(localizedStandardCompare:)] copy];
++
++    pthread_mutex_lock(&gFontManagerCacheLock);
++    if (O2FontInstalledFacesGeneration() == gen) {
++        [gCachedPostScriptNames release];
++        gCachedPostScriptNames = [sorted retain];
++        gCachedPostScriptGen = gen;
++    }
++    pthread_mutex_unlock(&gFontManagerCacheLock);
++    return (CFArrayRef) sorted;
+ }
+ 
+ // The registration lasts for the process whatever the scope asked for.
+diff --git a/Onyx2D/O2Font_freetype.m b/Onyx2D/O2Font_freetype.m
+index 726067d4a..c03b509b1 100644
+--- a/Onyx2D/O2Font_freetype.m
++++ b/Onyx2D/O2Font_freetype.m
+@@ -404,6 +404,25 @@ static NSMutableDictionary *genericStandInCache = nil;
+ // The font file and face index each name passed to -initWithFontName: resolved to, as an array of
+ // the file name and an NSNumber. The fonts only change when fonts are registered, which drops it.
+ static NSMutableDictionary *fontFileCache = nil;
++// Cached installed face enumerations (nil-language queries) and generation counter.
++static uint64_t gInstalledFacesGeneration = 1;
++static NSArray *cachedAllInstalledFaces = nil;
++static NSMutableDictionary *cachedFilteredFaces = nil;
++
++static void bumpInstalledFacesGenerationLocked(void) {
++    gInstalledFacesGeneration++;
++    [cachedAllInstalledFaces release];
++    cachedAllInstalledFaces = nil;
++    [cachedFilteredFaces removeAllObjects];
++}
++
++uint64_t O2FontInstalledFacesGeneration(void) {
++    uint64_t gen;
++    @synchronized([O2Font_freetype class]) {
++        gen = gInstalledFacesGeneration;
++    }
++    return gen;
++}
+ 
+ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
+     static NSMutableSet *registered = nil;
+@@ -429,6 +448,7 @@ O2FontRegistrationResult O2FontRegisterFontFile(NSString *path) {
+         [installedFontByName removeAllObjects];
+         [installedFontByFace removeAllObjects];
+         [coveringFontByQuery removeAllObjects];
++        bumpInstalledFacesGenerationLocked();
+     }
+     return O2FontRegistrationSucceeded;
+ }
+@@ -676,7 +696,44 @@ out:
+ NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
+                                   NSString *style, NSString *fullName)
+ {
+-    return copyInstalledFaces(family, postScriptName, style, fullName, nil);
++    BOOL isAll = (family == nil && postScriptName == nil && style == nil && fullName == nil);
++    NSString *cacheKey = nil;
++    uint64_t gen;
++
++    if (!isAll) {
++        cacheKey = [NSString stringWithFormat: @"%@\x1f%@\x1f%@\x1f%@",
++                    family != nil ? family : @"",
++                    postScriptName != nil ? postScriptName : @"",
++                    style != nil ? style : @"",
++                    fullName != nil ? fullName : @""];
++    }
++
++    @synchronized([O2Font_freetype class]) {
++        gen = gInstalledFacesGeneration;
++        if (isAll && cachedAllInstalledFaces != nil)
++            return [cachedAllInstalledFaces copy];
++        if (!isAll && cachedFilteredFaces != nil) {
++            NSArray *hit = [cachedFilteredFaces objectForKey: cacheKey];
++            if (hit != nil)
++                return [hit copy];
++        }
++    }
++
++    NSArray *faces = copyInstalledFaces(family, postScriptName, style, fullName, nil);
++
++    @synchronized([O2Font_freetype class]) {
++        if (gen == gInstalledFacesGeneration && faces != nil) {
++            if (isAll) {
++                [cachedAllInstalledFaces release];
++                cachedAllInstalledFaces = [faces copy];
++            } else {
++                if (cachedFilteredFaces == nil)
++                    cachedFilteredFaces = [[NSMutableDictionary alloc] init];
++                [cachedFilteredFaces setObject: [[faces copy] autorelease] forKey: cacheKey];
++            }
++        }
++    }
++    return faces;
+ }
+ 
+ NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSString *family,
+diff --git a/Onyx2D/include/Onyx2D/O2Font_freetype.h b/Onyx2D/include/Onyx2D/O2Font_freetype.h
+index 0ba7d3e4a..f561c6563 100644
+--- a/Onyx2D/include/Onyx2D/O2Font_freetype.h
++++ b/Onyx2D/include/Onyx2D/O2Font_freetype.h
+@@ -107,6 +107,10 @@ O2FontRegistrationResult O2FontRegisterGraphicsFont(O2FontRef font);
+ /* Removes a font that O2FontRegisterGraphicsFont registered. NotFound when it was not registered. */
+ O2FontRegistrationResult O2FontUnregisterGraphicsFont(O2FontRef font);
+ 
++/* Monotonically increasing generation bumped whenever fonts are registered or
++ * unregistered. Callers caching derived font lists compare against this value. */
++uint64_t O2FontInstalledFacesGeneration(void);
++
+ /* Lists the installed faces whose properties equal all of the non-nil
+  * arguments; no substitution takes place. Each element is a dictionary
+  * with the NSString keys @"family", @"postScriptName", @"style",

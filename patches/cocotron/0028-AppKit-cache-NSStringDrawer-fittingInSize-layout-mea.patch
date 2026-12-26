@@ -1,0 +1,150 @@
+From fee979f2c92835d1d38382b670963a02e6ccd19e Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 09:39:58 +0800
+Subject: [PATCH 28/43] AppKit: cache NSStringDrawer fittingInSize layout
+ measurements
+
+---
+ AppKit/NSStringDrawer.m | 76 ++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 71 insertions(+), 5 deletions(-)
+
+diff --git a/AppKit/NSStringDrawer.m b/AppKit/NSStringDrawer.m
+index 9da171513..0d6a4d9bc 100644
+--- a/AppKit/NSStringDrawer.m
++++ b/AppKit/NSStringDrawer.m
+@@ -36,6 +36,7 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+     NSDictionary* _attributes;
+     NSAttributedString* _attributedString;
+     NSSize _maxSize;
++    NSUInteger _maximumNumberOfLines;
+ }
+ 
+ -(instancetype) initWithString: (NSString *) string
+@@ -50,6 +51,24 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+                                        maxSize: (NSSize) size;
+ @end
+ 
++@interface NSStringDrawer_FitResult : NSObject {
++    @public
++    NSSize _size;
++    NSRange _lastLine;
++    BOOL _hasHiddenText;
++    NSUInteger _numberOfLines;
++}
++@end
++
++@implementation NSStringDrawer_FitResult
++@end
++
++@interface NSStringDrawer () {
++    NSCache *_fitCache;
++    NSStringDrawer_CacheItem *_fitProbeKey;
++}
++@end
++
+ @interface NSStringDrawer_Engine : NSObject {
+     NSTextStorage *_textStorage;
+     NSLayoutManager *_layoutManager;
+@@ -86,6 +105,10 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+         _drawCache = [NSCache new];
+         _drawCache.countLimit = 800;
+ 
++        _fitCache = [NSCache new];
++        _fitCache.countLimit = 2000;
++        _fitProbeKey = [NSStringDrawer_CacheItem alloc];
++
+         [_textStorage addLayoutManager: _layoutManager];
+         [_layoutManager addTextContainer: _textContainer];
+     }
+@@ -98,6 +121,13 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+     [_textContainer release];
+     [_cache release];
+     [_drawCache release];
++    [_fitCache release];
++    if (_fitProbeKey != nil) {
++        _fitProbeKey->_attributedString = nil;
++        _fitProbeKey->_string = nil;
++        _fitProbeKey->_attributes = nil;
++        [_fitProbeKey release];
++    }
+     [super dealloc];
+ }
+ 
+@@ -327,6 +357,23 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+     if ([astring length] == 0)
+         return NSZeroSize;
+ 
++    _fitProbeKey->_string = nil;
++    _fitProbeKey->_attributes = nil;
++    _fitProbeKey->_attributedString = astring;
++    _fitProbeKey->_maxSize = maxSize;
++    _fitProbeKey->_maximumNumberOfLines = maximumNumberOfLines;
++    NSStringDrawer_FitResult *cached = [_fitCache objectForKey: _fitProbeKey];
++    _fitProbeKey->_attributedString = nil;
++    if (cached != nil) {
++        if (lastLine != NULL)
++            *lastLine = cached->_lastLine;
++        if (hasHiddenText != NULL)
++            *hasHiddenText = cached->_hasHiddenText;
++        if (numberOfLines != NULL)
++            *numberOfLines = cached->_numberOfLines;
++        return cached->_size;
++    }
++
+     // Lay out with an unlimited height: a container that is too short makes the
+     // layout manager emit a clipped fragment for the line that does not fit.
+     [_textContainer setContainerSize: NSMakeSize(maxSize.width, NSStringDrawerLargeDimension)];
+@@ -377,13 +424,31 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
+         last = chars;
+     }
+ 
++    NSSize resultSize = NSMakeSize(width, height);
++    BOOL hidden = NSMaxRange(last) < [astring length];
++    NSUInteger lineCount = [lines count] / 2;
++
++    NSStringDrawer_FitResult *entry = [[NSStringDrawer_FitResult alloc] init];
++    entry->_size = resultSize;
++    entry->_lastLine = last;
++    entry->_hasHiddenText = hidden;
++    entry->_numberOfLines = lineCount;
++
++    NSStringDrawer_CacheItem *cacheKey = [[NSStringDrawer_CacheItem alloc]
++            initWithCopiedAttributedString: astring
++                                   maxSize: maxSize];
++    cacheKey->_maximumNumberOfLines = maximumNumberOfLines;
++    [_fitCache setObject: entry forKey: cacheKey];
++    [entry release];
++    [cacheKey release];
++
+     if (lastLine != NULL)
+         *lastLine = last;
+     if (hasHiddenText != NULL)
+-        *hasHiddenText = NSMaxRange(last) < [astring length];
++        *hasHiddenText = hidden;
+     if (numberOfLines != NULL)
+-        *numberOfLines = [lines count] / 2;
+-    return NSMakeSize(width, height);
++        *numberOfLines = lineCount;
++    return resultSize;
+ }
+ 
+ @end
+@@ -640,7 +705,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
+     else
+         h = [_string hash] ^ [_attributes hash];
+ 
+-    return h ^ ((unsigned long)(_maxSize.width * _maxSize.height));
++    return h ^ ((unsigned long)(_maxSize.width * _maxSize.height)) ^ (_maximumNumberOfLines * 2654435761UL);
+ }
+ 
+ - (BOOL) isEqual: (id) object {
+@@ -652,7 +717,8 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
+     }
+     NSStringDrawer_CacheItem *oo = (NSStringDrawer_CacheItem *) object;
+ 
+-    if (!CGSizeEqualToSize(_maxSize, oo->_maxSize))
++    if (!CGSizeEqualToSize(_maxSize, oo->_maxSize) ||
++        _maximumNumberOfLines != oo->_maximumNumberOfLines)
+         return NO;
+ 
+     if ((_attributedString == nil) != (oo->_attributedString == nil))

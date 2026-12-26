@@ -33,7 +33,7 @@ Slim smoke check in `--full`: **`PASS` (`tests_rc=0 word_win=1 word_crash=0`)**,
 - Generated with `python-pptx` inside the isolated project `.venv` (no system packages installed): `samples/m5/sample.pptx` (28,420 bytes; `zipfile.testzip()` = `None`, single title/content slide).
 - **Result vs M4.5 hand-crafted sample**:
   - The M4.5 `Repair` dialog (`"PowerPoint found a problem with content in sample.pptx"`) is **gone**.
-  - However, PowerPoint still shows `"Sorry, PowerPoint can't read /Volumes/SystemRoot/home/mf/MSOffice4Linux/samples/m5/sample.pptx."` with **zero crash** (`logs/m5/fast/smoke-powerpoint.png`).
+  - However, PowerPoint still shows `"Sorry, PowerPoint can't read /Volumes/SystemRoot/<REPO_ROOT>/samples/m5/sample.pptx."` with **zero crash** (`logs/m5/fast/smoke-powerpoint.png`).
   - Diagnostic check confirmed the alert persists for `/tmp/`, `/Users/mf/sample.pptx`, a version stripped of `thumbnail.jpeg`/`printerSettings1.bin`, and Office's own `Office Theme.thmx`. An I/O interpose trace showed PowerPoint opens `sample.pptx` and reads every ZIP entry through `ppt/slides/slide1.xml` (452 bytes) with no read failure, then closes the fd and displays the alert. Recorded as an open non-crashing item in `reports/M5-BLOCKERS.md`.
 
 ## Three-Application Screenshots & Regression Summary

@@ -1,0 +1,413 @@
+From 021a6b4fa328c6732214070b460b08dcfeb1390f Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:54 +0800
+Subject: [PATCH 07/11] CoreServices: implement CSIdentity current-user query
+ and UUID objects
+
+---
+ .../include/OSServices/CSIdentity.h           |  53 ++++
+ .../include/OSServices/CSIdentityQuery.h      |  46 ++++
+ .../include/OSServices/OSServices.h           |   2 +
+ .../src/OSServices/CMakeLists.txt             |   1 +
+ .../CoreServices/src/OSServices/CSIdentity.c  | 257 ++++++++++++++++++
+ 5 files changed, 359 insertions(+)
+ create mode 100644 src/frameworks/CoreServices/include/OSServices/CSIdentity.h
+ create mode 100644 src/frameworks/CoreServices/include/OSServices/CSIdentityQuery.h
+ create mode 100644 src/frameworks/CoreServices/src/OSServices/CSIdentity.c
+
+diff --git a/src/frameworks/CoreServices/include/OSServices/CSIdentity.h b/src/frameworks/CoreServices/include/OSServices/CSIdentity.h
+new file mode 100644
+index 000000000..5966951ad
+--- /dev/null
++++ b/src/frameworks/CoreServices/include/OSServices/CSIdentity.h
+@@ -0,0 +1,53 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#ifndef __CSIDENTITY__
++#define __CSIDENTITY__
++
++#include <CoreFoundation/CoreFoundation.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct __CSIdentity *CSIdentityRef;
++typedef CFIndex CSIdentityClass;
++typedef CFOptionFlags CSIdentityFlags;
++
++enum {
++    kCSIdentityClassUser = 1,
++    kCSIdentityClassGroup = 2,
++};
++
++enum {
++    kCSIdentityFlagNone = 0,
++    kCSIdentityFlagHidden = 1,
++};
++
++CFTypeID CSIdentityGetTypeID(void);
++CSIdentityClass CSIdentityGetClass(CSIdentityRef identity);
++CFStringRef CSIdentityGetFullName(CSIdentityRef identity);
++CFStringRef CSIdentityGetPosixName(CSIdentityRef identity);
++CFUUIDRef CSIdentityGetUUID(CSIdentityRef identity);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* __CSIDENTITY__ */
+diff --git a/src/frameworks/CoreServices/include/OSServices/CSIdentityQuery.h b/src/frameworks/CoreServices/include/OSServices/CSIdentityQuery.h
+new file mode 100644
+index 000000000..c09c141cf
+--- /dev/null
++++ b/src/frameworks/CoreServices/include/OSServices/CSIdentityQuery.h
+@@ -0,0 +1,46 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++#ifndef __CSIDENTITYQUERY__
++#define __CSIDENTITYQUERY__
++
++#include <OSServices/CSIdentity.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++typedef struct __CSIdentityQuery *CSIdentityQueryRef;
++typedef CFOptionFlags CSIdentityQueryFlags;
++
++enum {
++    kCSIdentityQueryGenerateUpdateEvents = 0x0001,
++    kCSIdentityQueryIncludeHiddenIdentities = 0x0002,
++};
++
++CFTypeID CSIdentityQueryGetTypeID(void);
++CSIdentityQueryRef CSIdentityQueryCreateForCurrentUser(CFAllocatorRef allocator);
++CFArrayRef CSIdentityQueryCopyResults(CSIdentityQueryRef query);
++Boolean CSIdentityQueryExecute(CSIdentityQueryRef query, CSIdentityQueryFlags flags, CFErrorRef *error);
++
++#ifdef __cplusplus
++}
++#endif
++
++#endif /* __CSIDENTITYQUERY__ */
+diff --git a/src/frameworks/CoreServices/include/OSServices/OSServices.h b/src/frameworks/CoreServices/include/OSServices/OSServices.h
+index 561ee3506..932577837 100644
+--- a/src/frameworks/CoreServices/include/OSServices/OSServices.h
++++ b/src/frameworks/CoreServices/include/OSServices/OSServices.h
+@@ -23,3 +23,5 @@
+ #include <OSServices/OpenTransportProviders.h>
+ #include <OSServices/OpenTransportProtocol.h>
+ #include <OSServices/Power.h>
++#include <OSServices/CSIdentity.h>
++#include <OSServices/CSIdentityQuery.h>
+diff --git a/src/frameworks/CoreServices/src/OSServices/CMakeLists.txt b/src/frameworks/CoreServices/src/OSServices/CMakeLists.txt
+index 608f38d9d..44a92c1d0 100644
+--- a/src/frameworks/CoreServices/src/OSServices/CMakeLists.txt
++++ b/src/frameworks/CoreServices/src/OSServices/CMakeLists.txt
+@@ -13,6 +13,7 @@ add_framework(OSServices
+ 	PARENT "CoreServices"
+ 
+ 	SOURCES
++		CSIdentity.c
+ 		Power.c
+ 		OTUtils.c
+ 		OTEngine.c
+diff --git a/src/frameworks/CoreServices/src/OSServices/CSIdentity.c b/src/frameworks/CoreServices/src/OSServices/CSIdentity.c
+new file mode 100644
+index 000000000..315cf4862
+--- /dev/null
++++ b/src/frameworks/CoreServices/src/OSServices/CSIdentity.c
+@@ -0,0 +1,257 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// CoreServices identity objects. The local identity authority is backed by the POSIX user database:
++// the current-user query produces one user identity with the POSIX name and full name of getpwuid(),
++// and a stable UUID derived from the user name and uid (the local directory service in a Darling
++// prefix does not provide GeneratedUID records for every POSIX user). The objects are real
++// CoreFoundation types, so CFRetain/CFRelease/CFEqual/CFHash work as for the system identities.
++
++#include <OSServices/CSIdentity.h>
++#include <OSServices/CSIdentityQuery.h>
++#include <CoreFoundation/CoreFoundation.h>
++#include <CoreFoundation/CFRuntime.h>
++#include <pthread.h>
++#include <pwd.h>
++#include <stdint.h>
++#include <string.h>
++#include <sys/types.h>
++#include <unistd.h>
++
++struct __CSIdentity {
++    CFRuntimeBase base;
++    CFUUIDRef uuid;
++    CFStringRef fullName;
++    CFStringRef posixName;
++    CSIdentityClass identityClass;
++};
++
++struct __CSIdentityQuery {
++    CFRuntimeBase base;
++    CFArrayRef results;
++    Boolean executed;
++};
++
++static CFTypeID gIdentityTypeID = _kCFRuntimeNotATypeID;
++static CFTypeID gIdentityQueryTypeID = _kCFRuntimeNotATypeID;
++static pthread_once_t gIdentityTypesOnce = PTHREAD_ONCE_INIT;
++
++static void identityFinalize(CFTypeRef cf)
++{
++    CSIdentityRef identity = (CSIdentityRef) cf;
++    if (identity->uuid != NULL)
++        CFRelease(identity->uuid);
++    if (identity->fullName != NULL)
++        CFRelease(identity->fullName);
++    if (identity->posixName != NULL)
++        CFRelease(identity->posixName);
++}
++
++static void queryFinalize(CFTypeRef cf)
++{
++    CSIdentityQueryRef query = (CSIdentityQueryRef) cf;
++    if (query->results != NULL)
++        CFRelease(query->results);
++}
++
++static const CFRuntimeClass identityClass = {
++    .version = 0,
++    .className = "CSIdentity",
++    .finalize = identityFinalize,
++};
++
++static const CFRuntimeClass identityQueryClass = {
++    .version = 0,
++    .className = "CSIdentityQuery",
++    .finalize = queryFinalize,
++};
++
++static void registerIdentityTypes(void)
++{
++    gIdentityTypeID = _CFRuntimeRegisterClass(&identityClass);
++    gIdentityQueryTypeID = _CFRuntimeRegisterClass(&identityQueryClass);
++}
++
++CFTypeID CSIdentityGetTypeID(void)
++{
++    pthread_once(&gIdentityTypesOnce, registerIdentityTypes);
++    return gIdentityTypeID;
++}
++
++CFTypeID CSIdentityQueryGetTypeID(void)
++{
++    pthread_once(&gIdentityTypesOnce, registerIdentityTypes);
++    return gIdentityQueryTypeID;
++}
++
++static Boolean isIdentity(CFTypeRef cf)
++{
++    return cf != NULL && CFGetTypeID(cf) == CSIdentityGetTypeID();
++}
++
++static Boolean isQuery(CFTypeRef cf)
++{
++    return cf != NULL && CFGetTypeID(cf) == CSIdentityQueryGetTypeID();
++}
++
++static CFUUIDRef createStableUUID(const char *posixName, uid_t uid)
++{
++    // FNV-1a over the user name and uid gives a deterministic UUID for the same POSIX user.
++    uint64_t hash1 = 1469598103934665603ULL;
++    uint64_t hash2 = 1099511628211ULL;
++    const char *prefix = "darling-csidentity:";
++    for (const char *p = prefix; *p != '\0'; p++) {
++        hash1 ^= (unsigned char) *p;
++        hash1 *= 1099511628211ULL;
++    }
++    for (const char *p = posixName; *p != '\0'; p++) {
++        hash1 ^= (unsigned char) *p;
++        hash1 *= 1099511628211ULL;
++        hash2 ^= (unsigned char) *p;
++        hash2 *= 1099511628211ULL;
++    }
++    for (size_t i = 0; i < sizeof(uid); i++) {
++        unsigned char byte = (unsigned char) ((uid >> (8 * i)) & 0xff);
++        hash1 ^= byte;
++        hash1 *= 1099511628211ULL;
++        hash2 ^= byte;
++        hash2 *= 1099511628211ULL;
++    }
++    UInt8 bytes[16];
++    for (int i = 0; i < 8; i++) {
++        bytes[i] = (UInt8) (hash1 >> (8 * i));
++        bytes[8 + i] = (UInt8) (hash2 >> (8 * i));
++    }
++    // Version 5 (name-based) UUID layout.
++    bytes[6] = (bytes[6] & 0x0f) | 0x50;
++    bytes[8] = (bytes[8] & 0x3f) | 0x80;
++    return CFUUIDCreateWithBytes(kCFAllocatorDefault,
++        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
++        bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]);
++}
++
++static CSIdentityRef createCurrentUserIdentity(void)
++{
++    struct passwd *pw = getpwuid(getuid());
++    const char *posixName = (pw != NULL && pw->pw_name != NULL) ? pw->pw_name : "unknown";
++    const char *fullName = (pw != NULL && pw->pw_gecos != NULL) ? pw->pw_gecos : posixName;
++    // pw_gecos uses commas for additional fields; the display name is the part before the first comma.
++    char nameBuffer[256];
++    size_t length = 0;
++    while (fullName[length] != '\0' && fullName[length] != ',' && length + 1 < sizeof(nameBuffer)) {
++        nameBuffer[length] = fullName[length];
++        length++;
++    }
++    nameBuffer[length] = '\0';
++    if (length == 0) {
++        strncpy(nameBuffer, posixName, sizeof(nameBuffer) - 1);
++        nameBuffer[sizeof(nameBuffer) - 1] = '\0';
++    }
++
++    CSIdentityRef identity = (CSIdentityRef) _CFRuntimeCreateInstance(kCFAllocatorDefault,
++        CSIdentityGetTypeID(), sizeof(struct __CSIdentity) - sizeof(CFRuntimeBase), NULL);
++    if (identity == NULL)
++        return NULL;
++    identity->posixName = CFStringCreateWithCString(kCFAllocatorDefault, posixName, kCFStringEncodingUTF8);
++    identity->fullName = CFStringCreateWithCString(kCFAllocatorDefault, nameBuffer, kCFStringEncodingUTF8);
++    identity->uuid = createStableUUID(posixName, getuid());
++    identity->identityClass = kCSIdentityClassUser;
++    if (identity->posixName == NULL || identity->fullName == NULL || identity->uuid == NULL) {
++        CFRelease(identity);
++        return NULL;
++    }
++    return identity;
++}
++
++CSIdentityClass CSIdentityGetClass(CSIdentityRef identity)
++{
++    if (!isIdentity(identity))
++        return 0;
++    return identity->identityClass;
++}
++
++CFStringRef CSIdentityGetFullName(CSIdentityRef identity)
++{
++    if (!isIdentity(identity))
++        return NULL;
++    return identity->fullName;
++}
++
++CFStringRef CSIdentityGetPosixName(CSIdentityRef identity)
++{
++    if (!isIdentity(identity))
++        return NULL;
++    return identity->posixName;
++}
++
++CFUUIDRef CSIdentityGetUUID(CSIdentityRef identity)
++{
++    if (!isIdentity(identity))
++        return NULL;
++    return identity->uuid;
++}
++
++CSIdentityQueryRef CSIdentityQueryCreateForCurrentUser(CFAllocatorRef allocator)
++{
++    CSIdentityQueryRef query = (CSIdentityQueryRef) _CFRuntimeCreateInstance(allocator,
++        CSIdentityQueryGetTypeID(), sizeof(struct __CSIdentityQuery) - sizeof(CFRuntimeBase), NULL);
++    if (query == NULL)
++        return NULL;
++    query->results = NULL;
++    query->executed = false;
++    return query;
++}
++
++Boolean CSIdentityQueryExecute(CSIdentityQueryRef query, CSIdentityQueryFlags flags, CFErrorRef *error)
++{
++    (void) flags;
++    if (!isQuery(query)) {
++        if (error != NULL)
++            *error = CFErrorCreate(kCFAllocatorDefault, CFSTR("CSIdentityErrorDomain"), 1, NULL);
++        return false;
++    }
++    if (query->executed && query->results != NULL)
++        return true;
++    CSIdentityRef identity = createCurrentUserIdentity();
++    if (identity == NULL) {
++        if (error != NULL)
++            *error = CFErrorCreate(kCFAllocatorDefault, CFSTR("CSIdentityErrorDomain"), 2, NULL);
++        return false;
++    }
++    const void *values[1] = { identity };
++    CFArrayRef results = CFArrayCreate(kCFAllocatorDefault, values, 1, &kCFTypeArrayCallBacks);
++    CFRelease(identity);
++    if (results == NULL) {
++        if (error != NULL)
++            *error = CFErrorCreate(kCFAllocatorDefault, CFSTR("CSIdentityErrorDomain"), 2, NULL);
++        return false;
++    }
++    if (query->results != NULL)
++        CFRelease(query->results);
++    query->results = results;
++    query->executed = true;
++    return true;
++}
++
++CFArrayRef CSIdentityQueryCopyResults(CSIdentityQueryRef query)
++{
++    if (!isQuery(query) || query->results == NULL)
++        return CFArrayCreate(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks);
++    return CFArrayCreateCopy(kCFAllocatorDefault, query->results);
++}

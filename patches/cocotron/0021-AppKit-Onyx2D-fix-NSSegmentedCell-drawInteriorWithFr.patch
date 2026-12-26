@@ -1,0 +1,129 @@
+From 2e2da38b92d353bda28e2408cc53b11aebc8be98 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 07:05:59 +0800
+Subject: [PATCH 21/43] AppKit/Onyx2D: fix NSSegmentedCell
+ drawInteriorWithFrame, NSDocument close lifetime, and pure X/Y glyph
+ reflection
+
+---
+ AppKit/NSDocument.m                         |  2 ++
+ AppKit/NSSegmentedControl/NSSegmentedCell.m | 38 ++++++++++++++-------
+ Onyx2D/O2Context_builtin_FT.m               | 12 ++++---
+ 3 files changed, 35 insertions(+), 17 deletions(-)
+
+diff --git a/AppKit/NSDocument.m b/AppKit/NSDocument.m
+index 82f338e76..0f0fe4609 100644
+--- a/AppKit/NSDocument.m
++++ b/AppKit/NSDocument.m
+@@ -1125,6 +1125,7 @@ static int untitled_document_number = 0;
+ }
+ 
+ - (void) close {
++    [self retain];
+     if (NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
+         NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
+         [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];
+@@ -1150,6 +1151,7 @@ static int untitled_document_number = 0;
+     }
+ 
+     [[NSDocumentController sharedDocumentController] removeDocument: self];
++    [self autorelease];
+ }
+ 
+ // Tells the delegate of -canCloseDocumentWithDelegate:shouldCloseSelector:contextInfo: what was decided.
+diff --git a/AppKit/NSSegmentedControl/NSSegmentedCell.m b/AppKit/NSSegmentedControl/NSSegmentedCell.m
+index 058eb57c4..0a6367e52 100644
+--- a/AppKit/NSSegmentedControl/NSSegmentedCell.m
++++ b/AppKit/NSSegmentedControl/NSSegmentedCell.m
+@@ -720,8 +720,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
+         free(widths);
+ }
+ 
+-- (void) drawWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
+-
++- (void) drawInteriorWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
+     int i = 0, count = [self segmentCount];
+     if (count == 0)
+         return;
+@@ -730,17 +729,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
+     if ([_segmentComputedWidths count] != count)
+         [self _recomputeSegmentWidths];
+ 
+-    if (_style == NSSegmentStyleAutomatic || _style == NSSegmentStyleRounded) {
+-        [self _drawAquaWithFrame: cellFrame inView: controlView];
+-        _lastDrawRect = cellFrame;
+-        return;
+-    }
+-    if ([self _isTextured]) {
+-        [self _drawTexturedWithFrame: cellFrame inView: controlView];
+-        _lastDrawRect = cellFrame;
+-        return;
+-    }
+-
+     CGFloat stackWidths[32];
+     CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
+     [self _fittedSegmentWidthsForWidth: NSWidth(cellFrame) into: widths];
+@@ -763,6 +751,30 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
+     _lastDrawRect = cellFrame;
+ }
+ 
++- (void) drawWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
++
++    int i = 0, count = [self segmentCount];
++    if (count == 0)
++        return;
++
++    if ([_segmentComputedWidths count] != count)
++        [self _recomputeSegmentWidths];
++
++    if (_style == NSSegmentStyleAutomatic || _style == NSSegmentStyleRounded) {
++        [self _drawAquaWithFrame: cellFrame inView: controlView];
++        _lastDrawRect = cellFrame;
++        return;
++    }
++    if ([self _isTextured]) {
++        [self _drawTexturedWithFrame: cellFrame inView: controlView];
++        _lastDrawRect = cellFrame;
++        return;
++    }
++
++    (void) i;
++    [self drawInteriorWithFrame: cellFrame inView: controlView];
++}
++
+ - (NSSize) cellSize {
+     NSSize cellSize = NSMakeSize(0., 0.);
+ 
+diff --git a/Onyx2D/O2Context_builtin_FT.m b/Onyx2D/O2Context_builtin_FT.m
+index c91c83e72..ef985bb3e 100644
+--- a/Onyx2D/O2Context_builtin_FT.m
++++ b/Onyx2D/O2Context_builtin_FT.m
+@@ -274,20 +274,24 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
+         BOOL quantize = _allowsFontSubpixelQuantization && _shouldSubpixelQuantizeFonts;
+         NSUInteger steps = O2FreeTypeSubpixelSteps(quantize);
+ 
+-        // Rotation and shear of the text rendering matrix are applied to the
+-        // glyph outlines; plain scaling is already folded into the size.
++        // Rotation, shear, and pure X/Y reflections of the text rendering
++        // matrix are applied to the glyph outlines; plain scaling is already
++        // folded into the size. Device y points down while FreeType's y points
++        // up, so upright rendering corresponds to a > 0 and d < 0.
+         O2FreeTypeGlyphMatrix glyphMatrix = { 0x10000, 0, 0, 0x10000 };
+         const O2FreeTypeGlyphMatrix *matrix = NULL;
+         O2Float scale = scaleY;
+         if (scale > 0 && (fabs(Trm.b) > 1e-6 || fabs(Trm.c) > 1e-6)) {
+-            // Device y points down while FreeType's y points up; the upright
+-            // rendering corresponds to a negative d.
+             O2Float flip = Trm.d < 0 || (Trm.d == 0 && Trm.b > 0) ? 1 : -1;
+             glyphMatrix.xx = (FT_Fixed) lround(Trm.a / scale * 0x10000);
+             glyphMatrix.xy = (FT_Fixed) lround(Trm.c / scale * 0x10000);
+             glyphMatrix.yx = (FT_Fixed) lround(flip * -Trm.b / scale * 0x10000);
+             glyphMatrix.yy = (FT_Fixed) lround(flip * -Trm.d / scale * 0x10000);
+             matrix = &glyphMatrix;
++        } else if (Trm.a < 0 || Trm.d > 0) {
++            glyphMatrix.xx = (FT_Fixed) (Trm.a < 0 ? -0x10000 : 0x10000);
++            glyphMatrix.yy = (FT_Fixed) (Trm.d > 0 ? -0x10000 : 0x10000);
++            matrix = &glyphMatrix;
+         }
+ 
+         // The blend function left by the last fill may be a plain copy (opaque paint): pick it for this paint.

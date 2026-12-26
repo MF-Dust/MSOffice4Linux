@@ -19,13 +19,14 @@
 | **M7** | `m7` / `3a88a41` | `efb44cd29` | 微软登录页 WebView 白屏/挂起根治、SVG/XHR 异步渲染验收与空间瘦身收口 |
 | **M8** | `m8` / `f9301d2` | `015816b48` | WebKit 缓存 XHR 堆损坏（`MADV_DONTNEED` → `MADV_COLD`）根治、PowerPoint `can't read`（`NSAccessibility` 属性）修复 |
 | **M9** | `m9` / `75dcd46` | `43a7be861` | Excel 首启门控定位（`SetupUI_HasAppCompletedFirstRun`）、CoreText 拉丁/中文/数学分层字体回退修复 |
-| **M9.5** | `m9.5` / `bba3942` | `59731b90c` | 激活态三应用验收、39 页物理课件性能与交互修复：SSE2 渐变/遮罩与零拷贝图层池（`NSThemeFrame.drawRect` -88.0%）、右键菜单、退出卡死、空白窗格、`-[NSEvent context]`（演讲者视图翻页 `SIGILL`）、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询；`--fast` **57/57 PASS (40.0s)** |
+| **M9.5** | `m9.5` / `bba3942` | `59731b90c` | 激活态三应用验收、39 页复杂演示文稿样本性能与交互修复：SSE2 渐变/遮罩与零拷贝图层池（`NSThemeFrame.drawRect` -88.0%）、右键菜单、退出卡死、空白窗格、`-[NSEvent context]`（演讲者视图翻页 `SIGILL`）、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询；`--fast` **57/57 PASS (40.0s)** |
 | **M10-A** | `m10-polish` / `1f34612` | `65e61344c` | Office 2016 日常可用性五项清零（含模板库缩略图/标题/按钮文字修复与 `NSOpenPanel validateVisibleColumns`）：字体枚举/描述符哈希缓存、Excel 保存 XML 闭环、PowerPoint 原地 `Cmd+S` 保存 XML 闭环、Word 12/12 退出压测零崩溃；`--fast` **63/63 PASS (34.4s)** |
 | **M10-P** | `m10-perf` | `956612bbf` | 渲染/交互/启动性能优化：`O2ColorConversion` LUT + 转换缓存（全窗 **`8.7×`**）、16.16 定点直读双线性缩放（**`2.4×`**）、`x86_64` SSE2 混合（**`9.7×`**）、平滑偏好缓存与单遍纯色字形（**`2.8×`–`3.1×`**）、真实脏区收敛（光标闪烁 **`19.0×`** / 悬停 **`10.6×`** / 输入 **`7.3×`**）+ 事件合并 + opt-in MIT-SHM；暖启动首帧提速 **`8.4%`–`14.7%`**；`--fast` **64/64 PASS (39.9s)** |
 
 ## 专项与顶层文档
 
 - [STORAGE.md](STORAGE.md) — 磁盘占用审计、历史前缀清理、WebKit 中间产物回收与 Btrfs 独占空间记录
+- [PUBLISH-AUDIT.md](PUBLISH-AUDIT.md) — GitHub 开源发布前安全、合规、隐私扫描与去硬编码审计报告
 
 ## 分阶段报告目录
 
@@ -107,7 +108,7 @@
 - [M9-BLOCKERS.md](m9/M9-BLOCKERS.md) — M9 遗留问题与合规边界
 
 ### M9.5 — Office 2016 激活态全功能验收（[m9.5/](m9.5/)）
-- [M9.5-ACTIVATED-VERIFICATION.md](m9.5/M9.5-ACTIVATED-VERIFICATION.md) — 三应用激活态渲染、Word `.docx` 保存 XML 校验、39 页物理课件性能对比、演讲者视图与实机修复验收、`--fast` 57/57 回归与空间复核
+- [M9.5-ACTIVATED-VERIFICATION.md](m9.5/M9.5-ACTIVATED-VERIFICATION.md) — 三应用激活态渲染、Word `.docx` 保存 XML 校验、39 页复杂演示文稿样本性能对比、演讲者视图与实机修复验收、`--fast` 57/57 回归与空间复核
 - [M9.5-PATCHES.md](m9.5/M9.5-PATCHES.md) — M9.5 全量 Darling/项目补丁明细（至 `59731b90c` / `58315d8`）与 7 组件 SHA-256 校验
 - [M9.5-BLOCKERS.md](m9.5/M9.5-BLOCKERS.md) — 已关闭缺陷与待 M10 解决的真实遗留项（无响应挂起待复现、`dwrite10` 首次点击顿挫、Word `0x...391`、Excel 恢复弹窗、PowerPoint `(Read-Only)`）
 

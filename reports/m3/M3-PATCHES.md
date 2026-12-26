@@ -6,7 +6,7 @@ and passes after. No Office binary is modified. No system package is installed.
 
 ## Repository commits
 
-### Project repository (`/home/mf/MSOffice4Linux`, branch `m3`)
+### Project repository (`<REPO_ROOT>`, branch `m3`)
 
 | Commit | Description |
 |---|---|

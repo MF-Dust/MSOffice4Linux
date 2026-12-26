@@ -90,7 +90,7 @@
 
 ### 环境与命令
 
-- DPREFIX：`/home/mf/MSOffice4Linux/dprefix-m1`（新建；与 M0 的 `dprefix-m0` 隔离）
+- DPREFIX：`<REPO_ROOT>/dprefix-m1`（新建；与 M0 的 `dprefix-m0` 隔离）
 - 模式：`DARLING_ROOTLESS=1`，`DARLING_DISABLE_PTRAUTH=1`
 - 显示：Xvfb `:99`（1280x800x24）+ `DISPLAY=:99` + `DARLING_APPKIT_BACKEND=x11`（沿用 M0 验证成功的 X11 后端）
 - 部署：将 `installed/Applications/Microsoft Word.app` 复制到 `dprefix-m1/Applications/`；

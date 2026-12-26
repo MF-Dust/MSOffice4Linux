@@ -1,0 +1,54 @@
+From e962793a5cc1e56244c70063e04f7c89e9f2aa33 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 12:51:23 +0800
+Subject: [PATCH 33/43] Onyx2D/CoreGraphics: use O2Context_builtin_FT for
+ pooled layer contexts, default doubleClickInterval to 0.5s, preserve
+ clickState on drag
+
+---
+ CoreGraphics/CGEventSource.m             | 2 +-
+ CoreGraphics/X11.backend/CGSX11Pointer.m | 2 ++
+ Onyx2D/O2BitmapContext.m                 | 4 +++-
+ 3 files changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/CoreGraphics/CGEventSource.m b/CoreGraphics/CGEventSource.m
+index 0d3b98644..f8849aafb 100644
+--- a/CoreGraphics/CGEventSource.m
++++ b/CoreGraphics/CGEventSource.m
+@@ -546,7 +546,7 @@ uint32_t CGEventSourceCounterForEventType(CGEventSourceStateID stateID,
+ // reported before the window system's pointer was decoded here, and what clicks were grouped by.
+ double _CGSDoubleClickInterval(void)
+ {
+-	double interval = 1.0;
++	double interval = 0.5;
+ 	CFTypeRef value = CFPreferencesCopyAppValue(CFSTR("com.apple.mouse.doubleClickThreshold"), kCFPreferencesAnyApplication);
+ 
+ 	if (value != NULL)
+diff --git a/CoreGraphics/X11.backend/CGSX11Pointer.m b/CoreGraphics/X11.backend/CGSX11Pointer.m
+index 62c44e35f..1147e1865 100644
+--- a/CoreGraphics/X11.backend/CGSX11Pointer.m
++++ b/CoreGraphics/X11.backend/CGSX11Pointer.m
+@@ -232,6 +232,8 @@ static int64_t buttonNumberForX(unsigned int xButton) {
+         }
+         if (!frozen)
+             [self takeDeltaForRoot: root x: &deltaX y: &deltaY];
++        if (type != kCGEventMouseMoved && button < 32 && _downClickState[button] > 0)
++            clickState = _downClickState[button];
+     } else {
+         BOOL pressed = ev->type == ButtonPress;
+         switch (xButton) {
+diff --git a/Onyx2D/O2BitmapContext.m b/Onyx2D/O2BitmapContext.m
+index 957109f66..b17f99fe4 100644
+--- a/Onyx2D/O2BitmapContext.m
++++ b/Onyx2D/O2BitmapContext.m
+@@ -138,7 +138,9 @@ O2ContextRef O2BitmapContextCreatePooledLayer(size_t width, size_t height,
+             bitmapInfo);
+     if (surface == nil)
+         return nil;
+-    Class ctxClass = NSClassFromString(@"O2Context_builtin");
++    Class ctxClass = NSClassFromString(@"O2Context_builtin_FT");
++    if (ctxClass == Nil)
++        ctxClass = NSClassFromString(@"O2Context_builtin");
+     if (ctxClass == Nil)
+         ctxClass = [O2BitmapContext class];
+     O2ContextRef ctx = [[ctxClass alloc] initWithSurface: surface flipped: NO];

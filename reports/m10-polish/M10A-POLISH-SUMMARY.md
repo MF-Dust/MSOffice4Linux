@@ -35,7 +35,7 @@
 - `xl/worksheets/sheet1.xml`：`B2 = 42`、`B3 = 25`、`B4 = <f>SUM(B2:B3)</f><v>67</v>`。
 
 ### 2. PowerPoint（`logs/m10/work/ppt_m10_edit.pptx`，源 `clean_sample.pptx`）
-- 直接通过 CLI 打开 `/Volumes/SystemRoot/home/mf/MSOffice4Linux/logs/m10/work/ppt_m10_edit.pptx`，窗口标题无 `(Read-Only)`，`File -> Save` `enabled=1`。
+- 直接通过 CLI 打开 `/Volumes/SystemRoot/<REPO_ROOT>/logs/m10/work/ppt_m10_edit.pptx`，窗口标题无 `(Read-Only)`，`File -> Save` `enabled=1`。
 - 在备注栏输入 `M10Notes`，按 **`Cmd+S` (`Super_L+s`)** 触发保存并在确认弹窗点击 **`[Save]`**，文件体积 **`28,420 B → 40,679 B`**。
 - `ppt/notesSlides/notesSlide1.xml`：`['M10Notes', '1']`。
 - `ppt/slides/slide1.xml`：`['DarlingOffice M5 Sample', 'Hello from PowerPoint under Darling!', 'CFCalendar &amp; fontconfig thread-safety fixed.']`。

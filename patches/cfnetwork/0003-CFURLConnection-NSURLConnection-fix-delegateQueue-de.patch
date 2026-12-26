@@ -1,0 +1,517 @@
+From 32c533f8a0f7f58ec578f6b1ae320347f849f1a2 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 14:20:49 +0800
+Subject: [PATCH 3/3] CFURLConnection/NSURLConnection: fix delegateQueue
+ deadlocks, FIFO ordering, cache race, and unmapData
+
+---
+ src/URL/CFCachedURLResponse.c     |   2 +-
+ src/URL/CFURLConnection.c         |  49 ++++--
+ src/URL/NSURLConnection.m         | 255 +++++++++++++++---------------
+ src/URL/NSURLConnectionInternal.h |   2 +
+ 4 files changed, 167 insertions(+), 141 deletions(-)
+
+diff --git a/src/URL/CFCachedURLResponse.c b/src/URL/CFCachedURLResponse.c
+index 7fb8230..960ab01 100644
+--- a/src/URL/CFCachedURLResponse.c
++++ b/src/URL/CFCachedURLResponse.c
+@@ -327,7 +327,7 @@ Boolean _CFCachedURLResponseCacheToMemory(CFCachedURLResponseRef cachedResponse,
+ }
+ 
+ 
+-static void unmapData(void* info, void* bytes) {
++static void unmapData(void* bytes, void* info) {
+     munmap(bytes, (size_t)(uintptr_t)info);
+ }
+ 
+diff --git a/src/URL/CFURLConnection.c b/src/URL/CFURLConnection.c
+index 964e303..bfd8871 100644
+--- a/src/URL/CFURLConnection.c
++++ b/src/URL/CFURLConnection.c
+@@ -24,6 +24,7 @@
+ #include "CFRuntime.h"
+ #include <zlib.h>
+ #include <pthread.h>
++#include <dispatch/dispatch.h>
+ #include "CFHTTPCookieStorage.h"
+ 
+ // A connection property: a CFBoolean, whether the loader may sniff the MIME
+@@ -407,17 +408,9 @@ static void queueConnectionEvent(struct _CFURLConnection *connection,
+                                  ConnectionEventType type, CFTypeRef payload) {
+     assert(!connection->finished);
+ 
+-    OSSpinLockLock(&connection->eventsLock);
+-    if (!connection->events) {
+-        connection->events = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+-    }
+-    ConnectionEvent *event = connectionEventAllocate(type, payload);
+-    CFArrayAppendValue(connection->events, event);
+-    CFRelease(event);
+-    OSSpinLockUnlock(&connection->eventsLock);
+-
+-    signalConnectionSource(connection);
+-
++    /* Update connection state and caching array BEFORE publishing the event
++     * and waking the loader run loop, so eventsLock provides happens-before
++     * between CFURLConnectionManager and connectionSourcePerform/finishCaching. */
+     switch (type) {
+         case kConnectionEventGotResponse: {
+             assert(!connection->response);
+@@ -437,6 +430,17 @@ static void queueConnectionEvent(struct _CFURLConnection *connection,
+         }
+     }
+ 
++    OSSpinLockLock(&connection->eventsLock);
++    if (!connection->events) {
++        connection->events = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
++    }
++    ConnectionEvent *event = connectionEventAllocate(type, payload);
++    CFArrayAppendValue(connection->events, event);
++    CFRelease(event);
++    OSSpinLockUnlock(&connection->eventsLock);
++
++    signalConnectionSource(connection);
++
+     if (type & kConnectionEventFinishedBit) {
+         connection->finished = true;
+         broadcastConnectionState(connection, true);
+@@ -886,6 +890,17 @@ void CFURLConnectionSetHandler(CFURLConnectionRef conn, const CFURLConnectionHan
+     connection->handler.info = connection->handler.retain(connection->handler.info);
+ }
+ 
++static void finishConnectionAsync(void *ctx) {
++    struct _CFURLConnection *connection = (struct _CFURLConnection *)ctx;
++    void *pool = _objc_autoreleasePoolPush();
++    finishCaching(connection);
++    if (connection->handler.finished) {
++        connection->handler.finished(connection->handler.info);
++    }
++    CFRelease(connection);
++    _objc_autoreleasePoolPop(pool);
++}
++
+ static void connectionSourcePerform(struct _CFURLConnection *connection) {
+     ConnectionEvent *event;
+     while ((event = dequeueConnectionEvent(connection))) {
+@@ -912,10 +927,12 @@ static void connectionSourcePerform(struct _CFURLConnection *connection) {
+                 break;
+             }
+             case kConnectionEventFinished: {
+-                finishCaching(connection);
+-                if (connection->handler.finished) {
+-                    connection->handler.finished(connection->handler.info);
+-                }
++                /* Do not block the shared NSURLConnectionLoader run loop thread
++                 * inside willCacheResponse/finished while another connection (e.g.
++                 * synchronous XHR) is waiting on the main thread. */
++                CFRetain(connection);
++                dispatch_async_f(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0),
++                                 connection, finishConnectionAsync);
+                 break;
+             }
+             default: {
+@@ -958,7 +975,7 @@ void CFURLConnectionScheduleWithRunLoop(CFURLConnectionRef conn, CFRunLoopRef ru
+         connection->source = CFRunLoopSourceCreate(NULL, 0, &context);
+         if (connection->runLoop != NULL)
+             CFRelease(connection->runLoop);
+-        connection->runLoop = (CFRunLoopRef)CFRetain(CFRunLoopGetCurrent());
++        connection->runLoop = (CFRunLoopRef)CFRetain(runLoop ? runLoop : CFRunLoopGetCurrent());
+         if (connection->modes == NULL)
+             connection->modes = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+         createdSource = true;
+diff --git a/src/URL/NSURLConnection.m b/src/URL/NSURLConnection.m
+index caf6268..8f51ca6 100644
+--- a/src/URL/NSURLConnection.m
++++ b/src/URL/NSURLConnection.m
+@@ -39,16 +39,64 @@
+ @implementation NSURLConnectionInternal
+ 
+ #if __BLOCKS__
++- (void)_drainDelegateBlocks
++{
++    while (true) {
++        void (^block)(void) = nil;
++        @synchronized (self) {
++            if ([_pendingDelegateBlocks count] == 0) {
++                _drainingDelegateQueue = NO;
++                return;
++            }
++            block = [[_pendingDelegateBlocks objectAtIndex:0] retain];
++            [_pendingDelegateBlocks removeObjectAtIndex:0];
++        }
++        NS_AUTORELEASEPOOL_BEGIN
++            block();
++        NS_AUTORELEASEPOOL_END
++        [block release];
++    }
++}
++
+ - (void)_callBlock:(void(^)(void))block async:(BOOL)async
+ {
+     if (_delegateQueue == nil) {
+         block();
+-    } else {
+-        NSBlockOperation *operation = [NSBlockOperation blockOperationWithBlock:block];
+-        [_delegateQueue addOperation:operation];
+-        if (!async) {
+-            [operation waitUntilFinished];
++        return;
++    }
++
++    dispatch_semaphore_t sem = async ? NULL : dispatch_semaphore_create(0);
++    void (^copied)(void) = [^{
++        block();
++        if (sem != NULL) {
++            dispatch_semaphore_signal(sem);
++        }
++    } copy];
++
++    BOOL needStart = NO;
++    @synchronized (self) {
++        if (_pendingDelegateBlocks == nil) {
++            _pendingDelegateBlocks = [[NSMutableArray alloc] init];
+         }
++        [_pendingDelegateBlocks addObject:copied];
++        if (!_drainingDelegateQueue) {
++            _drainingDelegateQueue = YES;
++            needStart = YES;
++        }
++    }
++    [copied release];
++
++    if (needStart) {
++        [self retain];
++        [_delegateQueue addOperationWithBlock:^{
++            [self _drainDelegateBlocks];
++            [self release];
++        }];
++    }
++
++    if (sem != NULL) {
++        dispatch_semaphore_wait(sem, DISPATCH_TIME_FOREVER);
++        dispatch_release(sem);
+     }
+ }
+ #endif /* __BLOCKS__ */
+@@ -63,24 +111,15 @@ static Boolean canAuth(const void *info, CFURLProtectionSpaceRef cfspace)
+     NSURLProtectionSpace *space = [[NSURLProtectionSpace alloc] _initWithCFURLProtectionSpace:cfspace];
+     __block Boolean canAuth = false;
+ #if __BLOCKS__
+-    void (^canAuthBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
++    [connectionInternal _callBlock:^{
+         BOOL auth = [connectionInternal->_delegate connection:connectionInternal->_connection canAuthenticateAgainstProtectionSpace:space];
+         canAuth = auth ? true : false;
+         [space release];
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        canAuthBlock();
+-    } else {
+-        NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:canAuthBlock];
+-        [connectionInternal->_delegateQueue addOperation:op];
+-        [op waitUntilFinished];
+-    }
++    } async:NO];
+ #else
+-    }
++    BOOL auth = [connectionInternal->_delegate connection:connectionInternal->_connection canAuthenticateAgainstProtectionSpace:space];
++    canAuth = auth ? true : false;
++    [space release];
+ #endif
+     return canAuth;
+ }
+@@ -121,25 +160,18 @@ static void failed(const void *info, CFErrorRef cferror)
+ 
+     NSError *error = (NSError *)cferror;
+ #if __BLOCKS__
+-    void (^failBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
+-        [connectionInternal->_delegate connection:connectionInternal->_connection didFailWithError:error];
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        failBlock();
+-    } else {
+-        [connectionInternal->_delegateQueue addOperationWithBlock:failBlock];
+-    }
++    id<NSURLConnectionDataDelegate> delegate = [connectionInternal->_delegate retain];
++    NSURLConnection *conn = [connectionInternal->_connection retain];
++    [connectionInternal _callBlock:^{
++        [delegate connection:conn didFailWithError:error];
++        [delegate release];
++        [conn release];
++        [connectionInternal _invalidate];
++    } async:YES];
+ #else
+-    }
+-#endif
+-
+-    // invalidating here should be okay even for the block operation
+-    // because the delegate and _connection are retained by the block.
++    [connectionInternal->_delegate connection:connectionInternal->_connection didFailWithError:error];
+     [connectionInternal _invalidate];
++#endif
+ 
+ }
+ 
+@@ -206,23 +238,13 @@ static Boolean useCredentialStorage(const void *info)
+ 
+     __block Boolean useStorage = false;
+ #if __BLOCKS__
+-    void (^storeBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
++    [connectionInternal _callBlock:^{
+         BOOL store = [connectionInternal->_delegate connectionShouldUseCredentialStorage:connectionInternal->_connection];
+         useStorage = store ? true : false;
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        storeBlock();
+-    } else {
+-        NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:storeBlock];
+-        [connectionInternal->_delegateQueue addOperation:op];
+-        [op waitUntilFinished];
+-    }
++    } async:NO];
+ #else
+-    }
++    BOOL store = [connectionInternal->_delegate connectionShouldUseCredentialStorage:connectionInternal->_connection];
++    useStorage = store ? true : false;
+ #endif
+     return useStorage;
+ }
+@@ -235,27 +257,21 @@ static CFURLRequestRef redirect(const void *info, CFURLRequestRef request, CFURL
+ 
+     __block NSURLRequest *redirection = nil;
+ #if __BLOCKS__
+-    void (^redirectBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
++    [connectionInternal _callBlock:^{
+         NS_AUTORELEASEPOOL_BEGIN
+             NSURLRequest *urlRequest = [[NSURLRequest alloc] _initWithCFURLRequest:request];
+             NSHTTPURLResponse *urlResponse = [NSHTTPURLResponse _responseWithCFURLResponse:response];
+             redirection = [[connectionInternal->_delegate connection:connectionInternal->_connection willSendRequest:urlRequest redirectResponse:urlResponse] retain];
+             [urlRequest release];
+         NS_AUTORELEASEPOOL_END
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        redirectBlock();
+-    } else {
+-        NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:redirectBlock];
+-        [connectionInternal->_delegateQueue addOperation:op];
+-        [op waitUntilFinished];
+-    }
++    } async:NO];
+ #else
+-    }
++    NS_AUTORELEASEPOOL_BEGIN
++        NSURLRequest *urlRequest = [[NSURLRequest alloc] _initWithCFURLRequest:request];
++        NSHTTPURLResponse *urlResponse = [NSHTTPURLResponse _responseWithCFURLResponse:response];
++        redirection = [[connectionInternal->_delegate connection:connectionInternal->_connection willSendRequest:urlRequest redirectResponse:urlResponse] retain];
++        [urlRequest release];
++    NS_AUTORELEASEPOOL_END
+ #endif
+     CFURLRequestRef result = [[redirection autorelease] _CFURLRequest];
+     
+@@ -276,23 +292,19 @@ static void response(const void *info, CFURLResponseRef response) {
+     }
+ 
+ #if __BLOCKS__
+-    void (^responseBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
++    CFRetain(response);
++    [connectionInternal _callBlock:^{
+         NS_AUTORELEASEPOOL_BEGIN
+             NSHTTPURLResponse *urlResponse = [NSHTTPURLResponse _responseWithCFURLResponse:response];
+             [connectionInternal->_delegate connection:connectionInternal->_connection didReceiveResponse:urlResponse];
+         NS_AUTORELEASEPOOL_END
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        responseBlock();
+-    } else {
+-        [connectionInternal->_delegateQueue addOperationWithBlock:responseBlock];
+-    }
++        CFRelease(response);
++    } async:YES];
+ #else
+-    }
++    NS_AUTORELEASEPOOL_BEGIN
++        NSHTTPURLResponse *urlResponse = [NSHTTPURLResponse _responseWithCFURLResponse:response];
++        [connectionInternal->_delegate connection:connectionInternal->_connection didReceiveResponse:urlResponse];
++    NS_AUTORELEASEPOOL_END
+ #endif
+ }
+ 
+@@ -304,23 +316,20 @@ static void data(const void *info, CFDataRef cfdata) {
+     }
+ 
+ #if __BLOCKS__
+-    void (^dataBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
++    [data retain];
++    [connectionInternal _callBlock:^{
+         if ([connectionInternal->_delegate respondsToSelector:@selector(connection:didReceiveData:lengthReceived:)]) {
+             [(id)connectionInternal->_delegate connection:connectionInternal->_connection didReceiveData:(NSData *)data lengthReceived:(long long)[data length]];
+         } else {
+             [connectionInternal->_delegate connection:connectionInternal->_connection didReceiveData:(NSData *)data];
+         }
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        dataBlock();
+-    } else {
+-        [connectionInternal->_delegateQueue addOperationWithBlock:dataBlock];
+-    }
++        [data release];
++    } async:YES];
+ #else
++    if ([connectionInternal->_delegate respondsToSelector:@selector(connection:didReceiveData:lengthReceived:)]) {
++        [(id)connectionInternal->_delegate connection:connectionInternal->_connection didReceiveData:(NSData *)data lengthReceived:(long long)[data length]];
++    } else {
++        [connectionInternal->_delegate connection:connectionInternal->_connection didReceiveData:(NSData *)data];
+     }
+ #endif
+ }
+@@ -334,23 +343,13 @@ static CFReadStreamRef newBodyStream(const void *info, CFURLRequestRef request)
+     __block CFReadStreamRef stream = nil;
+     NSURLRequest *urlRequest = [[NSURLRequest alloc] _initWithCFURLRequest:request];
+ #if __BLOCKS__
+-    void (^newBodyStreamBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
++    [connectionInternal _callBlock:^{
+         stream = (CFReadStreamRef)[connectionInternal->_delegate connection:connectionInternal->_connection needNewBodyStream:urlRequest];
+         [urlRequest release];
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        newBodyStreamBlock();
+-    } else {
+-        NSBlockOperation *op = [NSBlockOperation blockOperationWithBlock:newBodyStreamBlock];
+-        [connectionInternal->_delegateQueue addOperation:op];
+-        [op waitUntilFinished];
+-    }
++    } async:NO];
+ #else
+-    }
++    stream = (CFReadStreamRef)[connectionInternal->_delegate connection:connectionInternal->_connection needNewBodyStream:urlRequest];
++    [urlRequest release];
+ #endif
+     return stream;
+ }
+@@ -398,23 +397,18 @@ static void finished(const void *info) {
+     }
+ 
+ #if __BLOCKS__
+-    void (^finishedBlock)(void) = ^{
+-#else
+-    { // delegate queues are a Mac OS X 10.7 addition: the delegate is called right away
+-#endif
+-        [connectionInternal->_delegate connectionDidFinishLoading:connectionInternal->_connection];
+-#if __BLOCKS__
+-    };
+-    if (connectionInternal->_delegateQueue == nil) {
+-        finishedBlock();
+-    } else {
+-        [connectionInternal->_delegateQueue addOperationWithBlock:finishedBlock];
+-    }
++    id<NSURLConnectionDataDelegate> delegate = [connectionInternal->_delegate retain];
++    NSURLConnection *conn = [connectionInternal->_connection retain];
++    [connectionInternal _callBlock:^{
++        [delegate connectionDidFinishLoading:conn];
++        [delegate release];
++        [conn release];
++        [connectionInternal _invalidate];
++    } async:YES];
+ #else
+-    }
+-#endif
+-
++    [connectionInternal->_delegate connectionDidFinishLoading:connectionInternal->_connection];
+     [connectionInternal _invalidate];
++#endif
+ }
+ 
+ static CFCachedURLResponseRef cache(const void *info, CFCachedURLResponseRef cachedResponse) {
+@@ -426,16 +420,18 @@ static CFCachedURLResponseRef cache(const void *info, CFCachedURLResponseRef cac
+     __block NSCachedURLResponse* response = nil;
+ #if __BLOCKS__
+     [connectionInternal _callBlock:^{
+-        response = [[[NSCachedURLResponse alloc] _initWithCFCachedURLResponse:cachedResponse] autorelease];
+-        response = [connectionInternal->_delegate connection:connectionInternal->_connection
+-                                           willCacheResponse:response];
++        NSCachedURLResponse *inResponse = [[NSCachedURLResponse alloc] _initWithCFCachedURLResponse:cachedResponse];
++        response = [[connectionInternal->_delegate connection:connectionInternal->_connection
++                                            willCacheResponse:inResponse] retain];
++        [inResponse release];
+     } async:NO];
+ #else
+-    response = [[[NSCachedURLResponse alloc] _initWithCFCachedURLResponse:cachedResponse] autorelease];
+-    response = [connectionInternal->_delegate connection:connectionInternal->_connection
+-                                       willCacheResponse:response];
++    NSCachedURLResponse *inResponse = [[NSCachedURLResponse alloc] _initWithCFCachedURLResponse:cachedResponse];
++    response = [[connectionInternal->_delegate connection:connectionInternal->_connection
++                                        willCacheResponse:inResponse] retain];
++    [inResponse release];
+ #endif
+-    return response._CFCachedURLResponse;
++    return [[response autorelease] _CFCachedURLResponse];
+ }
+ 
+ - (id)initWithInfo:(const struct InternalInit *)info
+@@ -553,6 +549,7 @@ static CFCachedURLResponseRef cache(const void *info, CFCachedURLResponseRef cac
+ 
+ - (void)dealloc
+ {
++    [_pendingDelegateBlocks release];
+     [_originalRequest release];
+     [_protocol release];
+     CFRelease(_cfurlconnection);
+@@ -611,7 +608,17 @@ static CFCachedURLResponseRef cache(const void *info, CFCachedURLResponseRef cac
+         [self retain];
+         if(!_scheduledInRunLoop)
+         {
+-            [self scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
++            if (_delegateQueue != nil) {
++                CFRunLoopRef loaderLoop = [NSURLConnection resourceLoaderRunLoop];
++                if (loaderLoop != NULL) {
++                    CFURLConnectionScheduleWithRunLoop(_cfurlconnection, loaderLoop, kCFRunLoopDefaultMode);
++                    _scheduledInRunLoop = YES;
++                } else {
++                    [self scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
++                }
++            } else {
++                [self scheduleInRunLoop:[NSRunLoop currentRunLoop] forMode:NSDefaultRunLoopMode];
++            }
+         }
+         
+         CFURLConnectionStart(_cfurlconnection);
+diff --git a/src/URL/NSURLConnectionInternal.h b/src/URL/NSURLConnectionInternal.h
+index 829a1b7..2419814 100644
+--- a/src/URL/NSURLConnectionInternal.h
++++ b/src/URL/NSURLConnectionInternal.h
+@@ -43,6 +43,8 @@ CF_PRIVATE
+     BOOL _connectionActive;
+     CFURLConnectionRef _cfurlconnection;
+     NSURLProtocol *_protocol;
++    NSMutableArray *_pendingDelegateBlocks;
++    BOOL _drainingDelegateQueue;
+ }
+ 
+ - (void)performDefaultHandlingForAuthenticationChallenge:(NSURLAuthenticationChallenge *)challenge;

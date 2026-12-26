@@ -6,7 +6,7 @@ M2 requires a real JavaScriptCore Mach-O framework for Darling, not an empty stu
 Linux ELF binary renamed into the framework. The framework is built from the WebKit source
 that ships in the Darling tree and installed into the M2 prefix only.
 
-- Project: `/home/mf/MSOffice4Linux`
+- Project: `<REPO_ROOT>`
 - Darling branch: `darlingoffice/m2` (base `9d3e7fc337a4533cb6337d222e682cbb32b81914`)
 - Build directory: `build-m2` (single incremental build tree)
 - Install prefix: `opt/darling-m2`

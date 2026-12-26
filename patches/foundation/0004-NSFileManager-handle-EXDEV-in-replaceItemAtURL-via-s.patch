@@ -1,0 +1,105 @@
+From 90131f5f168b14b25e4a8786060c5cd50e45aa68 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Fri, 25 Dec 2026 20:06:32 +0800
+Subject: [PATCH 4/6] NSFileManager: handle EXDEV in replaceItemAtURL via
+ same-dir staging copy
+
+---
+ src/NSFileManager.m | 65 +++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 57 insertions(+), 8 deletions(-)
+
+diff --git a/src/NSFileManager.m b/src/NSFileManager.m
+index 828b94415..488a9a7b1 100644
+--- a/src/NSFileManager.m
++++ b/src/NSFileManager.m
+@@ -1930,6 +1930,59 @@ static BOOL _NSFileContentsEqual(const char *a, const char *b)
+     return _NSFileContentsEqual(a, b);
+ }
+ 
++static BOOL _NSReplaceMoveIntoPlace(NSFileManager *fm, NSString *src, NSString *dst, NSError **error)
++{
++    if (rename([src fileSystemRepresentation], [dst fileSystemRepresentation]) == 0)
++    {
++        return YES;
++    }
++    if (errno != EXDEV)
++    {
++        if (error)
++        {
++            *error = _NSCocoaErrorForErrno(errno, dst, NO);
++        }
++        return NO;
++    }
++    NSString *dstDir = [dst stringByDeletingLastPathComponent];
++    char templ[BUG_COMPLIANT_PATH_MAX];
++    snprintf(templ, sizeof(templ), "%s/.replaceStage.XXXXXX", [dstDir fileSystemRepresentation]);
++    int fd = mkstemp(templ);
++    if (fd < 0)
++    {
++        if (error)
++        {
++            *error = _NSCocoaErrorForErrno(errno, dstDir, NO);
++        }
++        return NO;
++    }
++    close(fd);
++    NSString *staged = [fm stringWithFileSystemRepresentation:templ length:strlen(templ)];
++    unlink(templ);
++    NSError *copyError = nil;
++    if (![fm copyItemAtPath:src toPath:staged error:&copyError])
++    {
++        [fm removeItemAtPath:staged error:NULL];
++        if (error)
++        {
++            *error = copyError;
++        }
++        return NO;
++    }
++    if (rename([staged fileSystemRepresentation], [dst fileSystemRepresentation]) != 0)
++    {
++        int savedErrno = errno;
++        [fm removeItemAtPath:staged error:NULL];
++        if (error)
++        {
++            *error = _NSCocoaErrorForErrno(savedErrno, dst, NO);
++        }
++        return NO;
++    }
++    [fm removeItemAtPath:src error:NULL];
++    return YES;
++}
++
+ - (BOOL)replaceItemAtURL:(NSURL *)originalItemURL withItemAtURL:(NSURL *)newItemURL backupItemName:(NSString *)backupItemName options:(NSFileManagerItemReplacementOptions)options resultingItemURL:(NSURL **)resultingURL error:(NSError **)error
+ {
+     if (error)
+@@ -1968,12 +2021,8 @@ static BOOL _NSFileContentsEqual(const char *a, const char *b)
+     }
+     if (!originalExists)
+     {
+-        if (rename([replacement fileSystemRepresentation], [original fileSystemRepresentation]) != 0)
++        if (!_NSReplaceMoveIntoPlace(self, replacement, original, error))
+         {
+-            if (error)
+-            {
+-                *error = _NSCocoaErrorForErrno(errno, original, NO);
+-            }
+             return NO;
+         }
+         if (resultingURL)
+@@ -2032,13 +2081,13 @@ static BOOL _NSFileContentsEqual(const char *a, const char *b)
+         }
+         return NO;
+     }
+-    if (rename([replacement fileSystemRepresentation], [original fileSystemRepresentation]) != 0)
++    NSError *moveError = nil;
++    if (!_NSReplaceMoveIntoPlace(self, replacement, original, &moveError))
+     {
+-        int savedErrno = errno;
+         rename([aside fileSystemRepresentation], [original fileSystemRepresentation]);
+         if (error)
+         {
+-            *error = _NSCocoaErrorForErrno(savedErrno, replacement, NO);
++            *error = moveError;
+         }
+         return NO;
+     }

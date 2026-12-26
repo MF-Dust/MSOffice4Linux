@@ -1,0 +1,125 @@
+From 6aa79ae34d8feed6b2143f7f99524ea84ffda985 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 21:07:56 +0800
+Subject: [PATCH 09/11] hostcerts: use unique temporary files and keep anchor
+ pair consistent
+
+---
+ src/hostcerts/darling-hostcerts-import.c | 76 ++++++++++++++++++++----
+ 1 file changed, 63 insertions(+), 13 deletions(-)
+
+diff --git a/src/hostcerts/darling-hostcerts-import.c b/src/hostcerts/darling-hostcerts-import.c
+index 796787796..07964352d 100644
+--- a/src/hostcerts/darling-hostcerts-import.c
++++ b/src/hostcerts/darling-hostcerts-import.c
+@@ -216,18 +216,20 @@ out:
+ 	return data;
+ }
+ 
+-// Writes the file under a temporary name and renames it over the target, so a
+-// reader sees either the old or the new content.
+-static bool write_file_atomically(const char* path, const UInt8* bytes, CFIndex length)
++// Writes a complete temporary file next to the target and returns its unique name.
++// The name must not collide with a leftover temporary file from an interrupted
++// earlier run (PIDs are reused in a prefix, so path.PID was not unique).
++static bool write_temp_file(const char* path, const UInt8* bytes, CFIndex length, char* temp, size_t temp_size)
+ {
+-	char temp[1024];
+ 	int fd;
+ 	bool ok = false;
+ 
+-	snprintf(temp, sizeof(temp), "%s.%d", path, getpid());
+-	fd = open(temp, O_WRONLY | O_CREAT | O_TRUNC | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
++	if (snprintf(temp, temp_size, "%s.XXXXXX", path) >= (int) temp_size)
++		return false;
++	fd = mkstemp(temp);
+ 	if (fd == -1)
+ 		return false;
++	(void) fcntl(fd, F_SETFD, FD_CLOEXEC);
+ 	// the mode is the one the readers (trustd runs as _trustd) need, whatever the umask
+ 	if (fchmod(fd, 0644) == 0)
+ 	{
+@@ -240,15 +242,31 @@ static bool write_file_atomically(const char* path, const UInt8* bytes, CFIndex
+ 				break;
+ 			done += n;
+ 		}
+-		if (done == length && fsync(fd) == 0)
+-			ok = rename(temp, path) == 0;
++		ok = (done == length && fsync(fd) == 0);
+ 	}
+-	close(fd);
++	if (close(fd) != 0)
++		ok = false;
+ 	if (!ok)
+ 		unlink(temp);
+ 	return ok;
+ }
+ 
++// Writes the file under a temporary name and renames it over the target, so a
++// reader sees either the old or the new content.
++static bool write_file_atomically(const char* path, const UInt8* bytes, CFIndex length)
++{
++	char temp[1024];
++	bool ok = false;
++
++	if (!write_temp_file(path, bytes, length, temp, sizeof(temp)))
++		return false;
++	if (rename(temp, path) == 0)
++		ok = true;
++	else
++		unlink(temp);
++	return ok;
++}
++
+ static void make_parent_directories(const char* path)
+ {
+ 	char dir[1024];
+@@ -772,12 +790,44 @@ static bool write_anchor_pair(const char* directory, CFDataRef index, CFDataRef
+ 		;
+ 	else
+ 	{
++		char tableTemp[1024], indexTemp[1024];
++		CFDataRef oldTable = NULL;
++
+ 		make_parent_directories(indexPath);
+-		// the table first: the index points into it
+-		if (write_file_atomically(tablePath, CFDataGetBytePtr(table), CFDataGetLength(table))
+-			&& write_file_atomically(indexPath, CFDataGetBytePtr(index), CFDataGetLength(index)))
+-			written = true;
++		oldTable = read_file(tablePath, false);
++		if (write_temp_file(tablePath, CFDataGetBytePtr(table), CFDataGetLength(table), tableTemp, sizeof(tableTemp))
++			&& write_temp_file(indexPath, CFDataGetBytePtr(index), CFDataGetLength(index), indexTemp, sizeof(indexTemp)))
++		{
++			if (rename(tableTemp, tablePath) == 0)
++			{
++				if (rename(indexTemp, indexPath) == 0)
++					written = true;
++				else
++				{
++					int savedErrno = errno;
++					// Do not leave a new table paired with an old index.
++					if (oldTable != NULL)
++						(void) write_file_atomically(tablePath, CFDataGetBytePtr(oldTable), CFDataGetLength(oldTable));
++					else
++						(void) unlink(tablePath);
++					unlink(indexTemp);
++					errno = savedErrno;
++				}
++			}
++			else
++			{
++				unlink(tableTemp);
++				unlink(indexTemp);
++			}
++		}
+ 		else
++		{
++			unlink(tableTemp);
++			unlink(indexTemp);
++		}
++		if (oldTable != NULL)
++			CFRelease(oldTable);
++		if (!written)
+ 		{
+ 			hc_log(OS_LOG_TYPE_ERROR, "cannot write the anchor files in %s: %s", directory, strerror(errno));
+ 			*failed = true;

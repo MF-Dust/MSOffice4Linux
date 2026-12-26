@@ -1,0 +1,401 @@
+From 57f2afbc8ea8d0fc3ca9cfabfd1bb6750bd05856 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 09:39:58 +0800
+Subject: [PATCH 5/6] Foundation: index NSNotificationCenter by name and
+ observer for O(1) dispatch/removal
+
+---
+ src/NSNotificationCenter.m | 284 ++++++++++++++++++++++++++++++-------
+ 1 file changed, 229 insertions(+), 55 deletions(-)
+
+diff --git a/src/NSNotificationCenter.m b/src/NSNotificationCenter.m
+index b4bd32cf4..efe478e42 100644
+--- a/src/NSNotificationCenter.m
++++ b/src/NSNotificationCenter.m
+@@ -8,14 +8,18 @@
+ #import <Foundation/NSNotification.h>
+ #include "CFOnce.h"
+ #import <Foundation/NSArray.h>
++#import <Foundation/NSDictionary.h>
+ #import <Foundation/NSString.h>
+ #import <Foundation/NSOperation.h>
++#import <CoreFoundation/CFDictionary.h>
+ #import "NSNotificationInternal.h"
+ #if !DARLING_NO_LIBDISPATCH
+ #import <dispatch/dispatch.h>
+ #endif
+ #import <pthread.h>
++#import <stdlib.h>
+ #import <objc/objc-internal.h>
++#import <objc/runtime.h>
+ 
+ #if __BLOCKS__
+ typedef void (^_NSNotificationBlock)(NSNotification *note);
+@@ -42,8 +46,10 @@ static BOOL _NSNotificationDeliveryRunsAfterRemoval(void)
+ 
+ @interface _NSNotificationObserver : NSObject
+ {
++@public
+ 	id _observer;
+ 	const void *_observerIdentity;
++	NSUInteger _flatIndex;
+ 	BOOL _observerIsUnsafe;
+ 	BOOL _removed;
+ 	SEL _selector;
+@@ -169,16 +175,149 @@ static BOOL _NSNotificationDeliveryRunsAfterRemoval(void)
+ 
+ @end
+ 
++@interface _NSNotificationIndex : NSObject
++{
++@public
++    NSMutableDictionary *_byName;
++    NSMutableArray *_wildcardName;
++    CFMutableDictionaryRef _byObserver;
++}
++@end
++
++@implementation _NSNotificationIndex
++
++- (id)init
++{
++    self = [super init];
++    if (self)
++    {
++        _byName = [[NSMutableDictionary alloc] init];
++        _wildcardName = [[NSMutableArray alloc] init];
++        CFDictionaryKeyCallBacks keyCB = { 0, NULL, NULL, NULL, NULL, NULL };
++        _byObserver = CFDictionaryCreateMutable(NULL, 0, &keyCB, &kCFTypeDictionaryValueCallBacks);
++    }
++    return self;
++}
++
++- (void)dealloc
++{
++    [_byName release];
++    [_wildcardName release];
++    if (_byObserver != NULL)
++        CFRelease(_byObserver);
++    [super dealloc];
++}
++
++@end
++
++static NSNotificationCenter *sDefaultCenter = nil;
++static _NSNotificationIndex *sDefaultIndex = nil;
++static char sNotificationIndexKey;
++
++static inline _NSNotificationIndex *_indexForCenter(NSNotificationCenter *center)
++{
++    if (center == sDefaultCenter && sDefaultIndex != nil)
++        return sDefaultIndex;
++    return objc_getAssociatedObject(center, &sNotificationIndexKey);
++}
++
++static inline const void *_observerKeyFor(_NSNotificationObserver *obs)
++{
++    return obs->_observerIdentity != NULL ? obs->_observerIdentity : (const void *)obs;
++}
++
++static void _addObserverToIndex(NSMutableArray *flat, _NSNotificationIndex *idx, _NSNotificationObserver *obs)
++{
++    obs->_flatIndex = [flat count];
++    [flat addObject:obs];
++
++    if (obs->_name != nil)
++    {
++        NSMutableArray *bucket = [idx->_byName objectForKey:obs->_name];
++        if (bucket == nil)
++        {
++            bucket = [[NSMutableArray alloc] init];
++            [idx->_byName setObject:bucket forKey:obs->_name];
++            [bucket release];
++        }
++        [bucket addObject:obs];
++    }
++    else
++    {
++        [idx->_wildcardName addObject:obs];
++    }
++
++    const void *key = _observerKeyFor(obs);
++    NSMutableArray *obsList = (NSMutableArray *)CFDictionaryGetValue(idx->_byObserver, key);
++    if (obsList == nil)
++    {
++        obsList = [[NSMutableArray alloc] init];
++        CFDictionarySetValue(idx->_byObserver, key, obsList);
++        [obsList release];
++    }
++    [obsList addObject:obs];
++}
++
++static void _removeObserverFromFlatAndName(NSMutableArray *flat, _NSNotificationIndex *idx, _NSNotificationObserver *obs)
++{
++    [obs markRemoved];
++    if (obs->_name != nil)
++    {
++        NSMutableArray *bucket = [idx->_byName objectForKey:obs->_name];
++        if (bucket != nil)
++        {
++            [bucket removeObjectIdenticalTo:obs];
++            if ([bucket count] == 0)
++                [idx->_byName removeObjectForKey:obs->_name];
++        }
++    }
++    else
++    {
++        [idx->_wildcardName removeObjectIdenticalTo:obs];
++    }
++
++    NSUInteger flatIdx = obs->_flatIndex;
++    NSUInteger count = [flat count];
++    if (flatIdx < count && [flat objectAtIndex:flatIdx] == obs)
++    {
++        NSUInteger lastIdx = count - 1;
++        if (flatIdx != lastIdx)
++        {
++            _NSNotificationObserver *last = [flat objectAtIndex:lastIdx];
++            [flat replaceObjectAtIndex:flatIdx withObject:last];
++            last->_flatIndex = flatIdx;
++        }
++        [flat removeLastObject];
++    }
++    else
++    {
++        // Defensive fallback if flat order ever diverged.
++        NSUInteger found = [flat indexOfObjectIdenticalTo:obs];
++        if (found != NSNotFound)
++        {
++            NSUInteger lastIdx = [flat count] - 1;
++            if (found != lastIdx)
++            {
++                _NSNotificationObserver *last = [flat objectAtIndex:lastIdx];
++                [flat replaceObjectAtIndex:found withObject:last];
++                last->_flatIndex = found;
++            }
++            [flat removeLastObject];
++        }
++    }
++}
++
+ @implementation NSNotificationCenter
+ 
+ + (NSNotificationCenter *)defaultCenter
+ {
+-    static NSNotificationCenter *defaultCenter = nil;
+     static __CFOnceToken once = 0L;
+     CF_ONCE_BEGIN(once)
+-        defaultCenter = [[NSNotificationCenter alloc] init];
++        NSNotificationCenter *center = [[NSNotificationCenter alloc] init];
++        sDefaultIndex = _indexForCenter(center);
++        sDefaultCenter = center;
+     CF_ONCE_END(once);
+-    return defaultCenter;
++    return sDefaultCenter;
+ }
+ 
+ - (id)init
+@@ -193,6 +332,9 @@ static BOOL _NSNotificationDeliveryRunsAfterRemoval(void)
+         pthread_mutexattr_destroy(&attrs);
+ 
+         _observers = [[NSMutableArray alloc] init];
++        _NSNotificationIndex *idx = [[_NSNotificationIndex alloc] init];
++        objc_setAssociatedObject(self, &sNotificationIndexKey, idx, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
++        [idx release];
+     }
+     return self;
+ }
+@@ -200,6 +342,7 @@ static BOOL _NSNotificationDeliveryRunsAfterRemoval(void)
+ - (void)dealloc
+ {
+     [_observers release];
++    pthread_mutex_destroy(&_observersLock);
+     [super dealloc];
+ }
+ 
+@@ -208,33 +351,72 @@ static BOOL _NSNotificationDeliveryRunsAfterRemoval(void)
+     _NSNotificationObserver *notifObserver = [[_NSNotificationObserver alloc] initWithObserver:observer selector:aSelector name:aName object:anObject queue:nil block:NULL];
+     if (notifObserver == nil)
+         return;
++    _NSNotificationIndex *idx = _indexForCenter(self);
+     pthread_mutex_lock(&_observersLock);
+-    [_observers addObject:notifObserver];
++    _addObserverToIndex(_observers, idx, notifObserver);
+     pthread_mutex_unlock(&_observersLock);
+     [notifObserver release];
+ }
+ 
++static inline void _collectMatching(NSMutableArray *src, id object, _NSNotificationObserver ***buf, NSUInteger *count, NSUInteger *cap, _NSNotificationObserver **stackBuf, BOOL *onHeap)
++{
++    if (src == nil)
++        return;
++    NSUInteger n = [src count];
++    for (NSUInteger i = 0; i < n; i++)
++    {
++        _NSNotificationObserver *obs = [src objectAtIndex:i];
++        id obj = obs->_object;
++        if (object != nil && obj != nil && object != obj)
++            continue;
++        if (*count == *cap)
++        {
++            NSUInteger newCap = (*cap) * 2;
++            _NSNotificationObserver **next = (_NSNotificationObserver **)malloc(sizeof(_NSNotificationObserver *) * newCap);
++            memcpy(next, *buf, sizeof(_NSNotificationObserver *) * (*count));
++            if (*onHeap)
++                free(*buf);
++            *buf = next;
++            *cap = newCap;
++            *onHeap = YES;
++        }
++        (*buf)[(*count)++] = [obs retain];
++    }
++}
++
+ - (void)postNotification:(NSNotification *)notification
+ {
+     NSString *name = [notification name];
+     id object = [notification object];
+-    
++    _NSNotificationIndex *idx = _indexForCenter(self);
++
++    _NSNotificationObserver *stackBuf[32];
++    _NSNotificationObserver **matched = stackBuf;
++    NSUInteger count = 0;
++    NSUInteger cap = 32;
++    BOOL onHeap = NO;
++
+     pthread_mutex_lock(&_observersLock);
+-    NSArray *observers = [_observers copy];
++    if (name != nil)
++    {
++        NSMutableArray *named = [idx->_byName objectForKey:name];
++        _collectMatching(named, object, &matched, &count, &cap, stackBuf, &onHeap);
++        if ([idx->_wildcardName count] != 0)
++            _collectMatching(idx->_wildcardName, object, &matched, &count, &cap, stackBuf, &onHeap);
++    }
++    else
++    {
++        _collectMatching(_observers, object, &matched, &count, &cap, stackBuf, &onHeap);
++    }
+     pthread_mutex_unlock(&_observersLock);
+ 
+-    for (_NSNotificationObserver *observer in observers)
++    for (NSUInteger i = 0; i < count; i++)
+     {
+-        if (name == nil || observer.name == nil || [observer.name isEqualToString:name])
+-        {
+-            id obj = observer.object;
+-            if (object == nil || obj == nil || object == obj)
+-            {
+-                [observer postNotification:notification];
+-            }
+-        }
++        [matched[i] postNotification:notification];
++        [matched[i] release];
+     }
+-    [observers release];
++    if (onHeap)
++        free(matched);
+ }
+ 
+ - (void)postNotificationName:(NSString *)aName object:(id)anObject
+@@ -251,59 +433,50 @@ static BOOL _NSNotificationDeliveryRunsAfterRemoval(void)
+ 
+ - (void)removeObserver:(id)observer
+ {
++    if (observer == nil)
++        return;
++    _NSNotificationIndex *idx = _indexForCenter(self);
+     pthread_mutex_lock(&_observersLock);
+-#if __BLOCKS__
+-    NSIndexSet *indicies = [_observers indexesOfObjectsPassingTest:^BOOL(_NSNotificationObserver *notifObserver, NSUInteger idx, BOOL *stop) {
+-        // observer may be a user controlled object, or an instance of _NSNotificationObserver if the block version of 
+-        // addObserverForName was used
+-        return notifObserver == observer || [notifObserver matchesObserver:observer];
+-    }];
+-    [[_observers objectsAtIndexes:indicies] makeObjectsPerformSelector:@selector(markRemoved)];
+-    [_observers removeObjectsAtIndexes:indicies];
+-#else
+-    for (NSUInteger idx = [_observers count]; idx > 0; idx--)
++    NSMutableArray *obsList = (NSMutableArray *)CFDictionaryGetValue(idx->_byObserver, observer);
++    if (obsList != nil)
+     {
+-        _NSNotificationObserver *notifObserver = [_observers objectAtIndex:idx - 1];
+-        if (notifObserver == observer || [notifObserver matchesObserver:observer])
++        [obsList retain];
++        CFDictionaryRemoveValue(idx->_byObserver, observer);
++        NSUInteger n = [obsList count];
++        for (NSUInteger i = 0; i < n; i++)
+         {
+-            [notifObserver markRemoved];
+-            [_observers removeObjectAtIndex:idx - 1];
++            _NSNotificationObserver *notifObserver = [obsList objectAtIndex:i];
++            _removeObserverFromFlatAndName(_observers, idx, notifObserver);
+         }
++        [obsList release];
+     }
+-#endif
+     pthread_mutex_unlock(&_observersLock);
+ }
+ 
+ - (void)removeObserver:(id)observer name:(NSString *)aName object:(id)anObject
+ {
++    if (observer == nil)
++        return;
++    _NSNotificationIndex *idx = _indexForCenter(self);
+     pthread_mutex_lock(&_observersLock);
+-#if __BLOCKS__
+-    NSIndexSet *indicies = [_observers indexesOfObjectsPassingTest:^BOOL(_NSNotificationObserver *notifObserver, NSUInteger idx, BOOL *stop) {
+-        BOOL matchesObject = YES;
+-        if (anObject != nil)
+-        {
+-            matchesObject = notifObserver.object == anObject;
+-        }
+-        return [notifObserver matchesObserver:observer] && matchesObject && [notifObserver.name isEqualToString:aName];
+-    }];
+-    [[_observers objectsAtIndexes:indicies] makeObjectsPerformSelector:@selector(markRemoved)];
+-    [_observers removeObjectsAtIndexes:indicies];
+-#else
+-    for (NSUInteger idx = [_observers count]; idx > 0; idx--)
++    NSMutableArray *obsList = (NSMutableArray *)CFDictionaryGetValue(idx->_byObserver, observer);
++    if (obsList != nil)
+     {
+-        _NSNotificationObserver *notifObserver = [_observers objectAtIndex:idx - 1];
+-        BOOL matchesObject = YES;
+-        if (anObject != nil)
+-        {
+-            matchesObject = notifObserver.object == anObject;
+-        }
+-        if ([notifObserver matchesObserver:observer] && matchesObject && [notifObserver.name isEqualToString:aName])
++        for (NSUInteger i = [obsList count]; i > 0; i--)
+         {
+-            [notifObserver markRemoved];
+-            [_observers removeObjectAtIndex:idx - 1];
++            _NSNotificationObserver *notifObserver = [obsList objectAtIndex:i - 1];
++            BOOL matchesObject = (anObject == nil) || (notifObserver->_object == anObject);
++            if (matchesObject && [notifObserver->_name isEqualToString:aName])
++            {
++                [notifObserver retain];
++                [obsList removeObjectAtIndex:i - 1];
++                _removeObserverFromFlatAndName(_observers, idx, notifObserver);
++                [notifObserver release];
++            }
+         }
++        if ([obsList count] == 0)
++            CFDictionaryRemoveValue(idx->_byObserver, observer);
+     }
+-#endif
+     pthread_mutex_unlock(&_observersLock);
+ }
+ 
+@@ -311,8 +484,9 @@ static BOOL _NSNotificationDeliveryRunsAfterRemoval(void)
+ - (id)addObserverForName:(NSString *)name object:(id)obj queue:(NSOperationQueue *)queue usingBlock:(void (^)(NSNotification *note))block
+ {
+     _NSNotificationObserver *notifObserver = [[_NSNotificationObserver alloc] initWithObserver:nil selector:NULL name:name object:obj queue:queue block:block];
++    _NSNotificationIndex *idx = _indexForCenter(self);
+     pthread_mutex_lock(&_observersLock);
+-    [_observers addObject:notifObserver];
++    _addObserverToIndex(_observers, idx, notifObserver);
+     pthread_mutex_unlock(&_observersLock);
+     [notifObserver release];
+     return notifObserver;

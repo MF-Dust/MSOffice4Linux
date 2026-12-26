@@ -3,7 +3,7 @@
 # Requires a completed Darling build + install in opt/darling (see reports/BUILD.md).
 set -uo pipefail
 
-ROOT=/home/mf/MSOffice4Linux
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export DARLING_SRC=$ROOT/upstream/darling
 export DARLING_BUILD=$ROOT/build
 export DARLING_ROOT=$ROOT/opt/darling/libexec/darling

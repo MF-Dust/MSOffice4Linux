@@ -1,0 +1,72 @@
+From 76c3723994c3cac2e4c4d0dbda228a8dc4a859bf Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 21:07:55 +0800
+Subject: [PATCH 1/6] Foundation: add __NSAtom tagged-pointer class
+
+---
+ CMakeLists.txt |  1 +
+ src/NSAtom.m   | 43 +++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 44 insertions(+)
+ create mode 100644 src/NSAtom.m
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 64c90d972..85498bcc7 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -154,6 +154,7 @@ set(foundation_sources
+ 	src/NSNumber.m
+ 	src/NSObjCRuntime.m
+ 	src/NSObjectInternal.m
++	src/NSAtom.m
+ 	src/NSObject+NSComparisonMethods.m
+ 	src/NSObject+NSScriptClassDescription.m
+ 	src/NSOperation.m
+diff --git a/src/NSAtom.m b/src/NSAtom.m
+new file mode 100644
+index 000000000..4e3279c92
+--- /dev/null
++++ b/src/NSAtom.m
+@@ -0,0 +1,43 @@
++/*
++ This file is part of Darling.
++
++ Copyright (C) 2026 Darling Developers
++
++ Darling is free software: you can redistribute it and/or modify
++ it under the terms of the GNU General Public License as published by
++ the Free Software Foundation, either version 3 of the License, or
++ (at your option) any later version.
++
++ Darling is distributed in the hope that it will be useful,
++ but WITHOUT ANY WARRANTY; without even the implied warranty of
++ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++ GNU General Public License for more details.
++
++ You should have received a copy of the GNU General Public License
++ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
++*/
++
++// Tagged pointer tag 0 is OBJC_TAG_NSAtom. Foundation registers a class for
++// this slot on macOS; without it, objc_msgSend on a small tagged pointer such
++// as the sentinel (id)1 dereferences a null class slot (observed in Excel's
++// NSCursor check during NSApplication finishLaunching). __NSAtom inherits
++// NSObject's class/isKindOfClass/retain/release behavior, all of which the
++// objc4 runtime already implements for tagged pointers.
++
++#import <Foundation/NSObject.h>
++#include <stdint.h>
++
++// Declared in objc-internal.h (not exported in the public SDK headers).
++extern void _objc_registerTaggedPointerClass(uint16_t tag, Class cls);
++
++@interface __NSAtom : NSObject
++@end
++
++@implementation __NSAtom
++
+++ (void)load
++{
++    _objc_registerTaggedPointerClass(0 /* OBJC_TAG_NSAtom */, self);
++}
++
++@end

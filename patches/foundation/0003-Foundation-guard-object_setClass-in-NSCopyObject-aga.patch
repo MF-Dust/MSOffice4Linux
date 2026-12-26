@@ -1,0 +1,28 @@
+From 06b9ecc3d5b9e3498e2d49a987e5fa1d8a9d44e3 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sun, 20 Dec 2026 10:09:02 +0800
+Subject: [PATCH 3/6] Foundation: guard object_setClass in NSCopyObject against
+ nil copy
+
+---
+ src/NSObjCRuntime.m | 7 +++++--
+ 1 file changed, 5 insertions(+), 2 deletions(-)
+
+diff --git a/src/NSObjCRuntime.m b/src/NSObjCRuntime.m
+index ef7fa63b0..02d1ce849 100644
+--- a/src/NSObjCRuntime.m
++++ b/src/NSObjCRuntime.m
+@@ -116,8 +116,11 @@ id NSCopyObject(id object, NSUInteger extraBytes, NSZone *zone)
+     if (object != NULL)
+     {
+         cpy = object_copy(object, extraBytes);
+-        Class cls = NSClassFromObject(object);
+-        object_setClass(cpy, cls);
++        if (cpy != nil)
++        {
++            Class cls = NSClassFromObject(object);
++            object_setClass(cpy, cls);
++        }
+     }
+     return cpy;
+ 

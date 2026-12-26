@@ -1,0 +1,53 @@
+From d6a2410f3d6e4b07b7dd4b7d5ab7aa8f13c6033a Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Fri, 25 Dec 2026 18:14:19 +0800
+Subject: [PATCH] libsystem_kernel: map macOS MADV_DONTNEED to non-destructive
+ MADV_COLD
+
+---
+ .../src/xnu_syscall/bsd/impl/mman/madvise.c   | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/madvise.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/madvise.c
+index 29c0df0b..9fdafed2 100644
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/madvise.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/mman/madvise.c
+@@ -12,12 +12,14 @@
+ 
+ #include <stddef.h>
+ 
++#define MADV_DONTNEED 4
+ #define MADV_FREE 5
+ #define MADV_FREE_REUSABLE 7
+ #define MADV_FREE_REUSE 8
+ #define MADV_ZERO 11
+ 
+ #define LINUX_MADV_FREE 8
++#define LINUX_MADV_COLD 20
+ #define LINUX_MADV_POPULATE_WRITE 23
+ 
+ // MADV_POPULATE_WRITE needs Linux 5.14. Probe once with an empty range:
+@@ -193,6 +195,23 @@ long sys_madvise(void* addr, unsigned long len, int advice)
+ 		return ret;
+ 	}
+ 
++	// On macOS/XNU, MADV_DONTNEED sets VM_BEHAVIOR_DONTNEED (deactivates pages
++	// for page-out priority without discarding or zeroing their contents).
++	// Passing it straight to Linux MADV_DONTNEED would immediately discard and
++	// zero the entire enclosing anonymous page, corrupting unrelated heap
++	// allocations on the same page. Map it to non-destructive MADV_COLD.
++	if (advice == MADV_DONTNEED)
++	{
++		if (len == 0)
++			return 0;
++		ret = LINUX_SYSCALL(__NR_madvise, addr, len, LINUX_MADV_COLD);
++		if (ret == -LINUX_EINVAL)
++			return 0;
++		if (ret < 0)
++			ret = errno_linux_to_bsd(ret);
++		return ret;
++	}
++
+ 	// advice < 0 are identical between OS X and Linux
+ 	// advice >= 5 are specific to OS X/BSD
+ 	if (advice >= 5)

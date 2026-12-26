@@ -18,7 +18,7 @@ All fixes target real compatibility defects in Darling (`cocotron` and `cfnetwor
 | `src/external/cocotron` | `419f40fa4` | `AppKit/NSView.m`, `AppKit/NSWindow.m` | Short-circuit `displayRootView()` when `_superview == nil`; implement `backgroundColor`/`setBackgroundColor:`, `_setShouldPostEventNotifications:`/`_shouldPostEventNotifications`, `_hasKeyAppearance`/`_hasMainAppearance`, `_enableScreenUpdatesIfNeeded`, `_wrapsCarbonWindow`, and nesting-safe `_oldFirstResponderBeforeBecoming` |
 | `src/external/cfnetwork` | `81d787d` | `src/URL/NSURLConnection.m`, `src/URL/NSURLProtocol.m` | Implement `_initWithRequest:delegate:usesCache:maxContentLength:startImmediately:connectionProperties:`, `_timingData` (`nil`), `connection:didReceiveData:lengthReceived:` dispatch, and `+[NSURLProtocol _protocolClassForRequest:skipAppSSO:]` |
 
-### Project repository (`/home/mf/MSOffice4Linux`, branch `m6`)
+### Project repository (`<REPO_ROOT>`, branch `m6`)
 - Baseline: `m5` / tag `m5` (`1c7de8c`)
 - New / updated files:
   - `tests/m6/xim_text_input_test.m` — 20-check guest unit test for locale/XIM, preedit/commit/cancel, CJK/ASCII mixed input, cursor move, backspace, emoji surrogate pair, and `NSPasteboard` UTF-8 copy/paste

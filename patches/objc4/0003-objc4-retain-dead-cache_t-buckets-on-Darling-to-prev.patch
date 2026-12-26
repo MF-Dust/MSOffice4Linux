@@ -1,0 +1,43 @@
+From 7aa85e1e6a5f27b539c53c66a1de38c43eab13d3 Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 15:00:08 +0800
+Subject: [PATCH 3/3] objc4: retain dead cache_t buckets on Darling to prevent
+ cache UAF
+
+---
+ runtime/objc-cache.mm | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
+
+diff --git a/runtime/objc-cache.mm b/runtime/objc-cache.mm
+index 9990ac4..d83ece6 100644
+--- a/runtime/objc-cache.mm
++++ b/runtime/objc-cache.mm
+@@ -1229,6 +1229,16 @@ void cache_t::collect_free(bucket_t *data, mask_t capacity)
+ 
+     if (PrintCaches) recordDeadCache(capacity);
+ 
++#if defined(DARLING)
++    // Darling's thread_get_state() returns stale/zero register state for running
++    // threads and task_restartable_ranges_synchronize() is a no-op, so we cannot
++    // prove that no other thread is still reading these buckets inside
++    // objc_msgSend's CacheLookup. Retain dead cache buckets to avoid cache UAF.
++    (void)data;
++    (void)capacity;
++    return;
++#endif
++
+     _garbage_make_room ();
+     garbage_byte_size += cache_t::bytesForCapacity(capacity);
+     garbage_refs[garbage_count++] = data;
+@@ -1249,6 +1259,11 @@ void cache_t::collectNolock(bool collectALot)
+     runtimeLock.assertLocked();
+ #endif
+ 
++#if defined(DARLING)
++    (void)collectALot;
++    return;
++#endif
++
+     // Done if the garbage is not full
+     if (garbage_byte_size < garbage_threshold  &&  !collectALot) {
+         return;

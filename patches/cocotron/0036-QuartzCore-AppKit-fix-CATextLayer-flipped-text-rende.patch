@@ -1,0 +1,77 @@
+From f26008763e71f46c92100ea36d663ed49c5f5e1d Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 13:26:42 +0800
+Subject: [PATCH 36/43] QuartzCore/AppKit: fix CATextLayer flipped text
+ rendering and implement MacWorkspace absolutePathForAppBundleWithIdentifier:
+
+---
+ AppKit/MacWorkspace.m    |  7 +++----
+ QuartzCore/CATextLayer.m | 15 ++++++++++-----
+ 2 files changed, 13 insertions(+), 9 deletions(-)
+
+diff --git a/AppKit/MacWorkspace.m b/AppKit/MacWorkspace.m
+index 311633991..9f4bb7e90 100644
+--- a/AppKit/MacWorkspace.m
++++ b/AppKit/MacWorkspace.m
+@@ -1275,10 +1275,9 @@ static BOOL eject_request_wait(struct eject_request *request) {
+ }
+ 
+ - (NSString *) absolutePathForAppBundleWithIdentifier: (NSString *) identifier {
+-    // TODO: call LSFindApplicationForInfo() /
+-    // LSCopyApplicationURLsForBundleIdentifier()
+-    NSUnimplementedMethod();
+-    return NULL;
++    if (identifier == nil)
++        return nil;
++    return [[self URLForApplicationWithBundleIdentifier: identifier] path];
+ }
+ 
+ - (NSString *) pathForApplication: (NSString *) application {
+diff --git a/QuartzCore/CATextLayer.m b/QuartzCore/CATextLayer.m
+index 2312da366..f7c6ff403 100644
+--- a/QuartzCore/CATextLayer.m
++++ b/QuartzCore/CATextLayer.m
+@@ -414,17 +414,22 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
+     CGFloat descent = fabs(CTFontGetDescent(font));
+     CGFloat lineHeight = ceil(ascent + descent + CTFontGetLeading(font));
+ 
++    BOOL flipped = CGContextGetCTM(context).d < 0;
+     CGContextSaveGState(context);
+     CGContextSetFillColorWithColor(context, NS_EXTRA(CATextLayer, self)->_foregroundColor);
+     CGContextSetFont(context, graphicsFont);
+     CGContextSetFontSize(context, NS_EXTRA(CATextLayer, self)->_fontSize);
+-    CGContextSetTextMatrix(context, CGAffineTransformIdentity);
++    CGContextSetTextMatrix(context,
++                           flipped ? CGAffineTransformMakeScale(1, -1)
++                                   : CGAffineTransformIdentity);
+ 
+-    CGFloat baseline = CGRectGetMaxY(bounds) - ascent;
++    CGFloat baseline = flipped ? (CGRectGetMinY(bounds) + ascent)
++                               : (CGRectGetMaxY(bounds) - ascent);
+     for (NSString *line in [self _linesForText: text
+                                           font: font
+                                          width: bounds.size.width]) {
+-        if (baseline + ascent < CGRectGetMinY(bounds))
++        if (flipped ? (baseline - ascent > CGRectGetMaxY(bounds))
++                    : (baseline + ascent < CGRectGetMinY(bounds)))
+             break;
+ 
+         CGGlyph *glyphs;
+@@ -439,7 +444,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
+                               NS_EXTRA(CATextLayer, self)->_alignmentMode, bounds, baseline)) {
+             free(glyphs);
+             free(advances);
+-            baseline -= lineHeight;
++            baseline += flipped ? lineHeight : -lineHeight;
+             continue;
+         }
+ 
+@@ -456,7 +461,7 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
+         }
+         free(glyphs);
+         free(advances);
+-        baseline -= lineHeight;
++        baseline += flipped ? lineHeight : -lineHeight;
+     }
+ 
+     CGContextRestoreGState(context);

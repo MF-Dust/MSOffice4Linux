@@ -190,7 +190,7 @@ Top 20 blobs by size in project history (before rewrite):
 4. **Git history cleanup**:
    - Added `logs/` to `.gitignore`.
    - Project repo had no remotes (local-only), linear `m0 -> m1 -> m2` history; backed up
-     `.git` and logs to `/home/mf/MSOffice4Linux-slim-backup/` (`project-pre-filter-repo.bundle`
+     `.git` and logs to `<BACKUP_DIR>/` (`project-pre-filter-repo.bundle`
      1.2 MB, `project-git-dir-pre.tar.gz` 1.7 MB).
    - Ran `git filter-repo --force --path logs/ --invert-paths` using official
      `git-filter-repo` script (31ebad4c8fb3), then
@@ -307,7 +307,7 @@ Exact project root `btrfs filesystem du -s --raw .`:
   `m2`; tags `m0`, `m1`, `m2`.
 - Darling repo: single local branch `darlingoffice/m2`; tags `m0`, `m1`, `m2`.
 - Rollback safety backup retained outside project:
-  `/home/mf/MSOffice4Linux-slim-backup/project-pre-filter-repo.bundle` and
+  `<BACKUP_DIR>/project-pre-filter-repo.bundle` and
   `project-git-dir-pre.tar.gz` (~2.9 MB); raw logs backup was removed after compressed
   logs passed integrity checks.
 

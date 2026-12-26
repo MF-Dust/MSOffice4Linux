@@ -1,0 +1,54 @@
+From 3e2b05bcb87a92c6fd06aa99d2484e3277a6d7ad Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 15:00:08 +0800
+Subject: [PATCH 6/6] CFURL: report resourceReadError when volumeInfoForURL
+ fails
+
+---
+ NSURL.m | 12 +++++++++---
+ 1 file changed, 9 insertions(+), 3 deletions(-)
+
+diff --git a/NSURL.m b/NSURL.m
+index ef15034..78928aa 100644
+--- a/NSURL.m
++++ b/NSURL.m
+@@ -646,7 +646,12 @@ static Boolean volumeInfoForURL(CFURLRef url, struct statfs *outStat, char *outN
+ 
+     outName[0] = 0;
+     uuid_clear(outUUID);
+-    if (!CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX) || statfs((const char *)path, outStat) != 0)
++    if (!CFURLGetFileSystemRepresentation(url, true, path, PATH_MAX))
++    {
++        errno = EINVAL;
++        return false;
++    }
++    if (statfs((const char *)path, outStat) != 0)
+     {
+         return false;
+     }
+@@ -701,7 +706,7 @@ static CFStringRef createVolumeFormatDescription(const struct statfs *st)
+ 
+ // The volume resource keys (isVolumeKey) for the volume that contains the URL's path. NULL for a URL that is not on
+ // a volume, and for a key the volume has no value for.
+-static CFTypeRef createVolumePropertyForKey(CFURLRef url, CFStringRef key)
++static CFTypeRef createVolumePropertyForKey(CFURLRef url, CFStringRef key, CFErrorRef *error)
+ {
+     struct statfs st;
+     char name[NAME_MAX * 3 + 1];
+@@ -710,6 +715,7 @@ static CFTypeRef createVolumePropertyForKey(CFURLRef url, CFStringRef key)
+ 
+     if (!volumeInfoForURL(url, &st, name, sizeof(name), uuid))
+     {
++        resourceReadError(error);
+         return NULL;
+     }
+     removable = (st.f_flags & MNT_REMOVABLE) != 0;
+@@ -865,7 +871,7 @@ static CFTypeRef CFURLCreatePropertyForKey(CFURLRef url, CFStringRef key, CFErro
+     // NOTE: not all of the properties are currently supported, however the most common ones should have quasi-reasonable implementations
+     if (isVolumeKey(key))
+     {
+-        value = createVolumePropertyForKey(url, key);
++        value = createVolumePropertyForKey(url, key, error);
+     }
+     else if (CFEqual(key, kCFURLNameKey))
+     {

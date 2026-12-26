@@ -1,0 +1,381 @@
+From a1a870165e1d8db0e3cbb5c386eab7636a747c6b Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 07:21:21 +0800
+Subject: [PATCH 22/43] AppKit/CoreGraphics: add EWMH 8-way resize and
+ hidden-titlebar drag, implement discardEventsMatchingMask, fix flipped
+ NSImage drawInRect
+
+---
+ AppKit/NSImage.m                              |  55 +++++--
+ AppKit/NSWindow.m                             | 146 +++++++++++++++++-
+ AppKit/X11.backend/X11Window.m                |   4 +
+ CoreGraphics/CGSWindow.m                      |   5 +
+ CoreGraphics/X11.backend/CGSWindowX11.m       |  20 ++-
+ CoreGraphics/include/CoreGraphics/CGSWindow.h |   3 +
+ 6 files changed, 215 insertions(+), 18 deletions(-)
+
+diff --git a/AppKit/NSImage.m b/AppKit/NSImage.m
+index e588d55c7..628d92f1e 100644
+--- a/AppKit/NSImage.m
++++ b/AppKit/NSImage.m
+@@ -2154,10 +2154,10 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
+     return YES;
+ }
+ 
+-- (void) drawInRect: (NSRect) rect
+-           fromRect: (NSRect) source
+-          operation: (NSCompositingOperation) operation
+-           fraction: (CGFloat) fraction
++- (void) _drawInRect: (NSRect) rect
++             fromRect: (NSRect) source
++            operation: (NSCompositingOperation) operation
++             fraction: (CGFloat) fraction
+ {
+     if (![self _drawNinePartInRect: rect
+                           fromRect: source
+@@ -2171,6 +2171,37 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
+     }
+ }
+ 
++- (void) drawInRect: (NSRect) rect
++           fromRect: (NSRect) source
++          operation: (NSCompositingOperation) operation
++           fraction: (CGFloat) fraction
++{
++    // In a flipped NSGraphicsContext whose CTM is still Y-down (ctm.d < 0),
++    // callers like CUISegmentedCell invoke the 4-argument drawInRect: expecting
++    // upright images. Callers that already flipped the CTM (NSButtonCell,
++    // respectFlipped:YES), compositeToPoint: (negative rect height), or
++    // explicit respectFlipped:NO bypass this flip.
++    NSGraphicsContext *gc = [NSGraphicsContext currentContext];
++    if ([gc isFlipped] && rect.size.height > 0) {
++        CGContextRef context = NSCurrentGraphicsPort();
++        if (context != NULL && CGContextGetCTM(context).d < 0) {
++            CGContextSaveGState(context);
++            CGContextTranslateCTM(context, 0, NSMinY(rect) + NSMaxY(rect));
++            CGContextScaleCTM(context, 1, -1);
++            [self _drawInRect: rect
++                     fromRect: source
++                    operation: operation
++                     fraction: fraction];
++            CGContextRestoreGState(context);
++            return;
++        }
++    }
++    [self _drawInRect: rect
++             fromRect: source
++            operation: operation
++             fraction: fraction];
++}
++
+ // The image drawn as one piece, stretched to fill the rectangle.
+ - (void) _drawPlainInRect: (NSRect) rect
+                  fromRect: (NSRect) source
+@@ -2439,10 +2470,10 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
+         image = [self imageWithSymbolConfiguration: configuration];
+     }
+     if (!respectFlipped || ![[NSGraphicsContext currentContext] isFlipped]) {
+-        [image drawInRect: rect
+-                 fromRect: source
+-                operation: operation
+-                 fraction: fraction];
++        [image _drawInRect: rect
++                  fromRect: source
++                 operation: operation
++                  fraction: fraction];
+         return;
+     }
+     // Upright in a flipped context: flip the rect's own coordinates back
+@@ -2451,10 +2482,10 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
+     CGContextSaveGState(context);
+     CGContextTranslateCTM(context, 0, NSMinY(rect) + NSMaxY(rect));
+     CGContextScaleCTM(context, 1, -1);
+-    [image drawInRect: rect
+-             fromRect: source
+-            operation: operation
+-             fraction: fraction];
++    [image _drawInRect: rect
++              fromRect: source
++             operation: operation
++              fraction: fraction];
+     CGContextRestoreGState(context);
+ }
+ 
+diff --git a/AppKit/NSWindow.m b/AppKit/NSWindow.m
+index 450d4750f..f55e323fe 100644
+--- a/AppKit/NSWindow.m
++++ b/AppKit/NSWindow.m
+@@ -579,6 +579,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
+ - (BOOL) awaitsActivation;
+ - (BOOL) isFullyTransparent;
+ - (void) presentationChanged;
++- (BOOL) resizeByWindowSystemWithDirection: (int) direction;
+ @end
+ 
+ @protocol NSScrollViewSeparatorTrackingAdapter
+@@ -4037,7 +4038,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
+ - (void) discardEventsMatchingMask: (NSUInteger) mask
+                        beforeEvent: (NSEvent *) event
+ {
+-    NSUnimplementedMethod();
++    [NSApp discardEventsMatchingMask: mask beforeEvent: event];
+ }
+ 
+ // Each mouse button remembers the view that received its mouse-down; drags and
+@@ -4198,6 +4199,118 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
+     }
+ }
+ 
++// EWMH _NET_WM_MOVERESIZE direction codes for client-side resizing of frameless/hidden-titlebar windows:
++// 0=TL, 1=T, 2=TR, 3=R, 4=BR, 5=B, 6=BL, 7=L, or -1 if interior / not resizable.
++- (int) _resizeDirectionAtWindowPoint: (NSPoint) point {
++    NSUInteger styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
++    if (!(styleMask & NSWindowStyleMaskResizable) ||
++        (styleMask & NSWindowStyleMaskFullScreen) ||
++        [self isSheet])
++        return -1;
++    // Only windows without native WM decorations need client-side edge resize hits.
++    if ((styleMask & NSWindowStyleMaskTitled) &&
++        ![self _hasInvisibleTitlebarForStyleMask: styleMask])
++        return -1;
++    NSWindow *modal = [NSApp modalWindow];
++    if (modal != nil && modal != self)
++        return -1;
++
++    NSSize size = _frame.size;
++    if (size.width < 40.0 || size.height < 40.0)
++        return -1;
++    if (point.x < 0.0 || point.y < 0.0 || point.x > size.width || point.y > size.height)
++        return -1;
++
++    const CGFloat edge = 6.0;
++    const CGFloat corner = 12.0;
++    BOOL left = point.x < edge;
++    BOOL right = point.x >= size.width - edge;
++    BOOL bottom = point.y < edge;
++    BOOL top = point.y >= size.height - edge;
++    BOOL cLeft = point.x < corner;
++    BOOL cRight = point.x >= size.width - corner;
++    BOOL cBottom = point.y < corner;
++    BOOL cTop = point.y >= size.height - corner;
++
++    if (cTop && cLeft && (top || left))
++        return 0; // TopLeft
++    if (cTop && cRight && (top || right))
++        return 2; // TopRight
++    if (cBottom && cRight && (bottom || right))
++        return 4; // BottomRight
++    if (cBottom && cLeft && (bottom || left))
++        return 6; // BottomLeft
++    if (top)
++        return 1; // Top
++    if (right)
++        return 3; // Right
++    if (bottom)
++        return 5; // Bottom
++    if (left)
++        return 7; // Left
++    return -1;
++}
++
++- (NSCursor *) _cursorForResizeDirection: (int) direction {
++    NSCursorFrameResizeDirections both =
++            NSCursorFrameResizeDirectionsInward | NSCursorFrameResizeDirectionsOutward;
++    switch (direction) {
++    case 0: return [NSCursor frameResizeCursorFromPosition: NSCursorFrameResizePositionTopLeft inDirections: both];
++    case 1: return [NSCursor resizeUpDownCursor];
++    case 2: return [NSCursor frameResizeCursorFromPosition: NSCursorFrameResizePositionTopRight inDirections: both];
++    case 3: return [NSCursor resizeLeftRightCursor];
++    case 4: return [NSCursor frameResizeCursorFromPosition: NSCursorFrameResizePositionBottomRight inDirections: both];
++    case 5: return [NSCursor resizeUpDownCursor];
++    case 6: return [NSCursor frameResizeCursorFromPosition: NSCursorFrameResizePositionBottomLeft inDirections: both];
++    case 7: return [NSCursor resizeLeftRightCursor];
++    default: return [NSCursor arrowCursor];
++    }
++}
++
++- (void) performWindowResizeWithDirection: (int) direction {
++    if (direction < 0 || direction > 7)
++        return;
++    id<NSWindowPlatformWindowQueries> platform = (id<NSWindowPlatformWindowQueries>) _platformWindow;
++    if ([platform respondsToSelector: @selector(resizeByWindowSystemWithDirection:)] &&
++        [platform resizeByWindowSystemWithDirection: direction])
++        return;
++
++    // Fallback when no WM supports _NET_WM_MOVERESIZE: track pointer in screen coordinates.
++    NSRect startFrame = [self frame];
++    NSPoint startMouse = [NSEvent mouseLocation];
++    NSSize minSize = [self _minFrameSize];
++    NSSize maxSize = [self _maxFrameSize];
++    BOOL movesLeft = (direction == 0 || direction == 6 || direction == 7);
++    BOOL movesRight = (direction == 2 || direction == 3 || direction == 4);
++    BOOL movesTop = (direction == 0 || direction == 1 || direction == 2);
++    BOOL movesBottom = (direction == 4 || direction == 5 || direction == 6);
++
++    for (;;) {
++        NSEvent *next = [self nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask];
++        if (next == nil || [next type] == NSLeftMouseUp)
++            break;
++        NSPoint mouse = [NSEvent mouseLocation];
++        CGFloat dx = mouse.x - startMouse.x;
++        CGFloat dy = mouse.y - startMouse.y;
++        NSRect f = startFrame;
++        if (movesRight)
++            f.size.width = fmax(fmin(startFrame.size.width + dx, maxSize.width), minSize.width);
++        if (movesLeft) {
++            CGFloat nw = fmax(fmin(startFrame.size.width - dx, maxSize.width), minSize.width);
++            f.origin.x = NSMaxX(startFrame) - nw;
++            f.size.width = nw;
++        }
++        if (movesTop)
++            f.size.height = fmax(fmin(startFrame.size.height + dy, maxSize.height), minSize.height);
++        if (movesBottom) {
++            CGFloat nh = fmax(fmin(startFrame.size.height - dy, maxSize.height), minSize.height);
++            f.origin.y = NSMaxY(startFrame) - nh;
++            f.size.height = nh;
++        }
++        [self setFrame: f display: YES];
++    }
++}
++
+ - (void) sendEvent: (NSEvent *) event {
+     // Some events can cause our window to be destroyed
+     // So make sure self lives at least through this current run loop...
+@@ -4245,7 +4358,28 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
+     switch ([event type]) {
+ 
+     case NSLeftMouseDown: {
+-        NSView *view = [_backgroundView hitTest: [event locationInWindow]];
++        NSPoint loc = [event locationInWindow];
++        int resizeDir = [self _resizeDirectionAtWindowPoint: loc];
++        if (resizeDir >= 0) {
++            [self performWindowResizeWithDirection: resizeDir];
++            break;
++        }
++
++        NSView *view = [_backgroundView hitTest: loc];
++
++        // Hidden-titlebar windows (e.g. Office custom chrome) may have a full-size content view
++        // that does not forward mouseDown: to NSThemeFrame; initiate WM drag directly when the
++        // hit view opts in via -mouseDownCanMoveWindow within the titlebar strip.
++        NSUInteger styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
++        if ([self isMovable] &&
++            [self _hasInvisibleTitlebarForStyleMask: styleMask] &&
++            !(styleMask & NSWindowStyleMaskFullScreen) &&
++            loc.y >= _frame.size.height - 28.0 &&
++            (view == nil || view == _backgroundView || [view mouseDownCanMoveWindow])) {
++            [self _makeKeyForMouseDownInView: view];
++            [self performWindowDragWithEvent: event];
++            break;
++        }
+ 
+         if ([self _withholdsFirstMouseEvent: event fromView: view]) {
+             [self _makeKeyForMouseDownInView: view];
+@@ -4296,7 +4430,13 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
+         break;
+ 
+     case NSMouseMoved: {
+-        NSView *hit = [_backgroundView hitTest: [event locationInWindow]];
++        NSPoint loc = [event locationInWindow];
++        int resizeDir = [self _resizeDirectionAtWindowPoint: loc];
++        if (resizeDir >= 0) {
++            [[self _cursorForResizeDirection: resizeDir] set];
++            break;
++        }
++        NSView *hit = [_backgroundView hitTest: loc];
+ 
+         if (hit == nil) {
+             [self mouseMoved: event];
+diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
+index 4dacb29ae..30f7d2f29 100644
+--- a/AppKit/X11.backend/X11Window.m
++++ b/AppKit/X11.backend/X11Window.m
+@@ -1199,6 +1199,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+     return [_cgsWindow beginToplevelMoveByWindowSystem] == kCGSErrorSuccess;
+ }
+ 
++- (BOOL) resizeByWindowSystemWithDirection: (int) direction {
++    return [_cgsWindow beginToplevelResizeByWindowSystemWithDirection: direction] == kCGSErrorSuccess;
++}
++
+ - (void) miniaturize {
+     [_cgsWindow miniaturizeToplevel];
+ }
+diff --git a/CoreGraphics/CGSWindow.m b/CoreGraphics/CGSWindow.m
+index c48b5fa3e..c7b4244ae 100644
+--- a/CoreGraphics/CGSWindow.m
++++ b/CoreGraphics/CGSWindow.m
+@@ -300,6 +300,11 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
+     return kCGErrorNotImplemented;
+ }
+ 
++- (CGError) beginToplevelResizeByWindowSystemWithDirection: (int) direction {
++    (void) direction;
++    return kCGErrorNotImplemented;
++}
++
+ - (CGError) setToplevelIcons: (NSArray<NSData *> *) icons {
+     return kCGErrorNotImplemented;
+ }
+diff --git a/CoreGraphics/X11.backend/CGSWindowX11.m b/CoreGraphics/X11.backend/CGSWindowX11.m
+index 4289664ba..0efaa537c 100644
+--- a/CoreGraphics/X11.backend/CGSWindowX11.m
++++ b/CoreGraphics/X11.backend/CGSWindowX11.m
+@@ -1851,11 +1851,13 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
+ }
+ 
+ // EWMH _NET_WM_MOVERESIZE. The pointer grab the press gave this client is released first, as EWMH asks, so that the
+-// button's release goes to the window manager.
+--(CGError) beginToplevelMoveByWindowSystem
++// button's release goes to the window manager. Direction: 0..7 for resize edges/corners, 8 for move.
++-(CGError) _beginToplevelMoveResizeWithDirection:(long) direction
+ {
+ 	if (!_toplevel || _window == None || _toplevelUnmanaged || !X11ManagerSupports(_display, "_NET_WM_MOVERESIZE"))
+ 		return kCGErrorFailure;
++	if (direction < 0 || direction > 8)
++		return kCGErrorIllegalArgument;
+ 
+ 	Window root, child;
+ 	int rootX, rootY, winX, winY;
+@@ -1871,7 +1873,7 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
+ 	message.xclient.format = 32;
+ 	message.xclient.data.l[0] = rootX;
+ 	message.xclient.data.l[1] = rootY;
+-	message.xclient.data.l[2] = 8; // _NET_WM_MOVERESIZE_MOVE
++	message.xclient.data.l[2] = direction;
+ 	message.xclient.data.l[3] = Button1;
+ 	message.xclient.data.l[4] = 1; // source indication: application
+ 	XSendEvent(_display, root, False, SubstructureRedirectMask | SubstructureNotifyMask, &message);
+@@ -1879,6 +1881,18 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
+ 	return kCGSErrorSuccess;
+ }
+ 
++-(CGError) beginToplevelMoveByWindowSystem
++{
++	return [self _beginToplevelMoveResizeWithDirection: 8]; // _NET_WM_MOVERESIZE_MOVE
++}
++
++-(CGError) beginToplevelResizeByWindowSystemWithDirection:(int) direction
++{
++	if (direction < 0 || direction > 7)
++		return kCGErrorIllegalArgument;
++	return [self _beginToplevelMoveResizeWithDirection: direction];
++}
++
+ // _NET_WM_ICON: for each icon its width and height and then its pixels, one long each, not premultiplied.
+ -(CGError) setToplevelIcons:(NSArray<NSData*>*) icons
+ {
+diff --git a/CoreGraphics/include/CoreGraphics/CGSWindow.h b/CoreGraphics/include/CoreGraphics/CGSWindow.h
+index dde73418f..3061a2e5f 100644
+--- a/CoreGraphics/include/CoreGraphics/CGSWindow.h
++++ b/CoreGraphics/include/CoreGraphics/CGSWindow.h
+@@ -325,6 +325,9 @@ typedef struct {
+ // drags the window's title bar (the window manager or compositor keeps the window under the pointer, and the button's
+ // release goes to it). Fails when the window system cannot or the left button is not down on this window.
+ -(CGError) beginToplevelMoveByWindowSystem;
++// Asks the window system to resize the window from an edge or corner using EWMH _NET_WM_MOVERESIZE direction codes
++// (0..7: TL, T, TR, R, BR, B, BL, L).
++-(CGError) beginToplevelResizeByWindowSystemWithDirection:(int) direction;
+ // The window's icons for the window system's task lists: square images of 32-bit premultiplied ARGB pixels
+ // (alpha in the most significant byte), the side being the square root of the pixel count, one per size.
+ // nil or an empty array leaves the choice to the window system.

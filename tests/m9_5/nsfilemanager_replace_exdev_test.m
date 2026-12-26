@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <unistd.h>
 
 static int g_fails = 0;
@@ -12,7 +13,10 @@ int main(void) {
     @autoreleasepool {
         NSFileManager *fm = [NSFileManager defaultManager];
         NSString *src = [NSString stringWithFormat:@"/private/tmp/m95_exdev_src_%d.txt", getpid()];
-        NSString *dstDir = @"/Volumes/SystemRoot/home/mf/MSOffice4Linux/logs/m9.5/work";
+        const char *envDst = getenv("M95_EXDEV_DST_DIR");
+        NSString *dstDir = (envDst && envDst[0] != '\0')
+            ? [NSString stringWithUTF8String:envDst]
+            : @"/Volumes/SystemRoot/tmp";
         if (![fm fileExistsAtPath:dstDir]) {
             dstDir = @"/private/tmp";
         }

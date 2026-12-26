@@ -1,0 +1,285 @@
+From f66649376ed0eb5f602ffe461a678f33da884acd Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 19 Dec 2026 19:56:53 +0800
+Subject: [PATCH 1/6] CFStream: implement CFStreamCreateBoundPair
+
+---
+ CFSocketStream.c | 261 +++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 261 insertions(+)
+
+diff --git a/CFSocketStream.c b/CFSocketStream.c
+index 9cc6cb8..8b17b80 100644
+--- a/CFSocketStream.c
++++ b/CFSocketStream.c
+@@ -31,6 +31,13 @@
+ #include "CFInternal.h"
+ #include "CFStreamInternal.h"
+ #include "CFStreamPriv.h"
++#include "CFStreamAbstract.h"
++#include <sys/socket.h>
++#include <poll.h>
++#include <errno.h>
++#include <unistd.h>
++#include <limits.h>
++#include <string.h>
+ 
+ #if DEPLOYMENT_TARGET_MACOSX || DEPLOYMENT_TARGET_EMBEDDED
+ // On Mach these live in CF for historical reasons, even though they are declared in CFNetwork
+@@ -257,3 +264,257 @@ CF_PRIVATE CFErrorRef _CFErrorFromStreamError(CFAllocatorRef alloc, CFStreamErro
+     }
+     return result;
+ }
++
++
++// A bound stream pair is a socket pair: writes on the write stream are read from the read stream
++// through the kernel buffer, which gives the blocking, EOF and error semantics of a connected
++// stream pair without an extra user-space buffer. transferBufferSize sets the socket buffer sizes.
++typedef struct {
++    int fd;
++} CFBoundPairContext;
++
++static void *boundPairReadCreate(CFReadStreamRef stream, void *info) {
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)CFAllocatorAllocate(CFGetAllocator(stream), sizeof(CFBoundPairContext), 0);
++    if (ctxt == NULL)
++        return NULL;
++    ctxt->fd = *(int *)info;
++    return ctxt;
++}
++
++static void *boundPairWriteCreate(CFWriteStreamRef stream, void *info) {
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)CFAllocatorAllocate(CFGetAllocator(stream), sizeof(CFBoundPairContext), 0);
++    if (ctxt == NULL)
++        return NULL;
++    ctxt->fd = *(int *)info;
++    return ctxt;
++}
++
++static void boundPairFinalize(struct _CFStream *stream, void *info) {
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    if (ctxt == NULL)
++        return;
++    if (ctxt->fd >= 0)
++        close(ctxt->fd);
++    CFAllocatorDeallocate(CFGetAllocator(stream), ctxt);
++}
++
++static CFStringRef boundPairCopyDescription(struct _CFStream *stream, void *info) {
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    return CFStringCreateWithFormat(CFGetAllocator(stream), NULL, CFSTR("<CFBoundPairStream fd=%d>"), ctxt ? ctxt->fd : -1);
++}
++
++static Boolean boundPairOpen(CFReadStreamRef stream, CFStreamError *error, Boolean *openComplete, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    error->domain = 0;
++    error->error = 0;
++    *openComplete = TRUE;
++    return ctxt != NULL && ctxt->fd >= 0;
++}
++
++static Boolean boundPairWriteOpen(CFWriteStreamRef stream, CFStreamError *error, Boolean *openComplete, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    error->domain = 0;
++    error->error = 0;
++    *openComplete = TRUE;
++    return ctxt != NULL && ctxt->fd >= 0;
++}
++
++static Boolean boundPairOpenCompleted(CFReadStreamRef stream, CFStreamError *error, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    error->domain = 0;
++    error->error = 0;
++    return ctxt != NULL && ctxt->fd >= 0;
++}
++
++static Boolean boundPairWriteOpenCompleted(CFWriteStreamRef stream, CFStreamError *error, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    error->domain = 0;
++    error->error = 0;
++    return ctxt != NULL && ctxt->fd >= 0;
++}
++
++static CFIndex boundPairRead(CFReadStreamRef stream, UInt8 *buffer, CFIndex bufferLength, CFStreamError *error, Boolean *atEOF, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    *atEOF = FALSE;
++    error->domain = 0;
++    error->error = 0;
++    if (ctxt == NULL || ctxt->fd < 0) {
++        error->domain = kCFStreamErrorDomainPOSIX;
++        error->error = EBADF;
++        return -1;
++    }
++    if (bufferLength <= 0)
++        return 0;
++    for (;;) {
++        ssize_t n = read(ctxt->fd, buffer, (size_t)bufferLength);
++        if (n > 0)
++            return (CFIndex)n;
++        if (n == 0) {
++            *atEOF = TRUE;
++            return 0;
++        }
++        if (errno == EINTR)
++            continue;
++        error->domain = kCFStreamErrorDomainPOSIX;
++        error->error = errno;
++        return -1;
++    }
++}
++
++static const UInt8 *boundPairGetBuffer(CFReadStreamRef stream, CFIndex maxBytesToRead, CFIndex *numBytesRead, CFStreamError *error, Boolean *atEOF, void *info) {
++    (void)stream; (void)maxBytesToRead; (void)info;
++    if (numBytesRead != NULL) *numBytesRead = 0;
++    if (atEOF != NULL) *atEOF = FALSE;
++    if (error != NULL) { error->domain = 0; error->error = 0; }
++    return NULL;
++}
++
++static Boolean boundPairCanRead(CFReadStreamRef stream, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    if (ctxt == NULL || ctxt->fd < 0)
++        return FALSE;
++    struct pollfd pfd = { .fd = ctxt->fd, .events = POLLIN };
++    int result = poll(&pfd, 1, 0);
++    return result > 0 && (pfd.revents & (POLLIN | POLLHUP | POLLERR)) != 0;
++}
++
++static CFIndex boundPairWrite(CFWriteStreamRef stream, const UInt8 *buffer, CFIndex bufferLength, CFStreamError *error, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    error->domain = 0;
++    error->error = 0;
++    if (ctxt == NULL || ctxt->fd < 0) {
++        error->domain = kCFStreamErrorDomainPOSIX;
++        error->error = EBADF;
++        return -1;
++    }
++    if (bufferLength <= 0)
++        return 0;
++    for (;;) {
++        ssize_t n = send(ctxt->fd, buffer, (size_t)bufferLength, 0);
++        if (n >= 0)
++            return (CFIndex)n;
++        if (errno == EINTR)
++            continue;
++        error->domain = kCFStreamErrorDomainPOSIX;
++        error->error = errno;
++        return -1;
++    }
++}
++
++static Boolean boundPairCanWrite(CFWriteStreamRef stream, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    if (ctxt == NULL || ctxt->fd < 0)
++        return FALSE;
++    struct pollfd pfd = { .fd = ctxt->fd, .events = POLLOUT };
++    int result = poll(&pfd, 1, 0);
++    return result > 0 && (pfd.revents & (POLLOUT | POLLERR | POLLHUP)) != 0;
++}
++
++static void boundPairClose(CFReadStreamRef stream, void *info) {
++    (void)stream;
++    CFBoundPairContext *ctxt = (CFBoundPairContext *)info;
++    if (ctxt != NULL && ctxt->fd >= 0) {
++        close(ctxt->fd);
++        ctxt->fd = -1;
++    }
++}
++
++static CFTypeRef boundPairCopyProperty(CFReadStreamRef stream, CFStringRef propertyName, void *info) {
++    (void)stream; (void)propertyName; (void)info;
++    return NULL;
++}
++
++static Boolean boundPairSetProperty(CFReadStreamRef stream, CFStringRef propertyName, CFTypeRef propertyValue, void *info) {
++    (void)stream; (void)propertyName; (void)propertyValue; (void)info;
++    return FALSE;
++}
++
++static void boundPairRequestEvents(CFReadStreamRef stream, CFOptionFlags streamEvents, void *info) {
++    (void)stream; (void)streamEvents; (void)info;
++}
++
++static void boundPairSchedule(CFReadStreamRef stream, CFRunLoopRef runLoop, CFStringRef runLoopMode, void *info) {
++    (void)stream; (void)runLoop; (void)runLoopMode; (void)info;
++}
++
++static void boundPairUnschedule(CFReadStreamRef stream, CFRunLoopRef runLoop, CFStringRef runLoopMode, void *info) {
++    (void)stream; (void)runLoop; (void)runLoopMode; (void)info;
++}
++
++static const CFReadStreamCallBacksV1 boundPairReadCallbacks = {
++    1,
++    (void *(*)(CFReadStreamRef, void *))boundPairReadCreate,
++    (void (*)(CFReadStreamRef, void *))boundPairFinalize,
++    (CFStringRef (*)(CFReadStreamRef, void *))boundPairCopyDescription,
++    (Boolean (*)(CFReadStreamRef, CFStreamError *, Boolean *, void *))boundPairOpen,
++    (Boolean (*)(CFReadStreamRef, CFStreamError *, void *))boundPairOpenCompleted,
++    (CFIndex (*)(CFReadStreamRef, UInt8 *, CFIndex, CFStreamError *, Boolean *, void *))boundPairRead,
++    (const UInt8 *(*)(CFReadStreamRef, CFIndex, CFIndex *, CFStreamError *, Boolean *, void *))boundPairGetBuffer,
++    (Boolean (*)(CFReadStreamRef, void *))boundPairCanRead,
++    boundPairClose,
++    boundPairCopyProperty,
++    boundPairSetProperty,
++    boundPairRequestEvents,
++    boundPairSchedule,
++    boundPairUnschedule,
++};
++
++static const CFWriteStreamCallBacksV1 boundPairWriteCallbacks = {
++    1,
++    (void *(*)(CFWriteStreamRef, void *))boundPairWriteCreate,
++    (void (*)(CFWriteStreamRef, void *))boundPairFinalize,
++    (CFStringRef (*)(CFWriteStreamRef, void *))boundPairCopyDescription,
++    (Boolean (*)(CFWriteStreamRef, CFStreamError *, Boolean *, void *))boundPairWriteOpen,
++    (Boolean (*)(CFWriteStreamRef, CFStreamError *, void *))boundPairWriteOpenCompleted,
++    (CFIndex (*)(CFWriteStreamRef, const UInt8 *, CFIndex, CFStreamError *, void *))boundPairWrite,
++    (Boolean (*)(CFWriteStreamRef, void *))boundPairCanWrite,
++    (void (*)(CFWriteStreamRef, void *))boundPairClose,
++    (CFTypeRef (*)(CFWriteStreamRef, CFStringRef, void *))boundPairCopyProperty,
++    (Boolean (*)(CFWriteStreamRef, CFStringRef, CFTypeRef, void *))boundPairSetProperty,
++    (void (*)(CFWriteStreamRef, CFOptionFlags, void *))boundPairRequestEvents,
++    (void (*)(CFWriteStreamRef, CFRunLoopRef, CFStringRef, void *))boundPairSchedule,
++    (void (*)(CFWriteStreamRef, CFRunLoopRef, CFStringRef, void *))boundPairUnschedule,
++};
++
++CF_EXPORT void CFStreamCreateBoundPair(CFAllocatorRef alloc, CFReadStreamRef *readStream, CFWriteStreamRef *writeStream, CFIndex transferBufferSize) {
++    if (readStream != NULL)
++        *readStream = NULL;
++    if (writeStream != NULL)
++        *writeStream = NULL;
++    if (readStream == NULL || writeStream == NULL)
++        return;
++    int fds[2];
++    if (socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0)
++        return;
++    if (transferBufferSize > 0) {
++        int size = transferBufferSize > INT_MAX ? INT_MAX : (int)transferBufferSize;
++        setsockopt(fds[0], SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
++        setsockopt(fds[1], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size));
++    }
++#ifdef SO_NOSIGPIPE
++    int one = 1;
++    setsockopt(fds[1], SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof(one));
++#endif
++    CFReadStreamRef readEnd = CFReadStreamCreate(alloc, (const CFReadStreamCallBacks *)&boundPairReadCallbacks, &fds[0]);
++    if (readEnd == NULL) {
++        close(fds[0]);
++        close(fds[1]);
++        return;
++    }
++    CFWriteStreamRef writeEnd = CFWriteStreamCreate(alloc, (const CFWriteStreamCallBacks *)&boundPairWriteCallbacks, &fds[1]);
++    if (writeEnd == NULL) {
++        CFRelease(readEnd);
++        close(fds[1]);
++        return;
++    }
++    *readStream = readEnd;
++    *writeStream = writeEnd;
++}
