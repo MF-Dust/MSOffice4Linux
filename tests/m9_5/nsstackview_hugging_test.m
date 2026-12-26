@@ -95,6 +95,55 @@ int main(void) {
         printf("  default-hug child=%s\n", [NSStringFromRect(child.frame) UTF8String]);
         CHECK(child.frame.size.width < 250.0, "NSStackView default hugH=250 preserves child hugging width@250");
 
+        // 4. Cell-less NSControl (e.g. NSScroller) must report NSViewNoIntrinsicMetric.
+        NSControl *bareCtrl = [[NSControl alloc] initWithFrame:NSMakeRect(0, 0, 15, 200)];
+        NSSize bareIC = [bareCtrl intrinsicContentSize];
+        CHECK(bareIC.width == NSViewNoIntrinsicMetric && bareIC.height == NSViewNoIntrinsicMetric,
+              "Cell-less NSControl intrinsicContentSize is (-1, -1)");
+
+        // 5. Resizable window containing GravityAreas NSStackView with vHug=1000 must stay
+        //    at user-resized height after display/fit cycle (not snap back via @748 center pin).
+        NSWindow *rw = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 800, 464)
+                                                   styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskResizable
+                                                     backing:NSBackingStoreBuffered
+                                                       defer:NO];
+        NSStackView *rstack = [[NSStackView alloc] initWithFrame:NSMakeRect(0, 0, 800, 464)];
+        [rstack setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [rstack setOrientation:NSUserInterfaceLayoutOrientationVertical];
+        [rstack setDistribution:NSStackViewDistributionGravityAreas];
+        [rstack setSpacing:0];
+        [rstack setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationHorizontal];
+        [rstack setHuggingPriority:NSLayoutPriorityRequired forOrientation:NSLayoutConstraintOrientationVertical];
+        NSView *rTop = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, 96)];
+        NSView *rMid = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, 320)];
+        NSView *rBot = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 800, 23)];
+        [rTop setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [rMid setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [rBot setTranslatesAutoresizingMaskIntoConstraints:NO];
+        [[rTop.heightAnchor constraintEqualToConstant:96] setActive:YES];
+        [[rMid.heightAnchor constraintGreaterThanOrEqualToConstant:320] setActive:YES];
+        [[rBot.heightAnchor constraintEqualToConstant:23] setActive:YES];
+        [rstack addView:rTop inGravity:NSStackViewGravityLeading];
+        [rstack addView:rMid inGravity:NSStackViewGravityCenter];
+        [rstack addView:rBot inGravity:NSStackViewGravityTrailing];
+        NSView *rcv = [rw contentView];
+        [rcv addSubview:rstack];
+        [NSLayoutConstraint activateConstraints:@[
+            [rstack.leadingAnchor constraintEqualToAnchor:rcv.leadingAnchor],
+            [rstack.trailingAnchor constraintEqualToAnchor:rcv.trailingAnchor],
+            [rstack.topAnchor constraintEqualToAnchor:rcv.topAnchor],
+            [rstack.bottomAnchor constraintEqualToAnchor:rcv.bottomAnchor],
+        ]];
+        [rw orderFront:nil];
+        [rw displayIfNeeded];
+        [rw setFrame:NSMakeRect(100, 100, 800, 650) display:YES];
+        [rw displayIfNeeded];
+        [rw performSelector:@selector(_layoutAndDisplayIfNeeded)];
+        printf("  resized window height=%.0f\n", [rw frame].size.height);
+        CHECK([rw frame].size.height >= 649.0 && [rw frame].size.height <= 651.0,
+              "GravityAreas NSStackView vHug=1000 does not snap resized window height back");
+        [rw close];
+
         if (g_fails != 0) {
             fprintf(stderr, "TOTAL FAILS: %d\n", g_fails);
             return 1;
