@@ -12,8 +12,8 @@
 | **Microsoft Excel** | 激活态全宽绿色 Ribbon、工具栏、公式栏 **`A1 \| fx 项目`**、完整网格与状态栏正常，冒烟 ~4.3s | 中文表头、`苹果`/`10`、`香蕉`/`25`、`合计`/`35`（`SUM(B2:B3)`）正确显示 | 自动恢复 `NSAlert` 弹窗 `Cancel` 点击未关闭，阻塞本轮自动化保存校验（待 M10） |
 | **Microsoft PowerPoint** | 激活态全宽橙色 Ribbon、工具栏、缩略图、主画布、备注栏与 `File` 菜单正常，冒烟 ~6.4s | `DarlingOffice M9.5 中文测试` 与中英文混排清晰锐利；画布点击 `si_addr=0x8` 崩溃已修复 | `/Volumes/SystemRoot/...` 下打开仍为 `(Read-Only)`（`Save` 灰显），待 M10 排查文件锁/权限 |
 
-- **精简运行层**：`opt/darling-slim` 体积 **`375.48 MiB`**（1,338 文件，较 `opt/darling-m2` 的 `675.95 MiB` 节省 **`44.5%`**），4 个变更框架校验和一致。
-- **Btrfs 独占空间**：`12.54 GiB`（预算上限 `20 GiB`；详情见 [reports/STORAGE.md](reports/STORAGE.md)）。
+- **精简运行层**：`opt/darling-slim` 表观体积 **`375.57 MiB`**（1,338 文件 / 1,501 符号链接，较 `opt/darling-m2` 的 `676.04 MiB` 节省 **`300.47 MiB / 44.4%`**；磁盘块占用 `385.07 MiB`），7 个变更组件校验和全部一致。
+- **Btrfs 独占空间**：`12.63 GiB`（预算上限 `20 GiB`；详情见 [reports/STORAGE.md](reports/STORAGE.md)）。
 
 ## 核心 Darling 补丁汇总
 
@@ -28,7 +28,7 @@
 | M7 | `CFNetwork` / `cocotron` | 微软登录页 WebView 白屏/挂起根治（SVG + 异步 XHR 重绘） |
 | M8 | `xnu` / `cocotron` | macOS `MADV_DONTNEED` → Linux `MADV_COLD` 消除堆损坏；`NSAccessibility` 方向与单位属性修复 PowerPoint `can't read` |
 | M9 | `cocotron` (`Onyx2D`) | `O2Font_freetype.m` 拉丁/中文/数学分层字体回退，阻止 `zh_CN` locale 劫持拉丁标准字族 |
-| M9.5 | `cocotron` / `Foundation` | `ATSApplicationFontsPath` 尾部斜杠、`NSStackView` hugging、`NSStandardWindowButtonCell` `cellSize`、`_CGDisplayGetDrawingContext`、`O2Path NULL` 守卫、`NSFileManager` `EXDEV` 跨挂载点替换 |
+| M9.5 | `cocotron` / `Foundation` / `CoreFoundation` | `ATSApplicationFontsPath`、EWMH 拖动/缩放、右键菜单、退出卡死（`CFStreamCreateBoundPair`）、SSE2 渐变/遮罩与零拷贝图层池、`O2Context_builtin_FT`、`doubleClickInterval=0.5s`、`-[NSEvent context]`、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询等 |
 
 ## 目录结构
 
@@ -88,7 +88,7 @@ tools/run_office_desktop.sh word --kill
 统一扁平主入口为 [tests/run_tests.sh](tests/run_tests.sh)：
 
 ```bash
-tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（51/51，~41s）
+tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（57/57，~40s）
 tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟（56/56，~181s）
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
 tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制至 tests/build/

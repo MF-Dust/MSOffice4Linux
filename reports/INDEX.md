@@ -19,7 +19,7 @@
 | **M7** | `m7` / `3a88a41` | `efb44cd29` | 微软登录页 WebView 白屏/挂起根治、SVG/XHR 异步渲染验收与空间瘦身收口 |
 | **M8** | `m8` / `f9301d2` | `015816b48` | WebKit 缓存 XHR 堆损坏（`MADV_DONTNEED` → `MADV_COLD`）根治、PowerPoint `can't read`（`NSAccessibility` 属性）修复 |
 | **M9** | `m9` / `75dcd46` | `43a7be861` | Excel 首启门控定位（`SetupUI_HasAppCompletedFirstRun`）、CoreText 拉丁/中文/数学分层字体回退修复 |
-| **M9.5** | `m9.5` | `ed3422db8` | 激活态三应用验收：修复 `ATSApplicationFontsPath="Fonts/"` 乱码、`NSStackView` hugging、`NSStandardWindowButtonCell`、`_CGDisplayGetDrawingContext`、`O2Path NULL`、`NSFileManager EXDEV`；Word 中文+英文保存 XML 闭环通过 |
+| **M9.5** | `m9.5` / `58315d8` | `59731b90c` | 激活态三应用验收、39 页物理课件性能与交互修复：SSE2 渐变/遮罩与零拷贝图层池（`NSThemeFrame.drawRect` -88.0%）、右键菜单、退出卡死、空白窗格、`-[NSEvent context]`（演讲者视图翻页 `SIGILL`）、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询；`--fast` **57/57 PASS (40.0s)** |
 
 ## 专项与顶层文档
 
@@ -105,6 +105,6 @@
 - [M9-BLOCKERS.md](m9/M9-BLOCKERS.md) — M9 遗留问题与合规边界
 
 ### M9.5 — Office 2016 激活态全功能验收（[m9.5/](m9.5/)）
-- [M9.5-ACTIVATED-VERIFICATION.md](m9.5/M9.5-ACTIVATED-VERIFICATION.md) — 三应用激活态渲染截图、Word `.docx` 保存 XML 校验、`--fast` 51/51 回归与空间复核
-- [M9.5-PATCHES.md](m9.5/M9.5-PATCHES.md) — 6 项 Darling 补丁明细与 4 框架 SHA-256 校验
-- [M9.5-BLOCKERS.md](m9.5/M9.5-BLOCKERS.md) — Word `0x...391` 崩溃、Excel 恢复弹窗与 PowerPoint `(Read-Only)` 等 M10 输入
+- [M9.5-ACTIVATED-VERIFICATION.md](m9.5/M9.5-ACTIVATED-VERIFICATION.md) — 三应用激活态渲染、Word `.docx` 保存 XML 校验、39 页物理课件性能对比、演讲者视图与实机修复验收、`--fast` 57/57 回归与空间复核
+- [M9.5-PATCHES.md](m9.5/M9.5-PATCHES.md) — M9.5 全量 Darling/项目补丁明细（至 `59731b90c` / `58315d8`）与 7 组件 SHA-256 校验
+- [M9.5-BLOCKERS.md](m9.5/M9.5-BLOCKERS.md) — 已关闭缺陷与待 M10 解决的真实遗留项（无响应挂起待复现、`dwrite10` 首次点击顿挫、Word `0x...391`、Excel 恢复弹窗、PowerPoint `(Read-Only)`）
