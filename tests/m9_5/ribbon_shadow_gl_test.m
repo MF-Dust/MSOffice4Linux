@@ -1,8 +1,10 @@
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #import <OpenGL/OpenGL.h>
 #import <OpenGL/gl.h>
+#import <objc/message.h>
 #include <math.h>
 #include <stdio.h>
 
@@ -226,6 +228,77 @@ static void test_opengl_storage_hint(void) {
     CGLDestroyContext(gl);
 }
 
+static void measure_glyph_y(int flipped, CGAffineTransform tm, int *outMinY, int *outMaxY) {
+    int w = 80, h = 80;
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
+        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    CGContextSetRGBFillColor(ctx, 1, 1, 1, 1);
+    CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+    if (flipped) {
+        CGContextTranslateCTM(ctx, 0, h);
+        CGContextScaleCTM(ctx, 1, -1);
+    }
+    CGContextSetRGBFillColor(ctx, 0, 0, 0, 1);
+    CTFontRef font = CTFontCreateWithName(CFSTR("Times New Roman"), 48.0, NULL);
+    if (!font) font = CTFontCreateWithName(CFSTR("Helvetica"), 48.0, NULL);
+    CGGlyph g = 0; UniChar ch = 'F';
+    CTFontGetGlyphsForCharacters(font, &ch, &g, 1);
+    CGFontRef cgf = CTFontCopyGraphicsFont(font, NULL);
+    CGContextSetFont(ctx, cgf);
+    CGContextSetFontSize(ctx, 48.0);
+    CGContextSetTextMatrix(ctx, tm);
+    CGPoint pos = CGPointZero;
+    CGContextShowGlyphsAtPositions(ctx, &g, &pos, 1);
+
+    unsigned char *px = (unsigned char *)CGBitmapContextGetData(ctx);
+    int min_y = h, max_y = -1;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            if (px[(y * w + x) * 4] < 128) {
+                if (y < min_y) min_y = y;
+                if (y > max_y) max_y = y;
+            }
+        }
+    }
+    *outMinY = min_y;
+    *outMaxY = max_y;
+    CGFontRelease(cgf);
+    CFRelease(font);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+}
+
+static void test_flipped_italic_glyph(void) {
+    int nMin = 0, nMax = 0, pMin = 0, pMax = 0, mMin = 0, mMax = 0;
+    measure_glyph_y(1, CGAffineTransformMake(1, 0,  0.00, 1, 20, 20), &nMin, &nMax);
+    measure_glyph_y(1, CGAffineTransformMake(1, 0,  0.25, 1, 20, 20), &pMin, &pMax);
+    measure_glyph_y(1, CGAffineTransformMake(1, 0, -0.25, 1, 20, 20), &mMin, &mMax);
+    printf("flipped_italic normal=[%d..%d] c+0.25=[%d..%d] c-0.25=[%d..%d]\n",
+           nMin, nMax, pMin, pMax, mMin, mMax);
+    expect_cond(abs(pMin - nMin) <= 2 && abs(pMax - nMax) <= 2,
+                "Flipped synthetic italic (c=+0.25) matches normal vertical bounds");
+    expect_cond(abs(mMin - nMin) <= 2 && abs(mMax - nMax) <= 2,
+                "Flipped synthetic italic (c=-0.25) matches normal vertical bounds");
+}
+
+static void test_client_side_resize_flag(void) {
+    NSUInteger hiddenStyle = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                             NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable |
+                             NSWindowStyleMaskFullSizeContentView;
+    NSWindow *hw = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 600, 400)
+                                               styleMask:hiddenStyle
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
+    [hw setTitlebarAppearsTransparent:YES];
+    [hw setTitleVisibility:NSWindowTitleHidden];
+    SEL sel = NSSelectorFromString(@"_usesClientSideResize");
+    expect_cond([hw respondsToSelector:sel], "NSWindow implements _usesClientSideResize");
+    BOOL uses = ((BOOL(*)(id, SEL))objc_msgSend)(hw, sel);
+    expect_cond(uses, "Hidden-titlebar resizable window enables client-side resize");
+    [hw close];
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc; (void)argv;
     @autoreleasepool {
@@ -233,6 +306,8 @@ int main(int argc, const char *argv[]) {
         test_cell_tracking_coords();
         test_transparency_shadow_alpha();
         test_opengl_storage_hint();
+        test_flipped_italic_glyph();
+        test_client_side_resize_flag();
     }
     printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
     return g_fails == 0 ? 0 : 1;
