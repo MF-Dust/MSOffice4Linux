@@ -601,6 +601,75 @@ static void test_nsmutabledata_append_growth_and_zero_tail(void) {
     [d release];
 }
 
+@interface PartialLayerTestView : NSView
+@property (nonatomic) NSRect paintRect;
+@property (nonatomic) NSColor *paintColor;
+@end
+
+@implementation PartialLayerTestView
+- (void)dealloc {
+    [_paintColor release];
+    [super dealloc];
+}
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    if (_paintColor != nil) {
+        [_paintColor setFill];
+        NSRectFill(_paintRect);
+    }
+}
+@end
+
+static void test_layer_pooled_zerocopy_partial_redisplay(void) {
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 160)
+                                                styleMask:NSWindowStyleMaskBorderless
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    PartialLayerTestView *v = [[PartialLayerTestView alloc] initWithFrame:NSMakeRect(0, 0, 200, 160)];
+    [v setWantsLayer:YES];
+    [win setContentView:v];
+
+    // Frame 1: full red fill
+    v.paintRect = NSMakeRect(0, 0, 200, 160);
+    v.paintColor = [NSColor colorWithDeviceRed:1.0 green:0.0 blue:0.0 alpha:1.0];
+    [v displayRect:NSMakeRect(0, 0, 200, 160)];
+
+    // Frames 2..6: repeated partial green updates on right half (exercises pooled buffer + zero-copy handoff)
+    BOOL ok = YES;
+    for (int iter = 0; iter < 5; iter++) {
+        v.paintRect = NSMakeRect(100, 0, 100, 160);
+        v.paintColor = [NSColor colorWithDeviceRed:0.0 green:1.0 blue:0.0 alpha:1.0];
+        [v displayRect:NSMakeRect(100, 0, 100, 160)];
+        id contents = [[v layer] contents];
+        if (contents == nil || CFGetTypeID((CFTypeRef)contents) != CGImageGetTypeID()) {
+            ok = NO;
+            break;
+        }
+        CGImageRef img = (CGImageRef)contents;
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        uint8_t sample[200 * 160 * 4];
+        memset(sample, 0, sizeof(sample));
+        CGContextRef check = CGBitmapContextCreate(
+                sample, 200, 160, 8, 200 * 4, cs,
+                kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        CGContextDrawImage(check, CGRectMake(0, 0, 200, 160), img);
+        CGContextRelease(check);
+        CGColorSpaceRelease(cs);
+        // Left side (x=40,y=80) must remain red (preserved from frame 1)
+        const uint8_t *pLeft = sample + (80 * 200 + 40) * 4; // BGRA
+        // Right side (x=150,y=80) must be green
+        const uint8_t *pRight = sample + (80 * 200 + 150) * 4;
+        if (!(pLeft[2] > 230 && pLeft[1] < 20 && pLeft[3] == 255 &&
+              pRight[1] > 230 && pRight[2] < 20 && pRight[3] == 255)) {
+            ok = NO;
+            break;
+        }
+    }
+    expect_cond(ok, "NSView pooled zero-copy layer preserves left half across repeated partial redisplays");
+    [v release];
+    [win release];
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc; (void)argv;
     @autoreleasepool {
@@ -615,6 +684,7 @@ int main(int argc, const char *argv[]) {
         test_context_menu_will_open_populates_empty_menu();
         test_autolayout_kiwi_merge();
         test_nsmutabledata_append_growth_and_zero_tail();
+        test_layer_pooled_zerocopy_partial_redisplay();
     }
     printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
     return g_fails == 0 ? 0 : 1;
