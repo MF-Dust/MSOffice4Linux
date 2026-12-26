@@ -363,6 +363,98 @@ static void test_button_cell_opaque_and_nil_image_title_rect(void) {
     [bm release];
 }
 
+@interface TestNotifObserver : NSObject
+@property (nonatomic, assign) int count;
+@property (nonatomic, assign) NSNotificationCenter *center;
+@property (nonatomic, assign) BOOL removeSelfOnFire;
+@end
+
+@implementation TestNotifObserver
+- (void)onNote:(NSNotification *)n {
+    (void)n;
+    self.count++;
+    if (self.removeSelfOnFire)
+        [self.center removeObserver:self];
+}
+@end
+
+static void test_notification_center_indexed_and_string_fit_cache(void) {
+    NSNotificationCenter *nc = [[NSNotificationCenter alloc] init];
+    NSMutableArray *noise = [NSMutableArray array];
+    for (int i = 0; i < 400; i++) {
+        TestNotifObserver *o = [[TestNotifObserver alloc] init];
+        [nc addObserver:o selector:@selector(onNote:)
+                   name:[NSString stringWithFormat:@"NoiseNote_%d", i] object:nil];
+        [noise addObject:o];
+        [o release];
+    }
+
+    TestNotifObserver *named = [[TestNotifObserver alloc] init];
+    named.center = nc;
+    TestNotifObserver *objOnly = [[TestNotifObserver alloc] init];
+    TestNotifObserver *wild = [[TestNotifObserver alloc] init];
+    TestNotifObserver *oneShot = [[TestNotifObserver alloc] init];
+    oneShot.center = nc;
+    oneShot.removeSelfOnFire = YES;
+    NSObject *senderA = [[NSObject alloc] init];
+    NSObject *senderB = [[NSObject alloc] init];
+
+    [nc addObserver:named selector:@selector(onNote:) name:@"Target" object:nil];
+    [nc addObserver:objOnly selector:@selector(onNote:) name:@"Target" object:senderA];
+    [nc addObserver:wild selector:@selector(onNote:) name:nil object:nil];
+    [nc addObserver:oneShot selector:@selector(onNote:) name:@"Target" object:nil];
+
+    __block int blockHits = 0;
+    id tok = [nc addObserverForName:@"Target" object:senderA queue:nil usingBlock:^(NSNotification *n) {
+        (void)n;
+        blockHits++;
+    }];
+
+    [nc postNotificationName:@"Target" object:senderA];
+    [nc postNotificationName:@"Target" object:senderB];
+    expect_cond(named.count == 2, "Named observer receives both posts");
+    expect_cond(objOnly.count == 1, "Object-filtered observer receives only matching sender");
+    expect_cond(wild.count == 2, "Wildcard name observer receives both posts");
+    expect_cond(oneShot.count == 1, "Self-removing observer fires once");
+    expect_cond(blockHits == 1, "Block observer receives matching sender");
+
+    [nc removeObserver:tok];
+    [nc removeObserver:objOnly name:@"Target" object:senderA];
+    [nc removeObserver:wild];
+    [nc postNotificationName:@"Target" object:senderA];
+    expect_cond(named.count == 3 && objOnly.count == 1 && wild.count == 2 && blockHits == 1,
+                "Removed observers stop receiving notifications");
+
+    for (TestNotifObserver *o in noise)
+        [nc removeObserver:o];
+    [nc removeObserver:named];
+    [senderA release];
+    [senderB release];
+    [named release];
+    [objOnly release];
+    [wild release];
+    [oneShot release];
+    [nc release];
+
+    // NSStringDrawer fit-cache must key on copied content and maxSize.
+    NSFont *font = [NSFont systemFontOfSize:13.0];
+    NSMutableAttributedString *ms = [[NSMutableAttributedString alloc]
+        initWithString:@"Hello World" attributes:@{NSFontAttributeName: font}];
+    NSRect r1 = [ms boundingRectWithSize:NSMakeSize(200, 100)
+                                 options:NSStringDrawingUsesLineFragmentOrigin];
+    [[ms mutableString] setString:@"Hello World Hello World Hello World"];
+    NSRect r2 = [ms boundingRectWithSize:NSMakeSize(200, 100)
+                                 options:NSStringDrawingUsesLineFragmentOrigin];
+    NSRect r3 = [ms boundingRectWithSize:NSMakeSize(200, 100)
+                                 options:NSStringDrawingUsesLineFragmentOrigin];
+    NSRect rNarrow = [ms boundingRectWithSize:NSMakeSize(70, 100)
+                                      options:NSStringDrawingUsesLineFragmentOrigin];
+    expect_cond(r2.size.width > r1.size.width, "Mutating NSMutableAttributedString does not hit stale fitCache entry");
+    expect_cond(NSEqualRects(r2, r3), "Repeated fitCache lookup returns identical bounds");
+    expect_cond(rNarrow.size.height > r2.size.height, "Different maxSize produces distinct fitCache entry");
+    [ms release];
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc; (void)argv;
     @autoreleasepool {
@@ -373,6 +465,7 @@ int main(int argc, const char *argv[]) {
         test_flipped_italic_glyph();
         test_client_side_resize_flag();
         test_button_cell_opaque_and_nil_image_title_rect();
+        test_notification_center_indexed_and_string_fit_cache();
     }
     printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
     return g_fails == 0 ? 0 : 1;
