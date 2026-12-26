@@ -1,6 +1,6 @@
 # MSOffice4Linux Patch Series Manifest
 
-本目录包含自 Darling M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起至 `M10-P2`（含 SysV SHM/MIT-SHM、Onyx2D SSE2/BGRA8 二次优化与补丁模块化重整）的全部 **37 个**补丁序列。
+本目录包含自 Darling M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起至 `M11`（含 SysV SHM/MIT-SHM、Onyx2D SSE2/BGRA8 优化、Linux 原生 WebKit2GTK 4.1 WebView 与补丁模块化重整）的全部 **38 个**补丁序列。
 所有补丁已按仓库分层导出（`darling` 主树仅含源码补丁，不含纯子模块指针提交；`cocotron` 已按 5 个顶层模块重整为零重叠补丁），并沿用对应 Darling 上游开源许可证。
 导出时已将补丁头作者字段匿名化为 `DarlingOffice Contributor <dev@local>`，未改动任何 diff 内容。
 
@@ -15,8 +15,8 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 
 | 组件 | 子模块路径 | 上游基线 SHA | 当前目标 SHA | 补丁数量 |
 |---|---|---|---|---:|
-| `darling` | `.` | `9d3e7fc337a4533cb6337d222e682cbb32b81914` | `f4f76ee969a9387f55622946b5b8e60b9c39eedc` | 11 |
-| `cocotron` | `src/external/cocotron` | `2fb1598630608a4f25a621e1ba874b7f26c6324a` | `32da0edd6b24e20f574dcea2fa212964016bfc27` | 5 |
+| `darling` | `.` | `9d3e7fc337a4533cb6337d222e682cbb32b81914` | `d0aad3812a05aa9e1415e87c03991af5aad1d99c` | 12 |
+| `cocotron` | `src/external/cocotron` | `2fb1598630608a4f25a621e1ba874b7f26c6324a` | `2edb922b594474b9733a8595ad3b9e590f6d03d6` | 5 |
 | `corefoundation` | `src/external/corefoundation` | `9564df47895561b4f7123f3ce811ea8b86a45643` | `3e2b05bcb87a92c6fd06aa99d2484e3277a6d7ad` | 6 |
 | `foundation` | `src/external/foundation` | `58057aefa3e815a5d6c977bccb039cb2c386c57b` | `21dbe645710b691aa943411e649a76c614477a2b` | 6 |
 | `cfnetwork` | `src/external/cfnetwork` | `8ea2501dafdac2e26b1615560d0b8bfa4efb1543` | `32c533f8a0f7f58ec578f6b1ae320347f849f1a2` | 3 |
@@ -24,7 +24,7 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 | `xnu` | `src/external/xnu` | `3dbd1bfc9e060655b6afb3a2471accc6cbf44d30` | `61e2eebd15141f08d57e62c4fa3a0b71eeea345e` | 2 |
 | `security` | `src/external/security` | `5e4f4b44e71a1c298ea1cfe90b61f3ddf96e42ed` | `005ab827aaf888d5658fe01df9d35d1f9e2c2736` | 1 |
 
-## `darling` (`.`, 11 patches)
+## `darling` (`.`, 12 patches)
 
 - 上游基线：`9d3e7fc337a4533cb6337d222e682cbb32b81914`
 - `0001-CoreImage-add-missing-filter-and-sampler-constants-r.patch` — [PATCH 01/11] CoreImage: add missing filter and sampler constants
@@ -38,6 +38,7 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 - `0009-hostcerts-use-unique-temporary-files-and-keep-anchor.patch` — [PATCH 09/11] hostcerts: use unique temporary files and keep anchor
 - `0010-Update-cocotron-corefoundation-and-foundation-for-Of.patch` — [PATCH 10/11] Update cocotron, corefoundation and foundation for
 - `0011-Fix-PPT-Ribbon-tracking-shadow-surface-alpha-and-GL_.patch` — [PATCH 11/11] Fix PPT Ribbon tracking, shadow surface alpha, and
+- `0012-WebKit-add-Linux-native-WebKit2GTK-4.1-helper-and-br.patch` — [PATCH] WebKit: add Linux native WebKit2GTK 4.1 helper and bridge for WebView/WKWebView
 
 ## `cocotron` (`src/external/cocotron`, 5 consolidated module patches)
 

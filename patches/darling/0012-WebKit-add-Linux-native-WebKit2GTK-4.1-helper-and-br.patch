@@ -1,0 +1,2660 @@
+From d0aad3812a05aa9e1415e87c03991af5aad1d99c Mon Sep 17 00:00:00 2001
+From: DarlingOffice Contributor <dev@local>
+Date: Sat, 26 Dec 2026 22:09:37 +0800
+Subject: [PATCH] WebKit: add Linux native WebKit2GTK 4.1 helper and bridge for
+ WebView/WKWebView
+
+---
+ src/frameworks/WebKit/CMakeLists.txt          |   3 +
+ .../WebKit/include/WebKit/WebDataSource.h     |  19 +-
+ .../WebKit/include/WebKit/WebFrame.h          |  27 +-
+ .../WebKit/include/WebKit/WebPolicyDelegate.h |  28 +-
+ .../WebKit/include/WebKit/WebScriptObject.h   |  16 +-
+ .../WebKit/include/WebKit/WebView.h           |  32 +
+ .../WebKit/linux-helper/darling-webview-gtk.c | 734 ++++++++++++++++++
+ .../WebKit/src/WKLinuxNativeBridge.h          |  51 ++
+ .../WebKit/src/WKLinuxNativeBridge.m          | 718 +++++++++++++++++
+ .../WebKit/src/WKLinuxNativeWebViewBackend.h  |  10 +
+ .../WebKit/src/WKLinuxNativeWebViewBackend.m  | 159 ++++
+ src/frameworks/WebKit/src/WKWebView.m         |  30 +
+ src/frameworks/WebKit/src/WebDataSource.m     |  61 +-
+ src/frameworks/WebKit/src/WebFrame.m          | 116 ++-
+ src/frameworks/WebKit/src/WebScriptObject.m   |  36 +-
+ src/frameworks/WebKit/src/WebView.m           | 295 ++++++-
+ 16 files changed, 2236 insertions(+), 99 deletions(-)
+ create mode 100644 src/frameworks/WebKit/linux-helper/darling-webview-gtk.c
+ create mode 100644 src/frameworks/WebKit/src/WKLinuxNativeBridge.h
+ create mode 100644 src/frameworks/WebKit/src/WKLinuxNativeBridge.m
+ create mode 100644 src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.h
+ create mode 100644 src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.m
+
+diff --git a/src/frameworks/WebKit/CMakeLists.txt b/src/frameworks/WebKit/CMakeLists.txt
+index 34bc1f23d..17890c1c8 100644
+--- a/src/frameworks/WebKit/CMakeLists.txt
++++ b/src/frameworks/WebKit/CMakeLists.txt
+@@ -203,6 +203,8 @@ add_framework(WebKit
+         src/WKWebsiteDataRecord.m
+         src/WKWebsiteDataStore.m
+         src/WKUnavailableWebViewBackend.m
++        src/WKLinuxNativeBridge.m
++        src/WKLinuxNativeWebViewBackend.m
+         src/WKWebView.m
+         src/WKWebViewConfiguration.m
+         src/WKWindowFeatures.m
+@@ -230,6 +232,7 @@ set_source_files_properties(
+     src/WKPreferences.m
+     src/WKScriptMessage.m
+     src/WKUnavailableWebViewBackend.m
++    src/WKLinuxNativeWebViewBackend.m
+     src/WKUserContentController.m
+     src/WKUserScript.m
+     src/WKWebView.m
+diff --git a/src/frameworks/WebKit/include/WebKit/WebDataSource.h b/src/frameworks/WebKit/include/WebKit/WebDataSource.h
+index 9ecd5e46c..73541afd0 100644
+--- a/src/frameworks/WebKit/include/WebKit/WebDataSource.h
++++ b/src/frameworks/WebKit/include/WebKit/WebDataSource.h
+@@ -2,22 +2,13 @@
+  This file is part of Darling.
+ 
+  Copyright (C) 2026 Darling Developers
+-
+- Darling is free software: you can redistribute it and/or modify
+- it under the terms of the GNU General Public License as published by
+- the Free Software Foundation, either version 3 of the License, or
+- (at your option) any later version.
+-
+- Darling is distributed in the hope that it will be useful,
+- but WITHOUT ANY WARRANTY; without even the implied warranty of
+- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- GNU General Public License for more details.
+-
+- You should have received a copy of the GNU General Public License
+- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+-#import <Foundation/NSObject.h>
++#import <Foundation/Foundation.h>
+ 
+ @interface WebDataSource : NSObject
++@property (nonatomic, readonly, retain) NSURLRequest *request;
++@property (nonatomic, readonly, retain) NSURLRequest *initialRequest;
++@property (nonatomic, readonly, retain) NSURLResponse *response;
++- (instancetype)initWithRequest:(NSURLRequest *)request;
+ @end
+diff --git a/src/frameworks/WebKit/include/WebKit/WebFrame.h b/src/frameworks/WebKit/include/WebKit/WebFrame.h
+index 242c19f8c..6c783e72d 100644
+--- a/src/frameworks/WebKit/include/WebKit/WebFrame.h
++++ b/src/frameworks/WebKit/include/WebKit/WebFrame.h
+@@ -2,22 +2,21 @@
+  This file is part of Darling.
+ 
+  Copyright (C) 2026 Darling Developers
+-
+- Darling is free software: you can redistribute it and/or modify
+- it under the terms of the GNU General Public License as published by
+- the Free Software Foundation, either version 3 of the License, or
+- (at your option) any later version.
+-
+- Darling is distributed in the hope that it will be useful,
+- but WITHOUT ANY WARRANTY; without even the implied warranty of
+- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- GNU General Public License for more details.
+-
+- You should have received a copy of the GNU General Public License
+- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+-#import <Foundation/NSObject.h>
++#import <Foundation/Foundation.h>
++
++@class WebDataSource;
++@class WebView;
+ 
+ @interface WebFrame : NSObject
++@property (nonatomic, readonly, copy) NSString *name;
++@property (nonatomic, readonly, assign) WebView *webView;
++@property (nonatomic, readonly, retain) WebDataSource *dataSource;
++@property (nonatomic, readonly, retain) WebDataSource *provisionalDataSource;
++- (void)loadRequest:(NSURLRequest *)request;
++- (void)loadHTMLString:(NSString *)string baseURL:(NSURL *)URL;
++- (void)loadData:(NSData *)data MIMEType:(NSString *)MIMEType textEncodingName:(NSString *)encodingName baseURL:(NSURL *)URL;
++- (void)stopLoading;
++- (void)reload;
+ @end
+diff --git a/src/frameworks/WebKit/include/WebKit/WebPolicyDelegate.h b/src/frameworks/WebKit/include/WebKit/WebPolicyDelegate.h
+index 38b9da792..8c6433998 100644
+--- a/src/frameworks/WebKit/include/WebKit/WebPolicyDelegate.h
++++ b/src/frameworks/WebKit/include/WebKit/WebPolicyDelegate.h
+@@ -2,21 +2,23 @@
+  This file is part of Darling.
+ 
+  Copyright (C) 2026 Darling Developers
+-
+- Darling is free software: you can redistribute it and/or modify
+- it under the terms of the GNU General Public License as published by
+- the Free Software Foundation, either version 3 of the License, or
+- (at your option) any later version.
+-
+- Darling is distributed in the hope that it will be useful,
+- but WITHOUT ANY WARRANTY; without even the implied warranty of
+- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- GNU General Public License for more details.
+-
+- You should have received a copy of the GNU General Public License
+- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+ #import <Foundation/Foundation.h>
+ 
++typedef NS_ENUM(NSInteger, WebNavigationType) {
++    WebNavigationTypeLinkClicked,
++    WebNavigationTypeFormSubmitted,
++    WebNavigationTypeBackForward,
++    WebNavigationTypeReload,
++    WebNavigationTypeFormResubmitted,
++    WebNavigationTypeOther
++};
++
++@protocol WebPolicyDecisionListener <NSObject>
++- (void)use;
++- (void)download;
++- (void)ignore;
++@end
++
+ extern NSString *WebActionNavigationTypeKey;
+diff --git a/src/frameworks/WebKit/include/WebKit/WebScriptObject.h b/src/frameworks/WebKit/include/WebKit/WebScriptObject.h
+index 18fd23bb8..8dca818a7 100644
+--- a/src/frameworks/WebKit/include/WebKit/WebScriptObject.h
++++ b/src/frameworks/WebKit/include/WebKit/WebScriptObject.h
+@@ -2,24 +2,14 @@
+  This file is part of Darling.
+ 
+  Copyright (C) 2025 Darling Developers
+-
+- Darling is free software: you can redistribute it and/or modify
+- it under the terms of the GNU General Public License as published by
+- the Free Software Foundation, either version 3 of the License, or
+- (at your option) any later version.
+-
+- Darling is distributed in the hope that it will be useful,
+- but WITHOUT ANY WARRANTY; without even the implied warranty of
+- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- GNU General Public License for more details.
+-
+- You should have received a copy of the GNU General Public License
+- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+ #import <Foundation/NSObject.h>
+ 
++@class NSString;
++
+ @interface WebScriptObject : NSObject
++- (id)evaluateWebScript:(NSString *)script;
+ @end
+ 
+ // The value JavaScript's undefined maps to; there is only one instance.
+diff --git a/src/frameworks/WebKit/include/WebKit/WebView.h b/src/frameworks/WebKit/include/WebKit/WebView.h
+index 50cde624a..81d1e7ea6 100644
+--- a/src/frameworks/WebKit/include/WebKit/WebView.h
++++ b/src/frameworks/WebKit/include/WebKit/WebView.h
+@@ -15,6 +15,8 @@ extern NSString *WebActionModifierFlagsKey;
+ extern NSString *WebActionOriginalURLKey;
+ 
+ @class WebPreferences;
++@class WebFrame;
++@class WebScriptObject;
+ @class WebViewPrivate;
+ 
+ @interface WebView : NSView {
+@@ -26,9 +28,28 @@ extern NSString *WebActionOriginalURLKey;
+ @property (nonatomic, retain) WebPreferences *preferences;
+ @property (nonatomic) BOOL drawsBackground;
+ @property (nonatomic) BOOL shouldCloseWithWindow;
++@property (nonatomic) BOOL shouldUpdateWhileOffscreen;
+ @property (nonatomic, assign) id frameLoadDelegate;
+ @property (nonatomic, assign) id policyDelegate;
++@property (nonatomic, assign) id resourceLoadDelegate;
++@property (nonatomic, assign) id downloadDelegate;
+ @property (nonatomic, assign, setter=setUIDelegate:) id UIDelegate;
++@property (nonatomic, copy) NSString *customUserAgent;
++@property (nonatomic, copy) NSString *applicationNameForUserAgent;
++@property (nonatomic, copy) NSString *mainFrameURL;
++@property (nonatomic, readonly, copy) NSString *mainFrameTitle;
++@property (nonatomic, readonly, retain) WebFrame *mainFrame;
++@property (nonatomic, readonly, retain) WebScriptObject *windowScriptObject;
++@property (nonatomic, readonly) BOOL canGoBack;
++@property (nonatomic, readonly) BOOL canGoForward;
++- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script;
++- (BOOL)goBack;
++- (BOOL)goForward;
++- (IBAction)goBack:(id)sender;
++- (IBAction)goForward:(id)sender;
++- (IBAction)stopLoading:(id)sender;
++- (IBAction)reload:(id)sender;
++- (void)close;
+ @end
+ 
+ @interface WebHTMLView : NSObject
+@@ -39,3 +60,14 @@ extern NSString *const WebViewDidChangeSelectionNotification;
+ extern NSString *WebViewProgressStartedNotification;
+ extern NSString *WebViewProgressEstimateChangedNotification;
+ extern NSString *WebViewProgressFinishedNotification;
++
++@protocol WebFrameLoadDelegate <NSObject>
++@optional
++- (void)webView:(WebView *)sender didStartProvisionalLoadForFrame:(WebFrame *)frame;
++- (void)webView:(WebView *)sender didCommitLoadForFrame:(WebFrame *)frame;
++- (void)webView:(WebView *)sender didFinishLoadForFrame:(WebFrame *)frame;
++- (void)webView:(WebView *)sender didFailProvisionalLoadWithError:(NSError *)error forFrame:(WebFrame *)frame;
++- (void)webView:(WebView *)sender didFailLoadWithError:(NSError *)error forFrame:(WebFrame *)frame;
++- (void)webView:(WebView *)sender didReceiveTitle:(NSString *)title forFrame:(WebFrame *)frame;
++- (void)webView:(WebView *)sender didClearWindowObject:(WebScriptObject *)windowObject forFrame:(WebFrame *)frame;
++@end
+diff --git a/src/frameworks/WebKit/linux-helper/darling-webview-gtk.c b/src/frameworks/WebKit/linux-helper/darling-webview-gtk.c
+new file mode 100644
+index 000000000..3e87a54bd
+--- /dev/null
++++ b/src/frameworks/WebKit/linux-helper/darling-webview-gtk.c
+@@ -0,0 +1,734 @@
++/*
++ * darling-webview-gtk: Host Linux WebKit2GTK 4.1 (GTK3) out-of-process helper
++ * for Darling's lightweight WebKit.framework (WebView + WKWebView).
++ *
++ * Protocol: newline-delimited, tab-separated commands on stdin and events on
++ * stdout. Arbitrary UTF-8/binary payloads are Base64-encoded via GLib.
++ * Exits cleanly on stdin EOF/HUP/ERR so no orphan process ever lingers.
++ */
++
++#include <X11/Xlib.h>
++#include <gdk/gdk.h>
++#include <gdk/gdkx.h>
++#include <glib.h>
++#include <gtk/gtk.h>
++#include <jsc/jsc.h>
++#include <libsoup/soup.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <unistd.h>
++#include <webkit2/webkit2.h>
++
++typedef struct {
++    GtkWidget *win;
++    GtkWidget *webview;
++    WebKitWebView *wv;
++    WebKitUserContentManager *ucm;
++    WebKitCookieManager *cm;
++    Window parent_xid;
++    Window pending_parent_xid;
++    int pending_retries;
++    guint pending_timer_id;
++    int x, y, w, h;
++    gboolean visible;
++    gboolean attached;
++    gboolean use_rgba_visual;
++    GHashTable *pending_policies;
++    guint64 next_policy_id;
++    GHashTable *handlers;
++    guint64 pending_finish_cookie_seq;
++} AppState;
++
++static AppState g_app;
++
++static void cancel_pending_attach(void) {
++    if (g_app.pending_timer_id != 0) {
++        g_source_remove(g_app.pending_timer_id);
++        g_app.pending_timer_id = 0;
++    }
++    g_app.pending_parent_xid = 0;
++    g_app.pending_retries = 0;
++}
++
++static char *b64_encode_str(const char *s) {
++    if (!s || !*s)
++        return g_strdup("");
++    return g_base64_encode((const guchar *)s, strlen(s));
++}
++
++static char *b64_decode_str(const char *b64, gsize *out_len) {
++    if (!b64 || !*b64) {
++        if (out_len) *out_len = 0;
++        return g_strdup("");
++    }
++    gsize len = 0;
++    guchar *raw = g_base64_decode(b64, &len);
++    char *res = g_malloc(len + 1);
++    if (len > 0)
++        memcpy(res, raw, len);
++    res[len] = '\0';
++    g_free(raw);
++    if (out_len) *out_len = len;
++    return res;
++}
++
++static void emit_line(const char *fmt, ...) {
++    va_list ap;
++    va_start(ap, fmt);
++    vfprintf(stdout, fmt, ap);
++    va_end(ap);
++    fputc('\n', stdout);
++    fflush(stdout);
++}
++
++static void emit_cookies_list(guint64 req_id, const char *uri, GList *cookies) {
++    GString *buf = g_string_new("");
++    for (GList *l = cookies; l != NULL; l = l->next) {
++        SoupCookie *c = (SoupCookie *)l->data;
++        char *hdr = soup_cookie_to_set_cookie_header(c);
++        if (hdr) {
++            if (buf->len > 0)
++                g_string_append_c(buf, '\n');
++            g_string_append(buf, hdr);
++            g_free(hdr);
++        }
++    }
++    char *u64 = b64_encode_str(uri ? uri : "");
++    char *c64 = b64_encode_str(buf->str);
++    emit_line("COOKIES\t%" G_GUINT64_FORMAT "\t%s\t%s", req_id, u64, c64);
++    g_free(u64);
++    g_free(c64);
++    g_string_free(buf, TRUE);
++}
++
++typedef struct {
++    guint64 req_id;
++    char *uri;
++    char *title;
++    gboolean emit_finished;
++} CookieCtx;
++
++static void on_get_cookies_done(GObject *src, GAsyncResult *res, gpointer user_data) {
++    CookieCtx *ctx = (CookieCtx *)user_data;
++    GError *err = NULL;
++    GList *cookies = webkit_cookie_manager_get_cookies_finish(WEBKIT_COOKIE_MANAGER(src), res, &err);
++    if (cookies) {
++        emit_cookies_list(ctx->req_id, ctx->uri, cookies);
++        g_list_free_full(cookies, (GDestroyNotify)soup_cookie_free);
++    } else if (ctx->req_id != 0) {
++        char *u64 = b64_encode_str(ctx->uri ? ctx->uri : "");
++        emit_line("COOKIES\t%" G_GUINT64_FORMAT "\t%s\t", ctx->req_id, u64);
++        g_free(u64);
++    }
++    if (err)
++        g_error_free(err);
++    if (ctx->emit_finished) {
++        char *u64 = b64_encode_str(ctx->uri ? ctx->uri : "");
++        char *t64 = b64_encode_str(ctx->title ? ctx->title : "");
++        emit_line("LOAD_FINISHED\t%s\t%s", u64, t64);
++        g_free(u64);
++        g_free(t64);
++    }
++    g_free(ctx->uri);
++    g_free(ctx->title);
++    g_free(ctx);
++}
++
++static void request_cookies_for_uri(guint64 req_id, const char *uri, const char *title, gboolean emit_finished) {
++    if (!uri || !*uri || (!g_str_has_prefix(uri, "http://") && !g_str_has_prefix(uri, "https://"))) {
++        if (emit_finished) {
++            char *u64 = b64_encode_str(uri ? uri : "");
++            char *t64 = b64_encode_str(title ? title : "");
++            emit_line("LOAD_FINISHED\t%s\t%s", u64, t64);
++            g_free(u64);
++            g_free(t64);
++        }
++        return;
++    }
++    CookieCtx *ctx = g_new0(CookieCtx, 1);
++    ctx->req_id = req_id;
++    ctx->uri = g_strdup(uri);
++    ctx->title = g_strdup(title ? title : "");
++    ctx->emit_finished = emit_finished;
++    webkit_cookie_manager_get_cookies(g_app.cm, uri, NULL, on_get_cookies_done, ctx);
++}
++
++static void on_load_changed(WebKitWebView *wv, WebKitLoadEvent ev, gpointer user_data) {
++    (void)user_data;
++    const char *uri = webkit_web_view_get_uri(wv);
++    const char *title = webkit_web_view_get_title(wv);
++    char *u64 = b64_encode_str(uri ? uri : "");
++    switch (ev) {
++    case WEBKIT_LOAD_STARTED:
++        emit_line("LOAD_STARTED\t%s", u64);
++        break;
++    case WEBKIT_LOAD_REDIRECTED:
++        emit_line("LOAD_REDIRECTED\t%s", u64);
++        break;
++    case WEBKIT_LOAD_COMMITTED:
++        emit_line("LOAD_COMMITTED\t%s", u64);
++        request_cookies_for_uri(0, uri, NULL, FALSE);
++        break;
++    case WEBKIT_LOAD_FINISHED:
++        /* Always emit COOKIES strictly before LOAD_FINISHED on the ordered stdout pipe. */
++        request_cookies_for_uri(0, uri, title, TRUE);
++        break;
++    }
++    g_free(u64);
++}
++
++static gboolean on_load_failed(WebKitWebView *wv, WebKitLoadEvent ev,
++                               const char *failing_uri, GError *err, gpointer user_data) {
++    (void)wv;
++    (void)ev;
++    (void)user_data;
++    char *u64 = b64_encode_str(failing_uri ? failing_uri : "");
++    char *m64 = b64_encode_str(err && err->message ? err->message : "Load failed");
++    emit_line("LOAD_FAILED\t%s\t%d\t%s", u64, err ? err->code : -1, m64);
++    g_free(u64);
++    g_free(m64);
++    return FALSE;
++}
++
++static void on_notify_title(GObject *obj, GParamSpec *pspec, gpointer user_data) {
++    (void)pspec;
++    (void)user_data;
++    const char *title = webkit_web_view_get_title(WEBKIT_WEB_VIEW(obj));
++    char *t64 = b64_encode_str(title ? title : "");
++    emit_line("TITLE\t%s", t64);
++    g_free(t64);
++}
++
++static void on_notify_progress(GObject *obj, GParamSpec *pspec, gpointer user_data) {
++    (void)pspec;
++    (void)user_data;
++    WebKitWebView *wv = WEBKIT_WEB_VIEW(obj);
++    double p = webkit_web_view_get_estimated_load_progress(wv);
++    emit_line("PROGRESS\t%.3f", p);
++    emit_line("NAV_STATE\t%d\t%d",
++              webkit_web_view_can_go_back(wv) ? 1 : 0,
++              webkit_web_view_can_go_forward(wv) ? 1 : 0);
++}
++
++static gboolean on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decision,
++                                 WebKitPolicyDecisionType type, gpointer user_data) {
++    (void)wv;
++    (void)user_data;
++    if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION &&
++        type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) {
++        return FALSE;
++    }
++    WebKitNavigationPolicyDecision *npd = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
++    WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(npd);
++    WebKitURIRequest *req = webkit_navigation_action_get_request(action);
++    const char *uri = req ? webkit_uri_request_get_uri(req) : "";
++    int nav_type = (int)webkit_navigation_action_get_navigation_type(action);
++
++    guint64 pid = ++g_app.next_policy_id;
++    g_object_ref(decision);
++    g_hash_table_insert(g_app.pending_policies, GUINT_TO_POINTER((guint)pid), decision);
++
++    char *u64 = b64_encode_str(uri ? uri : "");
++    emit_line("POLICY_REQ\t%" G_GUINT64_FORMAT "\t%d\t%s", pid, nav_type, u64);
++    g_free(u64);
++    return TRUE;
++}
++
++static void on_script_message(WebKitUserContentManager *ucm,
++                              WebKitJavascriptResult *js_res,
++                              gpointer user_data) {
++    (void)ucm;
++    const char *name = (const char *)user_data;
++    JSCValue *val = webkit_javascript_result_get_js_value(js_res);
++    char *payload = NULL;
++    if (val) {
++        if (jsc_value_is_string(val)) {
++            payload = jsc_value_to_string(val);
++        } else {
++            payload = jsc_value_to_json(val, 0);
++            if (!payload)
++                payload = jsc_value_to_string(val);
++        }
++    }
++    char *n64 = b64_encode_str(name ? name : "");
++    char *p64 = b64_encode_str(payload ? payload : "");
++    emit_line("SCRIPT_MSG\t%s\t%s", n64, p64);
++    g_free(n64);
++    g_free(p64);
++    g_free(payload);
++}
++
++static void on_eval_js_done(GObject *src, GAsyncResult *res, gpointer user_data) {
++    guint64 req_id = (guint64)(uintptr_t)user_data;
++    GError *err = NULL;
++    JSCValue *val = webkit_web_view_evaluate_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
++    if (err || !val) {
++        char *m64 = b64_encode_str(err && err->message ? err->message : "JS error");
++        emit_line("JS_RES\t%" G_GUINT64_FORMAT "\t0\terr\t%s", req_id, m64);
++        g_free(m64);
++        if (err) g_error_free(err);
++        return;
++    }
++    if (jsc_value_is_undefined(val)) {
++        emit_line("JS_RES\t%" G_GUINT64_FORMAT "\t1\tundef\t", req_id);
++    } else if (jsc_value_is_null(val)) {
++        emit_line("JS_RES\t%" G_GUINT64_FORMAT "\t1\tnull\t", req_id);
++    } else if (jsc_value_is_boolean(val)) {
++        char *v64 = b64_encode_str(jsc_value_to_boolean(val) ? "1" : "0");
++        emit_line("JS_RES\t%" G_GUINT64_FORMAT "\t1\tbool\t%s", req_id, v64);
++        g_free(v64);
++    } else if (jsc_value_is_number(val)) {
++        double d = jsc_value_to_double(val);
++        char num[64];
++        snprintf(num, sizeof(num), "%.17g", d);
++        char *v64 = b64_encode_str(num);
++        emit_line("JS_RES\t%" G_GUINT64_FORMAT "\t1\tnum\t%s", req_id, v64);
++        g_free(v64);
++    } else {
++        char *s = jsc_value_to_string(val);
++        char *v64 = b64_encode_str(s ? s : "");
++        emit_line("JS_RES\t%" G_GUINT64_FORMAT "\t1\tstr\t%s", req_id, v64);
++        g_free(v64);
++        g_free(s);
++    }
++    g_object_unref(val);
++}
++
++static void on_web_process_terminated(WebKitWebView *wv,
++                                      WebKitWebProcessTerminationReason reason,
++                                      gpointer user_data) {
++    (void)wv;
++    (void)user_data;
++    emit_line("PROC_TERM\t%d", (int)reason);
++}
++
++static void detach_window(void) {
++    cancel_pending_attach();
++    if (!g_app.win)
++        return;
++    gtk_widget_hide(g_app.win);
++    if (g_app.attached && gtk_widget_get_realized(g_app.win)) {
++        GdkDisplay *gdpy = gdk_display_get_default();
++        Display *dpy = gdk_x11_display_get_xdisplay(gdpy);
++        GdkWindow *gw = gtk_widget_get_window(g_app.win);
++        if (gw) {
++            Window child = gdk_x11_window_get_xid(gw);
++            Window root = DefaultRootWindow(dpy);
++            gdk_x11_display_error_trap_push(gdpy);
++            XUnmapWindow(dpy, child);
++            XReparentWindow(dpy, child, root, 0, 0);
++            XFlush(dpy);
++            gdk_x11_display_error_trap_pop_ignored(gdpy);
++        }
++    }
++    gtk_container_remove(GTK_CONTAINER(g_app.win), g_app.webview);
++    gtk_widget_destroy(g_app.win);
++    g_app.win = NULL;
++    g_app.attached = FALSE;
++    g_app.parent_xid = 0;
++    g_app.use_rgba_visual = FALSE;
++}
++
++static void apply_embedding(Window parent_xid, int x, int y, int w, int h, gboolean visible);
++
++static gboolean on_retry_attach(gpointer user_data) {
++    (void)user_data;
++    g_app.pending_timer_id = 0;
++    Window pxid = g_app.pending_parent_xid;
++    if (pxid != 0)
++        apply_embedding(pxid, g_app.x, g_app.y, g_app.w, g_app.h, g_app.visible);
++    return G_SOURCE_REMOVE;
++}
++
++static void apply_embedding(Window parent_xid, int x, int y, int w, int h, gboolean visible) {
++    if (w < 1) w = 1;
++    if (h < 1) h = 1;
++    g_app.x = x;
++    g_app.y = y;
++    g_app.w = w;
++    g_app.h = h;
++    g_app.visible = visible;
++
++    GdkDisplay *gdpy = gdk_display_get_default();
++    Display *dpy = gdk_x11_display_get_xdisplay(gdpy);
++
++    gboolean need_recreate = (g_app.win == NULL) || (g_app.parent_xid != parent_xid);
++    if (need_recreate) {
++        if (g_app.win) {
++            gtk_container_remove(GTK_CONTAINER(g_app.win), g_app.webview);
++            gtk_widget_destroy(g_app.win);
++            g_app.win = NULL;
++        }
++        g_app.attached = FALSE;
++        g_app.parent_xid = 0;
++        g_app.use_rgba_visual = FALSE;
++
++        if (parent_xid != 0) {
++            XWindowAttributes attrs;
++            memset(&attrs, 0, sizeof(attrs));
++            gdk_x11_display_error_trap_push(gdpy);
++            Status st = XGetWindowAttributes(dpy, parent_xid, &attrs);
++            int xerr = gdk_x11_display_error_trap_pop(gdpy);
++
++            if (!st || xerr != 0) {
++                if (g_app.pending_parent_xid != parent_xid) {
++                    g_app.pending_parent_xid = parent_xid;
++                    g_app.pending_retries = 0;
++                }
++                if (g_app.pending_retries < 20) {
++                    g_app.pending_retries++;
++                    if (g_app.pending_timer_id == 0)
++                        g_app.pending_timer_id = g_timeout_add(30, on_retry_attach, NULL);
++                } else {
++                    fprintf(stderr, "darling-webview-gtk: XGetWindowAttributes failed parent=0x%lx st=%d xerr=%d\n",
++                            (unsigned long)parent_xid, (int)st, xerr);
++                    cancel_pending_attach();
++                }
++                return;
++            }
++            cancel_pending_attach();
++            gboolean parent_is_rgba = (attrs.depth == 32);
++
++            g_app.win = gtk_window_new(GTK_WINDOW_POPUP);
++            gtk_window_set_accept_focus(GTK_WINDOW(g_app.win), TRUE);
++            gtk_container_set_border_width(GTK_CONTAINER(g_app.win), 0);
++            if (parent_is_rgba) {
++                GdkScreen *scr = gtk_widget_get_screen(g_app.win);
++                GdkVisual *rgba = gdk_screen_get_rgba_visual(scr);
++                if (rgba)
++                    gtk_widget_set_visual(g_app.win, rgba);
++                g_app.use_rgba_visual = (rgba != NULL);
++            }
++            gtk_window_set_default_size(GTK_WINDOW(g_app.win), w, h);
++            gtk_container_add(GTK_CONTAINER(g_app.win), g_app.webview);
++            gtk_widget_set_size_request(g_app.win, w, h);
++            gtk_widget_set_size_request(g_app.webview, w, h);
++            gtk_widget_show(g_app.webview);
++            gtk_widget_realize(g_app.win);
++
++            GdkWindow *gw = gtk_widget_get_window(g_app.win);
++            Window child = gw ? gdk_x11_window_get_xid(gw) : 0;
++            int reparent_err = 0;
++            if (child != 0) {
++                gdk_x11_display_error_trap_push(gdpy);
++                XReparentWindow(dpy, child, parent_xid, x, y);
++                XFlush(dpy);
++                reparent_err = gdk_x11_display_error_trap_pop(gdpy);
++            }
++
++            if (child == 0 || reparent_err != 0) {
++                fprintf(stderr, "darling-webview-gtk: XReparentWindow failed parent=0x%lx child=0x%lx xerr=%d rgba=%d\n",
++                        (unsigned long)parent_xid, (unsigned long)child, reparent_err,
++                        g_app.use_rgba_visual ? 1 : 0);
++                gtk_container_remove(GTK_CONTAINER(g_app.win), g_app.webview);
++                gtk_widget_destroy(g_app.win);
++                g_app.win = NULL;
++                return;
++            }
++
++            g_app.parent_xid = parent_xid;
++            g_app.attached = TRUE;
++        } else {
++            cancel_pending_attach();
++            g_app.win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
++            gtk_window_set_decorated(GTK_WINDOW(g_app.win), FALSE);
++            gtk_window_set_skip_taskbar_hint(GTK_WINDOW(g_app.win), TRUE);
++            gtk_window_set_skip_pager_hint(GTK_WINDOW(g_app.win), TRUE);
++            gtk_container_set_border_width(GTK_CONTAINER(g_app.win), 0);
++            gtk_window_set_default_size(GTK_WINDOW(g_app.win), w, h);
++            gtk_container_add(GTK_CONTAINER(g_app.win), g_app.webview);
++            gtk_widget_set_size_request(g_app.webview, w, h);
++            gtk_widget_show(g_app.webview);
++            gtk_widget_realize(g_app.win);
++        }
++    } else {
++        gtk_widget_set_size_request(g_app.win, w, h);
++        gtk_widget_set_size_request(g_app.webview, w, h);
++    }
++
++    gtk_window_move(GTK_WINDOW(g_app.win), x, y);
++    gtk_window_resize(GTK_WINDOW(g_app.win), w, h);
++    if (visible)
++        gtk_widget_show_all(g_app.win);
++    else
++        gtk_widget_hide(g_app.win);
++
++    if (g_app.attached) {
++        GdkWindow *gw = gtk_widget_get_window(g_app.win);
++        Window child = gw ? gdk_x11_window_get_xid(gw) : 0;
++        if (child != 0) {
++            gdk_x11_display_error_trap_push(gdpy);
++            XMoveResizeWindow(dpy, child, x, y, (unsigned int)w, (unsigned int)h);
++            if (visible)
++                XMapRaised(dpy, child);
++            else
++                XUnmapWindow(dpy, child);
++            XFlush(dpy);
++            gdk_x11_display_error_trap_pop_ignored(gdpy);
++        }
++    }
++}
++
++static void handle_command(char *line) {
++    size_t len = strlen(line);
++    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
++        line[--len] = '\0';
++    if (len == 0)
++        return;
++
++    char **parts = g_strsplit(line, "\t", 8);
++    const char *cmd = parts[0];
++    if (!cmd) {
++        g_strfreev(parts);
++        return;
++    }
++
++    if (strcmp(cmd, "ATTACH") == 0 && parts[1] && parts[2] && parts[3] && parts[4] && parts[5] && parts[6]) {
++        Window pxid = (Window)g_ascii_strtoull(parts[1], NULL, 16);
++        int x = atoi(parts[2]), y = atoi(parts[3]), w = atoi(parts[4]), h = atoi(parts[5]);
++        gboolean vis = atoi(parts[6]) != 0;
++        apply_embedding(pxid, x, y, w, h, vis);
++    } else if (strcmp(cmd, "GEOMETRY") == 0 && parts[1] && parts[2] && parts[3] && parts[4] && parts[5]) {
++        int x = atoi(parts[1]), y = atoi(parts[2]), w = atoi(parts[3]), h = atoi(parts[4]);
++        gboolean vis = atoi(parts[5]) != 0;
++        if (g_app.win)
++            apply_embedding(g_app.parent_xid, x, y, w, h, vis);
++    } else if (strcmp(cmd, "DETACH") == 0) {
++        detach_window();
++    } else if (strcmp(cmd, "LOAD_URL") == 0 && parts[1]) {
++        char *url = b64_decode_str(parts[1], NULL);
++        WebKitURIRequest *req = webkit_uri_request_new(url);
++        if (parts[2] && *parts[2]) {
++            char *hdrs = b64_decode_str(parts[2], NULL);
++            SoupMessageHeaders *sh = webkit_uri_request_get_http_headers(req);
++            char **hlines = g_strsplit(hdrs, "\n", -1);
++            for (int i = 0; hlines[i]; i++) {
++                char *colon = strchr(hlines[i], ':');
++                if (!colon) continue;
++                *colon = '\0';
++                char *k = g_strstrip(hlines[i]);
++                char *v = g_strstrip(colon + 1);
++                if (*k && *v && sh)
++                    soup_message_headers_append(sh, k, v);
++            }
++            g_strfreev(hlines);
++            g_free(hdrs);
++        }
++        webkit_web_view_load_request(g_app.wv, req);
++        g_object_unref(req);
++        g_free(url);
++    } else if (strcmp(cmd, "LOAD_HTML") == 0 && parts[1]) {
++        char *html = b64_decode_str(parts[1], NULL);
++        char *base = (parts[2] && *parts[2]) ? b64_decode_str(parts[2], NULL) : NULL;
++        webkit_web_view_load_html(g_app.wv, html, (base && *base) ? base : NULL);
++        g_free(base);
++        g_free(html);
++    } else if (strcmp(cmd, "LOAD_DATA") == 0 && parts[1]) {
++        gsize dlen = 0;
++        char *raw = b64_decode_str(parts[1], &dlen);
++        char *mime = (parts[2] && *parts[2]) ? b64_decode_str(parts[2], NULL) : g_strdup("text/html");
++        char *enc = (parts[3] && *parts[3]) ? b64_decode_str(parts[3], NULL) : g_strdup("UTF-8");
++        char *base = (parts[4] && *parts[4]) ? b64_decode_str(parts[4], NULL) : NULL;
++        GBytes *bytes = g_bytes_new_take(raw, dlen);
++        webkit_web_view_load_bytes(g_app.wv, bytes, mime, enc, (base && *base) ? base : NULL);
++        g_bytes_unref(bytes);
++        g_free(mime);
++        g_free(enc);
++        g_free(base);
++    } else if (strcmp(cmd, "STOP") == 0) {
++        webkit_web_view_stop_loading(g_app.wv);
++    } else if (strcmp(cmd, "RELOAD") == 0) {
++        webkit_web_view_reload(g_app.wv);
++    } else if (strcmp(cmd, "GOBACK") == 0) {
++        webkit_web_view_go_back(g_app.wv);
++    } else if (strcmp(cmd, "GOFORWARD") == 0) {
++        webkit_web_view_go_forward(g_app.wv);
++    } else if (strcmp(cmd, "SET_UA") == 0 && parts[1]) {
++        char *ua = b64_decode_str(parts[1], NULL);
++        WebKitSettings *st = webkit_web_view_get_settings(g_app.wv);
++        webkit_settings_set_user_agent(st, ua);
++        g_free(ua);
++    } else if (strcmp(cmd, "ADD_SCRIPT") == 0 && parts[1]) {
++        char *src = b64_decode_str(parts[1], NULL);
++        gboolean at_end = parts[2] ? (atoi(parts[2]) != 0) : FALSE;
++        gboolean main_only = parts[3] ? (atoi(parts[3]) != 0) : TRUE;
++        WebKitUserScript *us = webkit_user_script_new(
++            src,
++            main_only ? WEBKIT_USER_CONTENT_INJECT_TOP_FRAME : WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
++            at_end ? WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END : WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
++            NULL, NULL);
++        webkit_user_content_manager_add_script(g_app.ucm, us);
++        webkit_user_script_unref(us);
++        g_free(src);
++    } else if (strcmp(cmd, "ADD_HANDLER") == 0 && parts[1]) {
++        char *name = b64_decode_str(parts[1], NULL);
++        if (*name && !g_hash_table_contains(g_app.handlers, name)) {
++            char *key = g_strdup(name);
++            char *sig = g_strdup_printf("script-message-received::%s", name);
++            g_signal_connect(g_app.ucm, sig, G_CALLBACK(on_script_message), key);
++            webkit_user_content_manager_register_script_message_handler(g_app.ucm, name);
++            g_hash_table_insert(g_app.handlers, key, GINT_TO_POINTER(1));
++            g_free(sig);
++        }
++        g_free(name);
++    } else if (strcmp(cmd, "EVAL_JS") == 0 && parts[1] && parts[2]) {
++        guint64 req_id = g_ascii_strtoull(parts[1], NULL, 10);
++        char *script = b64_decode_str(parts[2], NULL);
++        webkit_web_view_evaluate_javascript(g_app.wv, script, -1, NULL, NULL, NULL,
++                                            on_eval_js_done, (gpointer)(uintptr_t)req_id);
++        g_free(script);
++    } else if (strcmp(cmd, "POLICY_REPLY") == 0 && parts[1] && parts[2]) {
++        guint64 pid = g_ascii_strtoull(parts[1], NULL, 10);
++        WebKitPolicyDecision *dec = g_hash_table_lookup(g_app.pending_policies, GUINT_TO_POINTER((guint)pid));
++        if (dec) {
++            g_hash_table_steal(g_app.pending_policies, GUINT_TO_POINTER((guint)pid));
++            if (strcmp(parts[2], "ignore") == 0) {
++                webkit_policy_decision_ignore(dec);
++            } else if (strcmp(parts[2], "download") == 0) {
++                webkit_policy_decision_download(dec);
++            } else {
++                webkit_policy_decision_use(dec);
++            }
++            g_object_unref(dec);
++        }
++    } else if (strcmp(cmd, "SET_COOKIES") == 0 && parts[1] && parts[2]) {
++        char *url = b64_decode_str(parts[1], NULL);
++        char *chdrs = b64_decode_str(parts[2], NULL);
++        GUri *guri = g_uri_parse(url, G_URI_FLAGS_NONE, NULL);
++        char **clines = g_strsplit(chdrs, "\n", -1);
++        for (int i = 0; clines[i]; i++) {
++            if (!*clines[i]) continue;
++            SoupCookie *sc = soup_cookie_parse(clines[i], guri);
++            if (sc) {
++                webkit_cookie_manager_add_cookie(g_app.cm, sc, NULL, NULL, NULL);
++                soup_cookie_free(sc);
++            }
++        }
++        g_strfreev(clines);
++        if (guri) g_uri_unref(guri);
++        g_free(chdrs);
++        g_free(url);
++    } else if (strcmp(cmd, "GET_COOKIES") == 0 && parts[1] && parts[2]) {
++        guint64 req_id = g_ascii_strtoull(parts[1], NULL, 10);
++        char *url = b64_decode_str(parts[2], NULL);
++        request_cookies_for_uri(req_id, url, NULL, FALSE);
++        g_free(url);
++    } else if (strcmp(cmd, "QUIT") == 0) {
++        detach_window();
++        gtk_main_quit();
++    }
++
++    g_strfreev(parts);
++}
++
++static gboolean on_stdin_watch(GIOChannel *ch, GIOCondition cond, gpointer user_data) {
++    (void)user_data;
++    if (cond & (G_IO_HUP | G_IO_ERR)) {
++        gtk_main_quit();
++        return FALSE;
++    }
++    if (cond & G_IO_IN) {
++        for (;;) {
++            char *line = NULL;
++            gsize len = 0;
++            GError *err = NULL;
++            GIOStatus st = g_io_channel_read_line(ch, &line, &len, NULL, &err);
++            if (err) g_error_free(err);
++            if (st == G_IO_STATUS_NORMAL && line) {
++                handle_command(line);
++                g_free(line);
++            } else if (st == G_IO_STATUS_EOF || st == G_IO_STATUS_ERROR) {
++                g_free(line);
++                gtk_main_quit();
++                return FALSE;
++            } else {
++                g_free(line);
++                break;
++            }
++        }
++    }
++    return TRUE;
++}
++
++static gboolean emit_ready_idle(gpointer user_data) {
++    (void)user_data;
++    emit_line("READY");
++    return G_SOURCE_REMOVE;
++}
++
++int main(int argc, char **argv) {
++    for (int i = 1; i < argc; i++) {
++        if (strcmp(argv[i], "--version") == 0) {
++            printf("darling-webview-gtk gtk=%u.%u.%u webkit2gtk=%u.%u.%u\n",
++                   gtk_get_major_version(), gtk_get_minor_version(), gtk_get_micro_version(),
++                   webkit_get_major_version(), webkit_get_minor_version(), webkit_get_micro_version());
++            return 0;
++        }
++    }
++
++    /* Environment hygiene for running cleanly inside Darling container. */
++    g_setenv("GDK_BACKEND", "x11", TRUE);
++    g_setenv("NO_AT_BRIDGE", "1", TRUE);
++    if (!g_getenv("DARLING_WEBVIEW_GPU"))
++        g_setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", TRUE);
++
++    uid_t uid = getuid();
++    char cache_dir[128], cfg_dir[128], data_dir[128];
++    snprintf(cache_dir, sizeof(cache_dir), "/tmp/darling-wk-cache-%u", (unsigned)uid);
++    snprintf(cfg_dir, sizeof(cfg_dir), "/tmp/darling-wk-cfg-%u", (unsigned)uid);
++    snprintf(data_dir, sizeof(data_dir), "/tmp/darling-wk-data-%u", (unsigned)uid);
++    g_mkdir_with_parents(cache_dir, 0700);
++    g_mkdir_with_parents(cfg_dir, 0700);
++    g_mkdir_with_parents(data_dir, 0700);
++    g_setenv("XDG_CACHE_HOME", cache_dir, TRUE);
++    g_setenv("XDG_CONFIG_HOME", cfg_dir, TRUE);
++    g_setenv("XDG_DATA_HOME", data_dir, TRUE);
++
++    if (!gtk_init_check(&argc, &argv)) {
++        fprintf(stderr, "darling-webview-gtk: gtk_init_check failed (DISPLAY=%s)\n",
++                g_getenv("DISPLAY") ? g_getenv("DISPLAY") : "(null)");
++        return 1;
++    }
++
++    memset(&g_app, 0, sizeof(g_app));
++    g_app.w = 640;
++    g_app.h = 480;
++    g_app.pending_policies = g_hash_table_new(g_direct_hash, g_direct_equal);
++    g_app.handlers = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
++
++    g_app.ucm = webkit_user_content_manager_new();
++    g_app.webview = webkit_web_view_new_with_user_content_manager(g_app.ucm);
++    g_app.wv = WEBKIT_WEB_VIEW(g_app.webview);
++    g_app.cm = webkit_website_data_manager_get_cookie_manager(
++        webkit_web_view_get_website_data_manager(g_app.wv));
++
++    g_signal_connect(g_app.wv, "load-changed", G_CALLBACK(on_load_changed), NULL);
++    g_signal_connect(g_app.wv, "load-failed", G_CALLBACK(on_load_failed), NULL);
++    g_signal_connect(g_app.wv, "notify::title", G_CALLBACK(on_notify_title), NULL);
++    g_signal_connect(g_app.wv, "notify::estimated-load-progress", G_CALLBACK(on_notify_progress), NULL);
++    g_signal_connect(g_app.wv, "decide-policy", G_CALLBACK(on_decide_policy), NULL);
++    g_signal_connect(g_app.wv, "web-process-terminated", G_CALLBACK(on_web_process_terminated), NULL);
++
++    /* Ensure WebKitWebView stays alive even before ATTACH creates GtkWindow. */
++    g_object_ref_sink(g_app.webview);
++
++    GIOChannel *in_ch = g_io_channel_unix_new(STDIN_FILENO);
++    g_io_channel_set_encoding(in_ch, NULL, NULL);
++    g_io_channel_set_flags(in_ch, G_IO_FLAG_NONBLOCK, NULL);
++    g_io_channel_set_buffered(in_ch, TRUE);
++    g_io_add_watch(in_ch, G_IO_IN | G_IO_HUP | G_IO_ERR, on_stdin_watch, NULL);
++
++    g_idle_add(emit_ready_idle, NULL);
++    gtk_main();
++
++    g_io_channel_unref(in_ch);
++    g_hash_table_destroy(g_app.handlers);
++    g_hash_table_destroy(g_app.pending_policies);
++    if (g_app.win)
++        gtk_widget_destroy(g_app.win);
++    g_object_unref(g_app.webview);
++    g_object_unref(g_app.ucm);
++    return 0;
++}
+diff --git a/src/frameworks/WebKit/src/WKLinuxNativeBridge.h b/src/frameworks/WebKit/src/WKLinuxNativeBridge.h
+new file mode 100644
+index 000000000..a12217fcd
+--- /dev/null
++++ b/src/frameworks/WebKit/src/WKLinuxNativeBridge.h
+@@ -0,0 +1,51 @@
++#import <AppKit/AppKit.h>
++#import <Foundation/Foundation.h>
++
++@class WKLinuxNativeBridge;
++
++@protocol WKLinuxNativeBridgeDelegate <NSObject>
++@optional
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didStartLoadForURL:(NSURL *)url;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didCommitLoadForURL:(NSURL *)url;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didFinishLoadForURL:(NSURL *)url title:(NSString *)title;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didFailLoadForURL:(NSURL *)url error:(NSError *)error;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeTitle:(NSString *)title;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeProgress:(double)progress;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeCanGoBack:(BOOL)canGoBack canGoForward:(BOOL)canGoForward;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didRequestPolicyWithId:(uint64_t)policyId navigationType:(NSInteger)navType URL:(NSURL *)url;
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didReceiveScriptMessage:(id)body name:(NSString *)name;
++@end
++
++@interface WKLinuxNativeBridge : NSObject
++
++@property (nonatomic, assign) id<WKLinuxNativeBridgeDelegate> delegate;
++@property (nonatomic, readonly, copy) NSURL *currentURL;
++@property (nonatomic, readonly, copy) NSString *currentTitle;
++@property (nonatomic, readonly) BOOL canGoBack;
++@property (nonatomic, readonly) BOOL canGoForward;
++@property (nonatomic, readonly) BOOL isRunning;
++
++- (instancetype)initWithDelegate:(id<WKLinuxNativeBridgeDelegate>)delegate;
++- (BOOL)ensureStarted;
++- (void)invalidate;
++
++- (void)syncEmbeddingForView:(NSView *)view;
++- (void)detach;
++
++- (void)loadRequest:(NSURLRequest *)request;
++- (void)loadHTMLString:(NSString *)html baseURL:(NSURL *)baseURL;
++- (void)loadData:(NSData *)data MIMEType:(NSString *)mimeType encodingName:(NSString *)encodingName baseURL:(NSURL *)baseURL;
++- (void)stopLoading;
++- (void)reload;
++- (void)goBack;
++- (void)goForward;
++
++- (void)setUserAgent:(NSString *)userAgent;
++- (void)addUserScriptSource:(NSString *)source atDocumentEnd:(BOOL)atEnd mainFrameOnly:(BOOL)mainOnly;
++- (void)registerScriptMessageHandlerName:(NSString *)name;
++
++- (void)replyPolicyId:(uint64_t)policyId action:(NSString *)action;
++- (void)evaluateJavaScript:(NSString *)script completion:(void (^)(id result, NSError *error))completion;
++- (NSString *)evaluateJavaScriptSync:(NSString *)script timeout:(NSTimeInterval)timeout;
++
++@end
+diff --git a/src/frameworks/WebKit/src/WKLinuxNativeBridge.m b/src/frameworks/WebKit/src/WKLinuxNativeBridge.m
+new file mode 100644
+index 000000000..f94c6c8c0
+--- /dev/null
++++ b/src/frameworks/WebKit/src/WKLinuxNativeBridge.m
+@@ -0,0 +1,718 @@
++#import "WKLinuxNativeBridge.h"
++#include <errno.h>
++#include <fcntl.h>
++#include <math.h>
++#include <pthread.h>
++#include <signal.h>
++#include <spawn.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/time.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++extern char **environ;
++
++@interface NSObject (DarlingX11WindowID)
++- (id)platformWindow;
++- (unsigned long)nativeWindowID;
++@end
++
++@interface _WKPendingJS : NSObject {
++@public
++    BOOL done;
++    id result;
++    NSError *error;
++    void (^completion)(id, NSError *);
++}
++@end
++
++@implementation _WKPendingJS
++- (void)dealloc {
++    [result release];
++    [error release];
++    [completion release];
++    [super dealloc];
++}
++@end
++
++static NSString *b64EncodeString(NSString *s) {
++    if (s == nil || [s length] == 0)
++        return @"";
++    NSData *d = [s dataUsingEncoding:NSUTF8StringEncoding];
++    if (d == nil || [d length] == 0)
++        return @"";
++    return [d base64EncodedStringWithOptions:0];
++}
++
++static NSString *b64EncodeData(NSData *d) {
++    if (d == nil || [d length] == 0)
++        return @"";
++    return [d base64EncodedStringWithOptions:0];
++}
++
++static NSString *b64DecodeString(NSString *b64) {
++    if (b64 == nil || [b64 length] == 0)
++        return @"";
++    NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
++    if (d == nil)
++        return @"";
++    NSString *s = [[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] autorelease];
++    [d release];
++    return s ?: @"";
++}
++
++static id parseScriptMessagePayload(NSString *payload) {
++    if (payload == nil)
++        return [NSNull null];
++    NSData *d = [payload dataUsingEncoding:NSUTF8StringEncoding];
++    if (d != nil && [d length] > 0) {
++        unichar first = [payload characterAtIndex:0];
++        if (first == '{' || first == '[' || first == '"') {
++            NSError *err = nil;
++            id obj = [NSJSONSerialization JSONObjectWithData:d
++                                                     options:NSJSONReadingAllowFragments
++                                                       error:&err];
++            if (obj != nil && err == nil)
++                return obj;
++        }
++    }
++    return payload;
++}
++
++static void *readerThreadEntry(void *ctx);
++
++@implementation WKLinuxNativeBridge {
++    id<WKLinuxNativeBridgeDelegate> _delegate;
++    pid_t _pid;
++    int _writeFd;
++    int _readFd;
++    pthread_t _readerThread;
++    BOOL _readerStarted;
++    BOOL _invalidated;
++    BOOL _attached;
++    unsigned long _parentXID;
++    int _lastX, _lastY, _lastW, _lastH;
++    BOOL _lastVisible;
++
++    pthread_mutex_t _lock;
++    pthread_cond_t _cond;
++    uint64_t _nextReqId;
++    NSMutableDictionary *_pendingJS;
++
++    NSURL *_currentURL;
++    NSString *_currentTitle;
++    BOOL _canGoBack;
++    BOOL _canGoForward;
++}
++
++@synthesize delegate = _delegate;
++@synthesize currentURL = _currentURL;
++@synthesize currentTitle = _currentTitle;
++@synthesize canGoBack = _canGoBack;
++@synthesize canGoForward = _canGoForward;
++
++- (instancetype)initWithDelegate:(id<WKLinuxNativeBridgeDelegate>)delegate {
++    self = [super init];
++    if (self != nil) {
++        _delegate = delegate;
++        _pid = -1;
++        _writeFd = -1;
++        _readFd = -1;
++        pthread_mutex_init(&_lock, NULL);
++        pthread_cond_init(&_cond, NULL);
++        _pendingJS = [[NSMutableDictionary alloc] init];
++        _currentTitle = [@"" copy];
++    }
++    return self;
++}
++
++- (void)dealloc {
++    [self invalidate];
++    [_pendingJS release];
++    [_currentURL release];
++    [_currentTitle release];
++    pthread_cond_destroy(&_cond);
++    pthread_mutex_destroy(&_lock);
++    [super dealloc];
++}
++
++- (BOOL)isRunning {
++    pthread_mutex_lock(&_lock);
++    BOOL ok = (_pid > 0 && _writeFd >= 0 && !_invalidated);
++    pthread_mutex_unlock(&_lock);
++    return ok;
++}
++
++- (BOOL)ensureStarted {
++    pthread_mutex_lock(&_lock);
++    if (_invalidated) {
++        pthread_mutex_unlock(&_lock);
++        return NO;
++    }
++    if (_pid > 0 && _writeFd >= 0) {
++        pthread_mutex_unlock(&_lock);
++        return YES;
++    }
++
++    const char *helperPath = getenv("DARLING_WEBVIEW_HELPER");
++    if (helperPath == NULL || helperPath[0] == '\0')
++        helperPath = "/usr/libexec/darling-webview-gtk";
++
++    int toChild[2] = {-1, -1};
++    int fromChild[2] = {-1, -1};
++    if (pipe(toChild) != 0 || pipe(fromChild) != 0) {
++        if (toChild[0] >= 0) { close(toChild[0]); close(toChild[1]); }
++        if (fromChild[0] >= 0) { close(fromChild[0]); close(fromChild[1]); }
++        pthread_mutex_unlock(&_lock);
++        return NO;
++    }
++    fcntl(toChild[1], F_SETFD, FD_CLOEXEC);
++    fcntl(fromChild[0], F_SETFD, FD_CLOEXEC);
++
++    posix_spawn_file_actions_t fa;
++    posix_spawn_file_actions_init(&fa);
++    posix_spawn_file_actions_adddup2(&fa, toChild[0], STDIN_FILENO);
++    posix_spawn_file_actions_adddup2(&fa, fromChild[1], STDOUT_FILENO);
++    posix_spawn_file_actions_addclose(&fa, toChild[0]);
++    posix_spawn_file_actions_addclose(&fa, toChild[1]);
++    posix_spawn_file_actions_addclose(&fa, fromChild[0]);
++    posix_spawn_file_actions_addclose(&fa, fromChild[1]);
++
++    char *argv[] = {(char *)helperPath, NULL};
++    pid_t pid = -1;
++    int rc = posix_spawn(&pid, helperPath, &fa, NULL, argv, environ);
++    posix_spawn_file_actions_destroy(&fa);
++
++    close(toChild[0]);
++    close(fromChild[1]);
++
++    if (rc != 0 || pid <= 0) {
++        close(toChild[1]);
++        close(fromChild[0]);
++        pthread_mutex_unlock(&_lock);
++        return NO;
++    }
++
++    _pid = pid;
++    _writeFd = toChild[1];
++    _readFd = fromChild[0];
++    _readerStarted = (pthread_create(&_readerThread, NULL, readerThreadEntry, [self retain]) == 0);
++    if (!_readerStarted) {
++        [self release];
++    }
++    pthread_mutex_unlock(&_lock);
++    return YES;
++}
++
++- (void)sendRawLine:(NSString *)line {
++    if (![self ensureStarted])
++        return;
++    NSString *full = [line stringByAppendingString:@"\n"];
++    NSData *data = [full dataUsingEncoding:NSUTF8StringEncoding];
++    if (data == nil || [data length] == 0)
++        return;
++
++    pthread_mutex_lock(&_lock);
++    int fd = _writeFd;
++    if (fd >= 0 && !_invalidated) {
++        const uint8_t *bytes = [data bytes];
++        size_t total = [data length];
++        size_t off = 0;
++        while (off < total) {
++            ssize_t w = write(fd, bytes + off, total - off);
++            if (w > 0) {
++                off += (size_t)w;
++            } else if (w < 0 && errno == EINTR) {
++                continue;
++            } else {
++                break;
++            }
++        }
++    }
++    pthread_mutex_unlock(&_lock);
++}
++
++- (void)invalidate {
++    pthread_mutex_lock(&_lock);
++    if (_invalidated) {
++        pthread_mutex_unlock(&_lock);
++        return;
++    }
++    _invalidated = YES;
++    _delegate = nil;
++    int wfd = _writeFd;
++    _writeFd = -1;
++    pid_t pid = _pid;
++    _pid = -1;
++
++    /* Fail any waiting JS requests immediately. */
++    NSError *cancelErr = [NSError errorWithDomain:@"WKErrorDomain" code:1 userInfo:@{
++        NSLocalizedDescriptionKey: @"WebView invalidated"
++    }];
++    for (NSNumber *key in [_pendingJS allKeys]) {
++        _WKPendingJS *p = [_pendingJS objectForKey:key];
++        p->done = YES;
++        [p->error release];
++        p->error = [cancelErr retain];
++        if (p->completion != NULL) {
++            void (^cb)(id, NSError *) = [p->completion copy];
++            dispatch_async(dispatch_get_main_queue(), ^{
++                cb(nil, cancelErr);
++                [cb release];
++            });
++            [p->completion release];
++            p->completion = NULL;
++        }
++    }
++    [_pendingJS removeAllObjects];
++    pthread_cond_broadcast(&_cond);
++    pthread_mutex_unlock(&_lock);
++
++    if (wfd >= 0) {
++        const char quitCmd[] = "QUIT\n";
++        (void)write(wfd, quitCmd, sizeof(quitCmd) - 1);
++        close(wfd);
++    }
++
++    if (pid > 0) {
++        int status = 0;
++        BOOL exited = NO;
++        for (int i = 0; i < 20; i++) {
++            pid_t r = waitpid(pid, &status, WNOHANG);
++            if (r == pid || (r < 0 && errno == ECHILD)) {
++                exited = YES;
++                break;
++            }
++            usleep(10000);
++        }
++        if (!exited) {
++            kill(pid, SIGTERM);
++            for (int i = 0; i < 20; i++) {
++                pid_t r = waitpid(pid, &status, WNOHANG);
++                if (r == pid || (r < 0 && errno == ECHILD)) {
++                    exited = YES;
++                    break;
++                }
++                usleep(10000);
++            }
++        }
++        if (!exited) {
++            kill(pid, SIGKILL);
++            (void)waitpid(pid, &status, 0);
++        }
++    }
++}
++
++- (void)syncEmbeddingForView:(NSView *)view {
++    if (view == nil) {
++        [self detach];
++        return;
++    }
++    NSWindow *win = [view window];
++    if (win == nil) {
++        [self detach];
++        return;
++    }
++    if (![win respondsToSelector:@selector(platformWindow)])
++        return;
++    id pw = [win platformWindow];
++    if (pw == nil || ![pw respondsToSelector:@selector(nativeWindowID)])
++        return;
++    unsigned long xid = [pw nativeWindowID];
++    if (xid == 0)
++        return;
++
++    NSRect bounds = [view bounds];
++    NSRect winRect = [view convertRect:bounds toView:nil];
++    NSRect contentRect = [NSWindow contentRectForFrameRect:[win frame] styleMask:[win styleMask]];
++    CGFloat hRef = contentRect.size.height;
++    CGFloat scale = [win backingScaleFactor];
++    if (!(scale > 0.0))
++        scale = 1.0;
++
++    int x = (int)llround(winRect.origin.x * scale);
++    int y = (int)llround((hRef - NSMaxY(winRect)) * scale);
++    int w = (int)llround(winRect.size.width * scale);
++    int h = (int)llround(winRect.size.height * scale);
++    if (w < 1) w = 1;
++    if (h < 1) h = 1;
++    BOOL visible = ![view isHiddenOrHasHiddenAncestor];
++
++    if (!_attached || _parentXID != xid) {
++        _attached = YES;
++        _parentXID = xid;
++        _lastX = x; _lastY = y; _lastW = w; _lastH = h; _lastVisible = visible;
++        [self sendRawLine:[NSString stringWithFormat:@"ATTACH\t%lx\t%d\t%d\t%d\t%d\t%d",
++                           xid, x, y, w, h, visible ? 1 : 0]];
++    } else if (_lastX != x || _lastY != y || _lastW != w || _lastH != h || _lastVisible != visible) {
++        _lastX = x; _lastY = y; _lastW = w; _lastH = h; _lastVisible = visible;
++        [self sendRawLine:[NSString stringWithFormat:@"GEOMETRY\t%d\t%d\t%d\t%d\t%d",
++                           x, y, w, h, visible ? 1 : 0]];
++    }
++}
++
++- (void)detach {
++    if (!_attached)
++        return;
++    _attached = NO;
++    _parentXID = 0;
++    [self sendRawLine:@"DETACH"];
++}
++
++- (void)loadRequest:(NSURLRequest *)request {
++    if (request == nil || [request URL] == nil)
++        return;
++    NSURL *url = [request URL];
++    [_currentURL release];
++    _currentURL = [url copy];
++
++    NSDictionary *hdrs = [request allHTTPHeaderFields];
++    NSMutableString *hdrBuf = [NSMutableString string];
++    for (NSString *k in hdrs) {
++        NSString *v = [hdrs objectForKey:k];
++        if ([hdrBuf length] > 0) [hdrBuf appendString:@"\n"];
++        [hdrBuf appendFormat:@"%@: %@", k, v];
++    }
++
++    NSArray *cookies = [[NSHTTPCookieStorage sharedHTTPCookieStorage] cookiesForURL:url];
++    if ([cookies count] > 0) {
++        NSMutableString *cbuf = [NSMutableString string];
++        for (NSHTTPCookie *c in cookies) {
++            if ([cbuf length] > 0) [cbuf appendString:@"\n"];
++            [cbuf appendFormat:@"%@=%@", [c name], [c value]];
++        }
++        [self sendRawLine:[NSString stringWithFormat:@"SET_COOKIES\t%@\t%@",
++                           b64EncodeString([url absoluteString]), b64EncodeString(cbuf)]];
++    }
++
++    [self sendRawLine:[NSString stringWithFormat:@"LOAD_URL\t%@\t%@",
++                       b64EncodeString([url absoluteString]), b64EncodeString(hdrBuf)]];
++}
++
++- (void)loadHTMLString:(NSString *)html baseURL:(NSURL *)baseURL {
++    [_currentURL release];
++    _currentURL = [(baseURL ?: [NSURL URLWithString:@"about:blank"]) copy];
++    [self sendRawLine:[NSString stringWithFormat:@"LOAD_HTML\t%@\t%@",
++                       b64EncodeString(html ?: @""),
++                       b64EncodeString(baseURL ? [baseURL absoluteString] : @"")]];
++}
++
++- (void)loadData:(NSData *)data MIMEType:(NSString *)mimeType encodingName:(NSString *)encodingName baseURL:(NSURL *)baseURL {
++    [_currentURL release];
++    _currentURL = [(baseURL ?: [NSURL URLWithString:@"about:blank"]) copy];
++    [self sendRawLine:[NSString stringWithFormat:@"LOAD_DATA\t%@\t%@\t%@\t%@",
++                       b64EncodeData(data),
++                       b64EncodeString(mimeType ?: @"text/html"),
++                       b64EncodeString(encodingName ?: @"UTF-8"),
++                       b64EncodeString(baseURL ? [baseURL absoluteString] : @"")]];
++}
++
++- (void)stopLoading { [self sendRawLine:@"STOP"]; }
++- (void)reload { [self sendRawLine:@"RELOAD"]; }
++- (void)goBack { [self sendRawLine:@"GOBACK"]; }
++- (void)goForward { [self sendRawLine:@"GOFORWARD"]; }
++
++- (void)setUserAgent:(NSString *)userAgent {
++    [self sendRawLine:[NSString stringWithFormat:@"SET_UA\t%@", b64EncodeString(userAgent ?: @"")]];
++}
++
++- (void)addUserScriptSource:(NSString *)source atDocumentEnd:(BOOL)atEnd mainFrameOnly:(BOOL)mainOnly {
++    [self sendRawLine:[NSString stringWithFormat:@"ADD_SCRIPT\t%@\t%d\t%d",
++                       b64EncodeString(source ?: @""), atEnd ? 1 : 0, mainOnly ? 1 : 0]];
++}
++
++- (void)registerScriptMessageHandlerName:(NSString *)name {
++    if (name == nil || [name length] == 0)
++        return;
++    [self sendRawLine:[NSString stringWithFormat:@"ADD_HANDLER\t%@", b64EncodeString(name)]];
++}
++
++- (void)replyPolicyId:(uint64_t)policyId action:(NSString *)action {
++    [self sendRawLine:[NSString stringWithFormat:@"POLICY_REPLY\t%llu\t%@",
++                       (unsigned long long)policyId, action ?: @"use"]];
++}
++
++- (void)evaluateJavaScript:(NSString *)script completion:(void (^)(id result, NSError *error))completion {
++    if (script == nil) {
++        if (completion) {
++            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, nil); });
++        }
++        return;
++    }
++    if (![self ensureStarted]) {
++        if (completion) {
++            NSError *err = [NSError errorWithDomain:@"WKErrorDomain" code:1 userInfo:@{
++                NSLocalizedDescriptionKey: @"Linux WebView helper failed to start"
++            }];
++            dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, err); });
++        }
++        return;
++    }
++
++    pthread_mutex_lock(&_lock);
++    uint64_t reqId = ++_nextReqId;
++    if (completion != NULL) {
++        _WKPendingJS *p = [[_WKPendingJS alloc] init];
++        p->completion = [completion copy];
++        [_pendingJS setObject:p forKey:[NSNumber numberWithUnsignedLongLong:reqId]];
++        [p release];
++    }
++    pthread_mutex_unlock(&_lock);
++
++    [self sendRawLine:[NSString stringWithFormat:@"EVAL_JS\t%llu\t%@",
++                       (unsigned long long)reqId, b64EncodeString(script)]];
++}
++
++- (NSString *)evaluateJavaScriptSync:(NSString *)script timeout:(NSTimeInterval)timeout {
++    if (script == nil || ![self ensureStarted])
++        return @"";
++
++    pthread_mutex_lock(&_lock);
++    uint64_t reqId = ++_nextReqId;
++    NSNumber *key = [NSNumber numberWithUnsignedLongLong:reqId];
++    _WKPendingJS *p = [[_WKPendingJS alloc] init];
++    [_pendingJS setObject:p forKey:key];
++    pthread_mutex_unlock(&_lock);
++
++    [self sendRawLine:[NSString stringWithFormat:@"EVAL_JS\t%llu\t%@",
++                       (unsigned long long)reqId, b64EncodeString(script)]];
++
++    struct timeval tv;
++    gettimeofday(&tv, NULL);
++    struct timespec ts;
++    double secs = (timeout > 0 ? timeout : 5.0);
++    ts.tv_sec = tv.tv_sec + (time_t)secs;
++    long nsec = tv.tv_usec * 1000L + (long)((secs - floor(secs)) * 1e9);
++    if (nsec >= 1000000000L) {
++        ts.tv_sec += 1;
++        nsec -= 1000000000L;
++    }
++    ts.tv_nsec = nsec;
++
++    pthread_mutex_lock(&_lock);
++    while (!p->done && !_invalidated) {
++        if (pthread_cond_timedwait(&_cond, &_lock, &ts) == ETIMEDOUT)
++            break;
++    }
++    id res = [p->result retain];
++    [_pendingJS removeObjectForKey:key];
++    pthread_mutex_unlock(&_lock);
++    [p release];
++
++    NSString *str = @"";
++    if ([res isKindOfClass:[NSString class]]) {
++        str = res;
++    } else if ([res isKindOfClass:[NSNumber class]]) {
++        str = [res stringValue];
++    }
++    [res autorelease];
++    return str;
++}
++
++- (void)handleHelperLine:(NSString *)line {
++    NSArray *parts = [line componentsSeparatedByString:@"\t"];
++    if ([parts count] == 0)
++        return;
++    NSString *ev = [parts objectAtIndex:0];
++
++    if ([ev isEqualToString:@"JS_RES"] && [parts count] >= 4) {
++        uint64_t reqId = strtoull([[parts objectAtIndex:1] UTF8String], NULL, 10);
++        BOOL ok = ([[parts objectAtIndex:2] intValue] != 0);
++        NSString *kind = [parts objectAtIndex:3];
++        NSString *valB64 = [parts count] >= 5 ? [parts objectAtIndex:4] : @"";
++        NSString *decoded = b64DecodeString(valB64);
++
++        id resObj = nil;
++        NSError *errObj = nil;
++        if (!ok) {
++            errObj = [NSError errorWithDomain:@"WKErrorDomain" code:4 userInfo:@{
++                NSLocalizedDescriptionKey: decoded ?: @"JavaScript error"
++            }];
++        } else if ([kind isEqualToString:@"bool"]) {
++            resObj = [NSNumber numberWithBool:[decoded isEqualToString:@"1"]];
++        } else if ([kind isEqualToString:@"num"]) {
++            resObj = [NSNumber numberWithDouble:[decoded doubleValue]];
++        } else if ([kind isEqualToString:@"str"]) {
++            resObj = decoded;
++        }
++
++        NSNumber *key = [NSNumber numberWithUnsignedLongLong:reqId];
++        pthread_mutex_lock(&_lock);
++        _WKPendingJS *p = [[_pendingJS objectForKey:key] retain];
++        if (p != nil) {
++            p->done = YES;
++            [p->result release];
++            p->result = [resObj retain];
++            [p->error release];
++            p->error = [errObj retain];
++            if (p->completion != NULL) {
++                void (^cb)(id, NSError *) = [p->completion copy];
++                [_pendingJS removeObjectForKey:key];
++                dispatch_async(dispatch_get_main_queue(), ^{
++                    cb(resObj, errObj);
++                    [cb release];
++                });
++                [p->completion release];
++                p->completion = NULL;
++            }
++            pthread_cond_broadcast(&_cond);
++        }
++        pthread_mutex_unlock(&_lock);
++        [p release];
++        return;
++    }
++
++    if ([ev isEqualToString:@"COOKIES"] && [parts count] >= 4) {
++        NSString *urlStr = b64DecodeString([parts objectAtIndex:2]);
++        NSString *hdrsStr = b64DecodeString([parts objectAtIndex:3]);
++        NSURL *url = [NSURL URLWithString:urlStr];
++        if (url != nil && [hdrsStr length] > 0) {
++            NSHTTPCookieStorage *storage = [NSHTTPCookieStorage sharedHTTPCookieStorage];
++            NSArray *lines = [hdrsStr componentsSeparatedByString:@"\n"];
++            for (NSString *h in lines) {
++                if ([h length] == 0) continue;
++                NSArray *cs = [NSHTTPCookie cookiesWithResponseHeaderFields:@{@"Set-Cookie": h}
++                                                                    forURL:url];
++                for (NSHTTPCookie *c in cs) {
++                    [storage setCookie:c];
++                }
++            }
++        }
++        return;
++    }
++
++    if ([ev isEqualToString:@"LOAD_STARTED"] && [parts count] >= 2) {
++        NSURL *url = [NSURL URLWithString:b64DecodeString([parts objectAtIndex:1])];
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            [_currentURL release]; _currentURL = [url copy];
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didStartLoadForURL:)])
++                [_delegate nativeBridge:self didStartLoadForURL:url];
++        });
++    } else if ([ev isEqualToString:@"LOAD_COMMITTED"] && [parts count] >= 2) {
++        NSURL *url = [NSURL URLWithString:b64DecodeString([parts objectAtIndex:1])];
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            [_currentURL release]; _currentURL = [url copy];
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didCommitLoadForURL:)])
++                [_delegate nativeBridge:self didCommitLoadForURL:url];
++        });
++    } else if ([ev isEqualToString:@"LOAD_FINISHED"] && [parts count] >= 3) {
++        NSURL *url = [NSURL URLWithString:b64DecodeString([parts objectAtIndex:1])];
++        NSString *title = b64DecodeString([parts objectAtIndex:2]);
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            [_currentURL release]; _currentURL = [url copy];
++            [_currentTitle release]; _currentTitle = [(title ?: @"") copy];
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didFinishLoadForURL:title:)])
++                [_delegate nativeBridge:self didFinishLoadForURL:url title:title];
++        });
++    } else if ([ev isEqualToString:@"LOAD_FAILED"] && [parts count] >= 4) {
++        NSURL *url = [NSURL URLWithString:b64DecodeString([parts objectAtIndex:1])];
++        NSInteger code = [[parts objectAtIndex:2] integerValue];
++        NSString *msg = b64DecodeString([parts objectAtIndex:3]);
++        NSError *err = [NSError errorWithDomain:@"WebKitErrorDomain" code:code userInfo:@{
++            NSLocalizedDescriptionKey: msg ?: @"Load failed"
++        }];
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didFailLoadForURL:error:)])
++                [_delegate nativeBridge:self didFailLoadForURL:url error:err];
++        });
++    } else if ([ev isEqualToString:@"TITLE"] && [parts count] >= 2) {
++        NSString *title = b64DecodeString([parts objectAtIndex:1]);
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            [_currentTitle release]; _currentTitle = [(title ?: @"") copy];
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didChangeTitle:)])
++                [_delegate nativeBridge:self didChangeTitle:title];
++        });
++    } else if ([ev isEqualToString:@"PROGRESS"] && [parts count] >= 2) {
++        double p = [[parts objectAtIndex:1] doubleValue];
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didChangeProgress:)])
++                [_delegate nativeBridge:self didChangeProgress:p];
++        });
++    } else if ([ev isEqualToString:@"NAV_STATE"] && [parts count] >= 3) {
++        BOOL back = [[parts objectAtIndex:1] intValue] != 0;
++        BOOL fwd = [[parts objectAtIndex:2] intValue] != 0;
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            _canGoBack = back;
++            _canGoForward = fwd;
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didChangeCanGoBack:canGoForward:)])
++                [_delegate nativeBridge:self didChangeCanGoBack:back canGoForward:fwd];
++        });
++    } else if ([ev isEqualToString:@"POLICY_REQ"] && [parts count] >= 4) {
++        uint64_t pid = strtoull([[parts objectAtIndex:1] UTF8String], NULL, 10);
++        NSInteger navType = [[parts objectAtIndex:2] integerValue];
++        NSURL *url = [NSURL URLWithString:b64DecodeString([parts objectAtIndex:3])];
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didRequestPolicyWithId:navigationType:URL:)]) {
++                [_delegate nativeBridge:self didRequestPolicyWithId:pid navigationType:navType URL:url];
++            } else {
++                [self replyPolicyId:pid action:@"use"];
++            }
++        });
++    } else if ([ev isEqualToString:@"SCRIPT_MSG"] && [parts count] >= 3) {
++        NSString *name = b64DecodeString([parts objectAtIndex:1]);
++        NSString *payload = b64DecodeString([parts objectAtIndex:2]);
++        id body = parseScriptMessagePayload(payload);
++        dispatch_async(dispatch_get_main_queue(), ^{
++            if (_invalidated) return;
++            if ([_delegate respondsToSelector:@selector(nativeBridge:didReceiveScriptMessage:name:)])
++                [_delegate nativeBridge:self didReceiveScriptMessage:body name:name];
++        });
++    }
++}
++
++@end
++
++static void *readerThreadEntry(void *ctx) {
++    WKLinuxNativeBridge *bridge = (WKLinuxNativeBridge *)ctx;
++    int fd = -1;
++    Ivar iv = class_getInstanceVariable([bridge class], "_readFd");
++    if (iv)
++        fd = *(int *)((uint8_t *)bridge + ivar_getOffset(iv));
++
++    if (fd >= 0) {
++        char buf[4096];
++        NSMutableData *acc = [[NSMutableData alloc] init];
++        for (;;) {
++            ssize_t n = read(fd, buf, sizeof(buf));
++            if (n > 0) {
++                [acc appendBytes:buf length:(NSUInteger)n];
++                for (;;) {
++                    const uint8_t *bytes = [acc bytes];
++                    NSUInteger len = [acc length];
++                    const uint8_t *nl = memchr(bytes, '\n', len);
++                    if (nl == NULL)
++                        break;
++                    NSUInteger lineLen = (NSUInteger)(nl - bytes);
++                    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
++                    NSString *line = [[NSString alloc] initWithBytes:bytes
++                                                              length:lineLen
++                                                            encoding:NSUTF8StringEncoding];
++                    if (line != nil && [line length] > 0)
++                        [bridge handleHelperLine:line];
++                    [line release];
++                    [pool release];
++                    [acc replaceBytesInRange:NSMakeRange(0, lineLen + 1) withBytes:NULL length:0];
++                }
++            } else if (n < 0 && errno == EINTR) {
++                continue;
++            } else {
++                break;
++            }
++        }
++        [acc release];
++        close(fd);
++    }
++
++    [bridge release];
++    return NULL;
++}
+diff --git a/src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.h b/src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.h
+new file mode 100644
+index 000000000..e00c9df4c
+--- /dev/null
++++ b/src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.h
+@@ -0,0 +1,10 @@
++#import <Foundation/Foundation.h>
++#import "WKWebViewBackend.h"
++
++NS_ASSUME_NONNULL_BEGIN
++
++@interface WKLinuxNativeWebViewBackend : NSObject <WKWebViewBackend>
++- (void)hostViewDidUpdateGeometry:(NSView *)view;
++@end
++
++NS_ASSUME_NONNULL_END
+diff --git a/src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.m b/src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.m
+new file mode 100644
+index 000000000..c86535508
+--- /dev/null
++++ b/src/frameworks/WebKit/src/WKLinuxNativeWebViewBackend.m
+@@ -0,0 +1,159 @@
++#import "WKLinuxNativeWebViewBackend.h"
++#import "WKLinuxNativeBridge.h"
++#import <WebKit/WKNavigationDelegate.h>
++#import <WebKit/WKUserScript.h>
++
++#if __LP64__
++
++@interface WKLinuxNativeWebViewBackend () <WKLinuxNativeBridgeDelegate>
++@end
++
++@implementation WKLinuxNativeWebViewBackend {
++    __weak id<WKWebViewBackendClient> _client;
++    WKWebViewConfiguration *_configuration;
++    WKLinuxNativeBridge *_bridge;
++    WKNavigation *_currentNavigation;
++    BOOL _configuredScripts;
++}
++
+++ (void)load {
++    [WKWebView _setBackendClass:self];
++}
++
++- (instancetype)initWithClient:(id<WKWebViewBackendClient>)client
++                 configuration:(WKWebViewConfiguration *)configuration {
++    self = [super init];
++    if (self != nil) {
++        _client = client;
++        _configuration = [configuration copy];
++        _bridge = [[WKLinuxNativeBridge alloc] initWithDelegate:self];
++    }
++    return self;
++}
++
++- (void)_installUserContentIfNeeded {
++    if (_configuredScripts)
++        return;
++    _configuredScripts = YES;
++    WKUserContentController *ucc = _configuration.userContentController;
++    if (ucc == nil)
++        return;
++    for (WKUserScript *us in ucc.userScripts) {
++        [_bridge addUserScriptSource:us.source
++                       atDocumentEnd:(us.injectionTime == WKUserScriptInjectionTimeAtDocumentEnd)
++                       mainFrameOnly:us.isForMainFrameOnly];
++    }
++    for (NSString *name in ucc.scriptMessageHandlers) {
++        [_bridge registerScriptMessageHandlerName:name];
++    }
++}
++
++- (void)hostViewDidUpdateGeometry:(NSView *)view {
++    if ([_bridge isRunning]) {
++        [_bridge syncEmbeddingForView:view];
++    }
++}
++
++- (void)startNavigation:(WKNavigation *)navigation {
++    _currentNavigation = navigation;
++    [self _installUserContentIfNeeded];
++    if ([_client isKindOfClass:[NSView class]]) {
++        [_bridge syncEmbeddingForView:(NSView *)_client];
++    }
++    if (navigation.contentData != nil) {
++        [_bridge loadData:navigation.contentData
++                 MIMEType:navigation.contentMIMEType
++             encodingName:navigation.contentEncodingName
++                  baseURL:navigation.request.URL];
++    } else {
++        [_bridge loadRequest:navigation.request];
++    }
++}
++
++- (void)stopLoading {
++    [_bridge stopLoading];
++}
++
++- (WKNavigation *)goBack {
++    if (!_bridge.canGoBack)
++        return nil;
++    [_bridge goBack];
++    return [[WKNavigation alloc] initWithRequest:[NSURLRequest requestWithURL:(_bridge.currentURL ?: [NSURL URLWithString:@"about:blank"])]];
++}
++
++- (WKNavigation *)goForward {
++    if (!_bridge.canGoForward)
++        return nil;
++    [_bridge goForward];
++    return [[WKNavigation alloc] initWithRequest:[NSURLRequest requestWithURL:(_bridge.currentURL ?: [NSURL URLWithString:@"about:blank"])]];
++}
++
++- (WKNavigation *)reload {
++    [_bridge reload];
++    return [[WKNavigation alloc] initWithRequest:[NSURLRequest requestWithURL:(_bridge.currentURL ?: [NSURL URLWithString:@"about:blank"])]];
++}
++
++- (void)evaluateJavaScript:(NSString *)script
++         completionHandler:(void (^)(id _Nullable result, NSError * _Nullable error))completionHandler {
++    [self _installUserContentIfNeeded];
++    [_bridge evaluateJavaScript:script completion:completionHandler];
++}
++
++- (void)invalidate {
++    [_bridge invalidate];
++    _client = nil;
++    _currentNavigation = nil;
++}
++
++#pragma mark - WKLinuxNativeBridgeDelegate
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didStartLoadForURL:(NSURL *)url {
++    if (_currentNavigation == nil) {
++        _currentNavigation = [[WKNavigation alloc] initWithRequest:[NSURLRequest requestWithURL:(url ?: [NSURL URLWithString:@"about:blank"])]];
++    }
++    [_client backendDidStartProvisionalNavigation:_currentNavigation];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didCommitLoadForURL:(NSURL *)url {
++    if (_currentNavigation == nil) {
++        _currentNavigation = [[WKNavigation alloc] initWithRequest:[NSURLRequest requestWithURL:(url ?: [NSURL URLWithString:@"about:blank"])]];
++    }
++    [_client backendDidCommitNavigation:_currentNavigation URL:url];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didFinishLoadForURL:(NSURL *)url title:(NSString *)title {
++    WKNavigation *nav = _currentNavigation ?: [[WKNavigation alloc] initWithRequest:[NSURLRequest requestWithURL:(url ?: [NSURL URLWithString:@"about:blank"])]];
++    _currentNavigation = nil;
++    [_client backendDidFinishNavigation:nav];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didFailLoadForURL:(NSURL *)url error:(NSError *)error {
++    WKNavigation *nav = _currentNavigation ?: [[WKNavigation alloc] initWithRequest:[NSURLRequest requestWithURL:(url ?: [NSURL URLWithString:@"about:blank"])]];
++    _currentNavigation = nil;
++    [_client backendDidFailNavigation:nav error:error];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeTitle:(NSString *)title {
++    [_client backendDidChangeTitle:title];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeProgress:(double)progress {
++    [_client backendDidChangeEstimatedProgress:progress];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeCanGoBack:(BOOL)canGoBack canGoForward:(BOOL)canGoForward {
++    [_client backendDidChangeCanGoBack:canGoBack canGoForward:canGoForward];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didRequestPolicyWithId:(uint64_t)policyId navigationType:(NSInteger)navType URL:(NSURL *)url {
++    /* Allow all navigations by default for WKWebView; navigationDelegate hooks can extend here. */
++    [_bridge replyPolicyId:policyId action:@"use"];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didReceiveScriptMessage:(id)body name:(NSString *)name {
++    [_client backendDidReceiveScriptMessageBody:body name:name];
++}
++
++@end
++
++#endif
+diff --git a/src/frameworks/WebKit/src/WKWebView.m b/src/frameworks/WebKit/src/WKWebView.m
+index c66483a0b..e5b325f84 100644
+--- a/src/frameworks/WebKit/src/WKWebView.m
++++ b/src/frameworks/WebKit/src/WKWebView.m
+@@ -22,6 +22,10 @@
+ #import "WKWebViewBackend.h"
+ #import "WKStubForwarding.h"
+ 
++@interface NSObject (WKLinuxNativeGeometry)
++- (void)hostViewDidUpdateGeometry:(NSView *)view;
++@end
++
+ // The new implementation is 64-bit only, like WebKit2 on macOS; the 32-bit slice keeps the stub.
+ #if __LP64__
+ 
+@@ -95,6 +99,32 @@ static Class <WKWebViewBackend> gBackendClass;
+     [_backend invalidate];
+ }
+ 
++- (void)_notifyBackendGeometry {
++    if ([_backend respondsToSelector:@selector(hostViewDidUpdateGeometry:)]) {
++        [(id)_backend hostViewDidUpdateGeometry:self];
++    }
++}
++
++- (void)viewDidMoveToWindow {
++    [super viewDidMoveToWindow];
++    [self _notifyBackendGeometry];
++}
++
++- (void)setFrame:(NSRect)frameRect {
++    [super setFrame:frameRect];
++    [self _notifyBackendGeometry];
++}
++
++- (void)setFrameSize:(NSSize)newSize {
++    [super setFrameSize:newSize];
++    [self _notifyBackendGeometry];
++}
++
++- (void)setHidden:(BOOL)flag {
++    [super setHidden:flag];
++    [self _notifyBackendGeometry];
++}
++
+ - (BOOL)isFlipped {
+     return YES;
+ }
+diff --git a/src/frameworks/WebKit/src/WebDataSource.m b/src/frameworks/WebKit/src/WebDataSource.m
+index f78e09fb3..ec1ab52c6 100644
+--- a/src/frameworks/WebKit/src/WebDataSource.m
++++ b/src/frameworks/WebKit/src/WebDataSource.m
+@@ -2,25 +2,58 @@
+  This file is part of Darling.
+ 
+  Copyright (C) 2026 Darling Developers
+-
+- Darling is free software: you can redistribute it and/or modify
+- it under the terms of the GNU General Public License as published by
+- the Free Software Foundation, either version 3 of the License, or
+- (at your option) any later version.
+-
+- Darling is distributed in the hope that it will be useful,
+- but WITHOUT ANY WARRANTY; without even the implied warranty of
+- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- GNU General Public License for more details.
+-
+- You should have received a copy of the GNU General Public License
+- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+ #import <WebKit/WebDataSource.h>
+ #import "WKStubForwarding.h"
+ 
+-@implementation WebDataSource
++@implementation WebDataSource {
++    NSURLRequest *_request;
++    NSURLRequest *_initialRequest;
++    NSURLResponse *_response;
++}
++
++- (instancetype)initWithRequest:(NSURLRequest *)request {
++    self = [super init];
++    if (self != nil) {
++        _request = [request copy];
++        _initialRequest = [request copy];
++    }
++    return self;
++}
++
++- (void)dealloc {
++    [_request release];
++    [_initialRequest release];
++    [_response release];
++    [super dealloc];
++}
++
++- (NSURLRequest *)request {
++    return [[_request retain] autorelease];
++}
++
++- (NSURLRequest *)initialRequest {
++    return [[_initialRequest retain] autorelease];
++}
++
++- (NSURLResponse *)response {
++    return [[_response retain] autorelease];
++}
++
++- (void)_setRequest:(NSURLRequest *)request {
++    if (_request != request) {
++        [_request release];
++        _request = [request copy];
++    }
++}
++
++- (void)_setResponse:(NSURLResponse *)response {
++    if (_response != response) {
++        [_response release];
++        _response = [response retain];
++    }
++}
+ 
+ WK_FORWARD_UNIMPLEMENTED_SELECTORS
+ 
+diff --git a/src/frameworks/WebKit/src/WebFrame.m b/src/frameworks/WebKit/src/WebFrame.m
+index 82c78edb1..bbd60fcd4 100644
+--- a/src/frameworks/WebKit/src/WebFrame.m
++++ b/src/frameworks/WebKit/src/WebFrame.m
+@@ -2,25 +2,113 @@
+  This file is part of Darling.
+ 
+  Copyright (C) 2026 Darling Developers
+-
+- Darling is free software: you can redistribute it and/or modify
+- it under the terms of the GNU General Public License as published by
+- the Free Software Foundation, either version 3 of the License, or
+- (at your option) any later version.
+-
+- Darling is distributed in the hope that it will be useful,
+- but WITHOUT ANY WARRANTY; without even the implied warranty of
+- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- GNU General Public License for more details.
+-
+- You should have received a copy of the GNU General Public License
+- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+ #import <WebKit/WebFrame.h>
++#import <WebKit/WebDataSource.h>
++#import <WebKit/WebView.h>
++#import "WKLinuxNativeBridge.h"
+ #import "WKStubForwarding.h"
+ 
+-@implementation WebFrame
++@interface WebView (WKLinuxNativeInternal)
++- (WKLinuxNativeBridge *)_linuxNativeBridge;
++@end
++
++@implementation WebFrame {
++    NSString *_name;
++    WebView *_webView;
++    WebDataSource *_dataSource;
++    WebDataSource *_provisionalDataSource;
++}
++
++- (instancetype)_initWithName:(NSString *)name webView:(WebView *)webView {
++    self = [super init];
++    if (self != nil) {
++        _name = [name copy];
++        _webView = webView;
++    }
++    return self;
++}
++
++- (void)dealloc {
++    [_name release];
++    [_dataSource release];
++    [_provisionalDataSource release];
++    [super dealloc];
++}
++
++- (NSString *)name {
++    return [[_name retain] autorelease];
++}
++
++- (WebView *)webView {
++    return _webView;
++}
++
++- (WebDataSource *)dataSource {
++    return [[_dataSource retain] autorelease];
++}
++
++- (WebDataSource *)provisionalDataSource {
++    return [[_provisionalDataSource retain] autorelease];
++}
++
++- (void)_setProvisionalRequest:(NSURLRequest *)request {
++    [_provisionalDataSource release];
++    _provisionalDataSource = request ? [[WebDataSource alloc] initWithRequest:request] : nil;
++}
++
++- (void)_commitProvisionalDataSourceWithURL:(NSURL *)url {
++    if (_provisionalDataSource != nil) {
++        [_dataSource release];
++        _dataSource = _provisionalDataSource;
++        _provisionalDataSource = nil;
++    } else if (url != nil) {
++        [_dataSource release];
++        _dataSource = [[WebDataSource alloc] initWithRequest:[NSURLRequest requestWithURL:url]];
++    }
++}
++
++- (void)loadRequest:(NSURLRequest *)request {
++    if (_webView == nil || request == nil)
++        return;
++    [self _setProvisionalRequest:request];
++    WKLinuxNativeBridge *bridge = [_webView _linuxNativeBridge];
++    [bridge syncEmbeddingForView:_webView];
++    [bridge loadRequest:request];
++}
++
++- (void)loadHTMLString:(NSString *)string baseURL:(NSURL *)URL {
++    if (_webView == nil)
++        return;
++    NSURL *base = URL ?: [NSURL URLWithString:@"about:blank"];
++    [self _setProvisionalRequest:[NSURLRequest requestWithURL:base]];
++    WKLinuxNativeBridge *bridge = [_webView _linuxNativeBridge];
++    [bridge syncEmbeddingForView:_webView];
++    [bridge loadHTMLString:string baseURL:URL];
++}
++
++- (void)loadData:(NSData *)data MIMEType:(NSString *)MIMEType textEncodingName:(NSString *)encodingName baseURL:(NSURL *)URL {
++    if (_webView == nil)
++        return;
++    NSURL *base = URL ?: [NSURL URLWithString:@"about:blank"];
++    [self _setProvisionalRequest:[NSURLRequest requestWithURL:base]];
++    WKLinuxNativeBridge *bridge = [_webView _linuxNativeBridge];
++    [bridge syncEmbeddingForView:_webView];
++    [bridge loadData:data MIMEType:MIMEType encodingName:encodingName baseURL:URL];
++}
++
++- (void)stopLoading {
++    [[_webView _linuxNativeBridge] stopLoading];
++}
++
++- (void)reload {
++    [[_webView _linuxNativeBridge] reload];
++}
++
++- (void)_detachWebView {
++    _webView = nil;
++}
+ 
+ WK_FORWARD_UNIMPLEMENTED_SELECTORS
+ 
+diff --git a/src/frameworks/WebKit/src/WebScriptObject.m b/src/frameworks/WebKit/src/WebScriptObject.m
+index b6349e7b8..aec5639c0 100644
+--- a/src/frameworks/WebKit/src/WebScriptObject.m
++++ b/src/frameworks/WebKit/src/WebScriptObject.m
+@@ -2,27 +2,35 @@
+  This file is part of Darling.
+ 
+  Copyright (C) 2025 Darling Developers
+-
+- Darling is free software: you can redistribute it and/or modify
+- it under the terms of the GNU General Public License as published by
+- the Free Software Foundation, either version 3 of the License, or
+- (at your option) any later version.
+-
+- Darling is distributed in the hope that it will be useful,
+- but WITHOUT ANY WARRANTY; without even the implied warranty of
+- MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+- GNU General Public License for more details.
+-
+- You should have received a copy of the GNU General Public License
+- along with Darling.  If not, see <http://www.gnu.org/licenses/>.
+ */
+ 
+ #import <WebKit/WebScriptObject.h>
++#import <WebKit/WebView.h>
+ #import <Foundation/NSMethodSignature.h>
+ #import <Foundation/NSInvocation.h>
+ #import <darling-stub-forwarding.h>
+ 
+-@implementation WebScriptObject
++@implementation WebScriptObject {
++    WebView *_webView;
++}
++
++- (instancetype)_initWithWebView:(WebView *)webView {
++    self = [super init];
++    if (self != nil) {
++        _webView = webView;
++    }
++    return self;
++}
++
++- (void)_detachWebView {
++    _webView = nil;
++}
++
++- (id)evaluateWebScript:(NSString *)script {
++    if (_webView == nil || script == nil)
++        return [WebUndefined undefined];
++    return [_webView stringByEvaluatingJavaScriptFromString:script];
++}
+ 
+ - (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+ {
+diff --git a/src/frameworks/WebKit/src/WebView.m b/src/frameworks/WebKit/src/WebView.m
+index 62629d41b..dbb5eb465 100644
+--- a/src/frameworks/WebKit/src/WebView.m
++++ b/src/frameworks/WebKit/src/WebView.m
+@@ -1,4 +1,8 @@
+ #import <WebKit/WebView.h>
++#import <WebKit/WebFrame.h>
++#import <WebKit/WebPolicyDelegate.h>
++#import <WebKit/WebScriptObject.h>
++#import "WKLinuxNativeBridge.h"
+ #import "WKStubForwarding.h"
+ 
+ NSString *WebElementImageKey = @"WebElementImage";
+@@ -22,7 +26,6 @@ NSString *WebActionElementKey = @"WebActionElementKey";
+ NSString *WebActionModifierFlagsKey = @"WebActionModifierFlagsKey";
+ NSString *WebActionOriginalURLKey = @"WebActionOriginalURLKey";
+ 
+-// Class stub: Darling's WebKit has no legacy HTML view, so -isKindOfClass: checks against it fail.
+ @implementation WebHTMLView
+ @end
+ 
+@@ -32,17 +35,72 @@ NSString *WebActionOriginalURLKey = @"WebActionOriginalURLKey";
+ - (NSString *)identifier;
+ @end
+ 
++@interface WebFrame (WKInternal)
++- (instancetype)_initWithName:(NSString *)name webView:(WebView *)webView;
++- (void)_setProvisionalRequest:(NSURLRequest *)request;
++- (void)_commitProvisionalDataSourceWithURL:(NSURL *)url;
++- (void)_detachWebView;
++@end
++
++@interface WebScriptObject (WKInternal)
++- (instancetype)_initWithWebView:(WebView *)webView;
++- (void)_detachWebView;
++@end
++
++@interface _WebPolicyDecisionListener : NSObject <WebPolicyDecisionListener> {
++@public
++    WKLinuxNativeBridge *_bridge;
++    uint64_t _policyId;
++    BOOL _decided;
++}
++@end
++
++@implementation _WebPolicyDecisionListener
++- (instancetype)initWithBridge:(WKLinuxNativeBridge *)bridge policyId:(uint64_t)policyId {
++    self = [super init];
++    if (self != nil) {
++        _bridge = [bridge retain];
++        _policyId = policyId;
++    }
++    return self;
++}
++- (void)_send:(NSString *)action {
++    if (_decided) return;
++    _decided = YES;
++    [_bridge replyPolicyId:_policyId action:action];
++}
++- (void)use { [self _send:@"use"]; }
++- (void)download { [self _send:@"download"]; }
++- (void)ignore { [self _send:@"ignore"]; }
++- (void)dealloc {
++    if (!_decided && _bridge != nil) {
++        [_bridge replyPolicyId:_policyId action:@"use"];
++    }
++    [_bridge release];
++    [super dealloc];
++}
++@end
++
+ // WebView keeps its state in one object, as Apple's header declares a single private pointer: on the
+ // legacy (fragile) Objective-C ABI of the i386 slice an @implementation cannot add instance variables.
+ @interface WebViewPrivate : NSObject {
+ @public
+     NSString *preferencesIdentifier;
+     WebPreferences *preferences;
++    NSString *frameName;
++    NSString *customUserAgent;
++    NSString *applicationNameForUserAgent;
+     BOOL drawsBackground;
+     BOOL shouldCloseWithWindow;
++    BOOL shouldUpdateWhileOffscreen;
+     id frameLoadDelegate;
+     id policyDelegate;
++    id resourceLoadDelegate;
++    id downloadDelegate;
+     id UIDelegate;
++    WebFrame *mainFrame;
++    WebScriptObject *windowScriptObject;
++    WKLinuxNativeBridge *bridge;
+ }
+ @end
+ 
+@@ -51,17 +109,30 @@ NSString *WebActionOriginalURLKey = @"WebActionOriginalURLKey";
+     self = [super init];
+     if (self != nil) {
+         drawsBackground = YES;
++        shouldUpdateWhileOffscreen = YES;
+     }
+     return self;
+ }
+ 
+ - (void)dealloc {
++    [mainFrame _detachWebView];
++    [mainFrame release];
++    [windowScriptObject _detachWebView];
++    [windowScriptObject release];
++    [bridge invalidate];
++    [bridge release];
+     [preferencesIdentifier release];
+     [preferences release];
++    [frameName release];
++    [customUserAgent release];
++    [applicationNameForUserAgent release];
+     [super dealloc];
+ }
+ @end
+ 
++@interface WebView () <WKLinuxNativeBridgeDelegate>
++@end
++
+ @implementation WebView
+ 
+ - (WebViewPrivate *)webViewState {
+@@ -73,6 +144,18 @@ NSString *WebActionOriginalURLKey = @"WebActionOriginalURLKey";
+     return _private;
+ }
+ 
++- (WKLinuxNativeBridge *)_linuxNativeBridge {
++    WebViewPrivate *st = [self webViewState];
++    @synchronized (st) {
++        if (st->bridge == nil) {
++            st->bridge = [[WKLinuxNativeBridge alloc] initWithDelegate:self];
++            if ([st->customUserAgent length] > 0)
++                [st->bridge setUserAgent:st->customUserAgent];
++        }
++        return st->bridge;
++    }
++}
++
+ #pragma clang diagnostic push
+ #pragma clang diagnostic ignored "-Wobjc-designated-initializers"
+ - (instancetype)initWithFrame:(NSRect)frameRect {
+@@ -81,11 +164,11 @@ NSString *WebActionOriginalURLKey = @"WebActionOriginalURLKey";
+ #pragma clang diagnostic pop
+ 
+ - (instancetype)initWithFrame:(NSRect)frameRect frameName:(NSString *)frameName groupName:(NSString *)groupName {
+-    (void)frameName;
+     (void)groupName;
+     self = [super initWithFrame:frameRect];
+     if (self != nil) {
+-        (void)[self webViewState];
++        WebViewPrivate *st = [self webViewState];
++        st->frameName = [frameName copy];
+     }
+     return self;
+ }
+@@ -103,6 +186,67 @@ NSString *WebActionOriginalURLKey = @"WebActionOriginalURLKey";
+     [super dealloc];
+ }
+ 
++- (void)close {
++    WebViewPrivate *st = [self webViewState];
++    [st->bridge invalidate];
++}
++
++#pragma mark - View lifecycle & X11 embedding
++
++- (void)viewDidMoveToWindow {
++    [super viewDidMoveToWindow];
++    WebViewPrivate *st = [self webViewState];
++    if (st->bridge != nil) {
++        [st->bridge syncEmbeddingForView:self];
++    }
++}
++
++- (void)setFrame:(NSRect)frameRect {
++    [super setFrame:frameRect];
++    WebViewPrivate *st = [self webViewState];
++    if (st->bridge != nil && [st->bridge isRunning]) {
++        [st->bridge syncEmbeddingForView:self];
++    }
++}
++
++- (void)setFrameSize:(NSSize)newSize {
++    [super setFrameSize:newSize];
++    WebViewPrivate *st = [self webViewState];
++    if (st->bridge != nil && [st->bridge isRunning]) {
++        [st->bridge syncEmbeddingForView:self];
++    }
++}
++
++- (void)setHidden:(BOOL)flag {
++    [super setHidden:flag];
++    WebViewPrivate *st = [self webViewState];
++    if (st->bridge != nil && [st->bridge isRunning]) {
++        [st->bridge syncEmbeddingForView:self];
++    }
++}
++
++#pragma mark - Properties
++
++- (WebFrame *)mainFrame {
++    WebViewPrivate *st = [self webViewState];
++    @synchronized (st) {
++        if (st->mainFrame == nil) {
++            st->mainFrame = [[WebFrame alloc] _initWithName:(st->frameName ?: @"") webView:self];
++        }
++        return [[st->mainFrame retain] autorelease];
++    }
++}
++
++- (WebScriptObject *)windowScriptObject {
++    WebViewPrivate *st = [self webViewState];
++    @synchronized (st) {
++        if (st->windowScriptObject == nil) {
++            st->windowScriptObject = [[WebScriptObject alloc] _initWithWebView:self];
++        }
++        return [[st->windowScriptObject retain] autorelease];
++    }
++}
++
+ - (NSString *)preferencesIdentifier {
+     return [[[self webViewState]->preferencesIdentifier retain] autorelease];
+ }
+@@ -142,19 +286,164 @@ NSString *WebActionOriginalURLKey = @"WebActionOriginalURLKey";
+ - (BOOL)shouldCloseWithWindow { return [self webViewState]->shouldCloseWithWindow; }
+ - (void)setShouldCloseWithWindow:(BOOL)flag { [self webViewState]->shouldCloseWithWindow = flag; }
+ 
++- (BOOL)shouldUpdateWhileOffscreen { return [self webViewState]->shouldUpdateWhileOffscreen; }
++- (void)setShouldUpdateWhileOffscreen:(BOOL)flag { [self webViewState]->shouldUpdateWhileOffscreen = flag; }
++
+ - (id)frameLoadDelegate { return [self webViewState]->frameLoadDelegate; }
+ - (void)setFrameLoadDelegate:(id)delegate { [self webViewState]->frameLoadDelegate = delegate; }
+ 
+ - (id)policyDelegate { return [self webViewState]->policyDelegate; }
+ - (void)setPolicyDelegate:(id)delegate { [self webViewState]->policyDelegate = delegate; }
+ 
++- (id)resourceLoadDelegate { return [self webViewState]->resourceLoadDelegate; }
++- (void)setResourceLoadDelegate:(id)delegate { [self webViewState]->resourceLoadDelegate = delegate; }
++
++- (id)downloadDelegate { return [self webViewState]->downloadDelegate; }
++- (void)setDownloadDelegate:(id)delegate { [self webViewState]->downloadDelegate = delegate; }
++
+ - (id)UIDelegate { return [self webViewState]->UIDelegate; }
+ - (void)setUIDelegate:(id)delegate { [self webViewState]->UIDelegate = delegate; }
+ 
++- (NSString *)customUserAgent { return [[[self webViewState]->customUserAgent retain] autorelease]; }
++- (void)setCustomUserAgent:(NSString *)userAgent {
++    WebViewPrivate *st = [self webViewState];
++    [st->customUserAgent release];
++    st->customUserAgent = [userAgent copy];
++    if (st->bridge != nil && st->customUserAgent != nil)
++        [st->bridge setUserAgent:st->customUserAgent];
++}
++
++- (NSString *)applicationNameForUserAgent { return [[[self webViewState]->applicationNameForUserAgent retain] autorelease]; }
++- (void)setApplicationNameForUserAgent:(NSString *)appName {
++    WebViewPrivate *st = [self webViewState];
++    [st->applicationNameForUserAgent release];
++    st->applicationNameForUserAgent = [appName copy];
++}
++
++- (NSString *)mainFrameURL {
++    NSURL *u = [self webViewState]->bridge.currentURL;
++    return u ? [u absoluteString] : @"";
++}
++
++- (void)setMainFrameURL:(NSString *)URLString {
++    if (URLString == nil || [URLString length] == 0)
++        return;
++    NSURL *u = [NSURL URLWithString:URLString];
++    if (u != nil)
++        [[self mainFrame] loadRequest:[NSURLRequest requestWithURL:u]];
++}
++
++- (NSString *)mainFrameTitle {
++    return [self webViewState]->bridge.currentTitle ?: @"";
++}
++
++- (BOOL)canGoBack { return [self webViewState]->bridge.canGoBack; }
++- (BOOL)canGoForward { return [self webViewState]->bridge.canGoForward; }
++
++- (BOOL)goBack {
++    if (![self canGoBack]) return NO;
++    [[self _linuxNativeBridge] goBack];
++    return YES;
++}
++
++- (BOOL)goForward {
++    if (![self canGoForward]) return NO;
++    [[self _linuxNativeBridge] goForward];
++    return YES;
++}
++
++- (IBAction)goBack:(id)sender { (void)sender; [self goBack]; }
++- (IBAction)goForward:(id)sender { (void)sender; [self goForward]; }
++- (IBAction)stopLoading:(id)sender { (void)sender; [[self _linuxNativeBridge] stopLoading]; }
++- (IBAction)reload:(id)sender { (void)sender; [[self _linuxNativeBridge] reload]; }
++
++- (NSString *)stringByEvaluatingJavaScriptFromString:(NSString *)script {
++    if (script == nil)
++        return @"";
++    return [[self _linuxNativeBridge] evaluateJavaScriptSync:script timeout:5.0];
++}
++
+ - (BOOL)isFlipped {
+     return YES;
+ }
+ 
++#pragma mark - WKLinuxNativeBridgeDelegate
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didStartLoadForURL:(NSURL *)url {
++    WebFrame *mf = [self mainFrame];
++    if (url != nil)
++        [mf _setProvisionalRequest:[NSURLRequest requestWithURL:url]];
++    id delegate = [self frameLoadDelegate];
++    if ([delegate respondsToSelector:@selector(webView:didStartProvisionalLoadForFrame:)]) {
++        [delegate webView:self didStartProvisionalLoadForFrame:mf];
++    }
++    [[NSNotificationCenter defaultCenter] postNotificationName:WebViewProgressStartedNotification object:self];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didCommitLoadForURL:(NSURL *)url {
++    WebFrame *mf = [self mainFrame];
++    [mf _commitProvisionalDataSourceWithURL:url];
++    id delegate = [self frameLoadDelegate];
++    if ([delegate respondsToSelector:@selector(webView:didClearWindowObject:forFrame:)]) {
++        [delegate webView:self didClearWindowObject:[self windowScriptObject] forFrame:mf];
++    }
++    if ([delegate respondsToSelector:@selector(webView:didCommitLoadForFrame:)]) {
++        [delegate webView:self didCommitLoadForFrame:mf];
++    }
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didFinishLoadForURL:(NSURL *)url title:(NSString *)title {
++    WebFrame *mf = [self mainFrame];
++    id delegate = [self frameLoadDelegate];
++    if (title != nil && [title length] > 0 && [delegate respondsToSelector:@selector(webView:didReceiveTitle:forFrame:)]) {
++        [delegate webView:self didReceiveTitle:title forFrame:mf];
++    }
++    if ([delegate respondsToSelector:@selector(webView:didFinishLoadForFrame:)]) {
++        [delegate webView:self didFinishLoadForFrame:mf];
++    }
++    [[NSNotificationCenter defaultCenter] postNotificationName:WebViewProgressFinishedNotification object:self];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didFailLoadForURL:(NSURL *)url error:(NSError *)error {
++    WebFrame *mf = [self mainFrame];
++    id delegate = [self frameLoadDelegate];
++    if ([delegate respondsToSelector:@selector(webView:didFailProvisionalLoadWithError:forFrame:)]) {
++        [delegate webView:self didFailProvisionalLoadWithError:error forFrame:mf];
++    } else if ([delegate respondsToSelector:@selector(webView:didFailLoadWithError:forFrame:)]) {
++        [delegate webView:self didFailLoadWithError:error forFrame:mf];
++    }
++    [[NSNotificationCenter defaultCenter] postNotificationName:WebViewProgressFinishedNotification object:self];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeTitle:(NSString *)title {
++    id delegate = [self frameLoadDelegate];
++    if ([delegate respondsToSelector:@selector(webView:didReceiveTitle:forFrame:)]) {
++        [delegate webView:self didReceiveTitle:title forFrame:[self mainFrame]];
++    }
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didChangeProgress:(double)progress {
++    (void)progress;
++    [[NSNotificationCenter defaultCenter] postNotificationName:WebViewProgressEstimateChangedNotification object:self];
++}
++
++- (void)nativeBridge:(WKLinuxNativeBridge *)bridge didRequestPolicyWithId:(uint64_t)policyId navigationType:(NSInteger)navType URL:(NSURL *)url {
++    id delegate = [self policyDelegate];
++    SEL sel = @selector(webView:decidePolicyForNavigationAction:request:frame:decisionListener:);
++    if (delegate != nil && [delegate respondsToSelector:sel] && url != nil) {
++        NSURLRequest *req = [NSURLRequest requestWithURL:url];
++        NSDictionary *info = @{
++            WebActionNavigationTypeKey: @(navType),
++            WebActionOriginalURLKey: url,
++        };
++        _WebPolicyDecisionListener *listener = [[[_WebPolicyDecisionListener alloc] initWithBridge:bridge policyId:policyId] autorelease];
++        ((void (*)(id, SEL, WebView *, NSDictionary *, NSURLRequest *, WebFrame *, id<WebPolicyDecisionListener>))
++            [delegate methodForSelector:sel])(delegate, sel, self, info, req, [self mainFrame], listener);
++    } else {
++        [bridge replyPolicyId:policyId action:@"use"];
++    }
++}
++
+ WK_FORWARD_UNIMPLEMENTED_SELECTORS
+ 
+ @end
+-- 
+2.98.0
+

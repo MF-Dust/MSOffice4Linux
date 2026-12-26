@@ -1,6 +1,6 @@
-From 56be68f5c1567bd7c9e8ea320b3175c5bab08f24 Mon Sep 17 00:00:00 2001
+From 8f286870278a2a9ca6a4c7efa98485b72274989b Mon Sep 17 00:00:00 2001
 From: DarlingOffice Contributor <dev@local>
-Date: Sat, 26 Dec 2026 19:47:34 +0800
+Date: Sat, 26 Dec 2026 22:09:51 +0800
 Subject: [PATCH 3/5] QuartzCore: CALayer lifetime, drag margin, and flipped
  CATextLayer rendering
 

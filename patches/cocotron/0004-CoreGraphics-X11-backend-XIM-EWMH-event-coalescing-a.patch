@@ -1,6 +1,6 @@
-From 7eabd05e96fee3ec243b88ec9570017352ab5ddc Mon Sep 17 00:00:00 2001
+From caa15218d139ea380fff88748b11e773433f3a45 Mon Sep 17 00:00:00 2001
 From: DarlingOffice Contributor <dev@local>
-Date: Sat, 26 Dec 2026 19:47:35 +0800
+Date: Sat, 26 Dec 2026 22:09:51 +0800
 Subject: [PATCH 4/5] CoreGraphics: X11 backend XIM, EWMH, event coalescing,
  and MIT-SHM presentation
 

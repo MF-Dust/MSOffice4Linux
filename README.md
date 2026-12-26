@@ -29,16 +29,25 @@
 | `o2_text_20lines` | `4.209 / 4.567 ms` | **`1.530 / 1.582 ms`** | **`2.8×`** |
 | `o2_image_12x_scaled_alpha` | `17.484 / 19.059 ms` | **`4.392 / 8.178 ms`** | **`4.0×`** |
 
-**暖启动至首帧可见耗时**：Word `2,938 → 2,507 ms`（`-14.7%`）、Excel `3,181 → 2,915 ms`（`-8.4%`）、PowerPoint `2,292 → 1,978 ms`（`-13.7%`）。最终轮 `ITIMER_PROF` 总采样数从 `2,711` 降至 `644`（`-76.2%`），`pow()` 与 `floorl()` 均彻底退出 Top 15。`--fast` 全套回归由 `39.9s` 缩短至 **`33.0s`（64/64 PASS）**。
+**暖启动至首帧可见耗时**：Word `2,938 → 2,507 ms`（`-14.7%`）、Excel `3,181 → 2,915 ms`（`-8.4%`）、PowerPoint `2,292 → 1,978 ms`（`-13.7%`）。最终轮 `ITIMER_PROF` 总采样数从 `2,711` 降至 `644`（`-76.2%`），`pow()` 与 `floorl()` 均彻底退出 Top 15。`--fast` 全套回归在 M10-P2 后由 `39.9s` 缩短至 `33.0s`（64/64 PASS）；接入原生 Linux WebView 测试后为 **`43.3s`（65/65 PASS）**。
+
+## Linux 原生 WebKit2GTK 4.1 WebView（M11）
+
+已将 Darling 庞大的内置 `WebKit.framework`（`149 MB`）替换为基于宿主 **WebKit2GTK 4.1（`2.54.6`）+ GTK3（`3.24.52`）** 的轻量实现（`1.1 MB`）与独立 C helper `/usr/libexec/darling-webview-gtk`（`~49 KB`），同时保留 Office 2016 直接导入的 `JavaScriptCore.framework`（`42 MB`，57/57 JSC 符号完整）：
+
+- **进程外隔离与 X11 原生子窗口嵌入**：`WKLinuxNativeBridge` 通过管道以 Base64 协议拉起宿主 `darling-webview-gtk`（stdin EOF 自动退出，无孤儿进程），采用 `GTK_WINDOW_POPUP` + `XReparentWindow`（RGBA 深度匹配 + `gdk_x11_display_error_trap_push/pop` 与短重试）嵌入 Darling `NSWindow`（`-[X11Window nativeWindowID]` 自动 `XSync` CoreGraphics `Display *`）。
+- **完整双代 API 兼容**：`WebView`（legacy）与 `WKWebView`（`WKLinuxNativeWebViewBackend`）均已接入，覆盖 `decide-policy` 异步回调、`LOAD_FINISHED` 前有序 Cookie 同步、同步/异步 `EVAL_JS`、用户脚本与消息通道。
+- **体积显著下降**：`opt/darling-m2` `714M → 567M`（`-147M`），`opt/darling-slim` `386M → 238M`（**`-148M`，`-38.3%`**），`build-m2/src/external/WebKit` 清理废弃 WebCore/WebKit 对象后 `644M → 384M`（释放 `260M`）。
+- **端到端与可视验证**：三款 Office 应用 `WebKit` 导入均为 `33/33`（`missing_strong=0`）；`JavaScriptCore` `57/57` 齐全；Live HTTPS Microsoft 登录页（`https://odc.officeapps.live.com/odc/v2.0/hrd`）在 Darling `NSWindow` 内正常渲染（`Sign in` / Microsoft 徽标 / 输入框 / 蓝色 `Next` 按钮清晰）；`tests/run_tests.sh --fast` **65/65 PASS**（含 `guest_m11_native_webview`、`guest_m6_webkit_smoke`、`guest_m7_webkit_delegate_queue`、`guest_m8_wv_cache_heap`）。
 
 ## 核心 Darling 补丁集（`patches/`）
 
-所有自 M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起的改动已导出并按模块重整为 **37 个标准 `git format-patch` 补丁**（原 74 个，其中 `cocotron` 43 个重叠补丁压缩为 5 个零重叠模块补丁，详见 [patches/MANIFEST.md](patches/MANIFEST.md)）：
+所有自 M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起的改动已导出并按模块重整为 **38 个标准 `git format-patch` 补丁**（原 74 个，其中 `cocotron` 43 个重叠补丁压缩为 5 个零重叠模块补丁，详见 [patches/MANIFEST.md](patches/MANIFEST.md)）：
 
 | 组件 | 补丁数 | 核心修复摘要 |
 |---|---:|---|
-| `darling` | 11 | `JavaScriptCore` / `WebKit` 接入、`LaunchServices`、`Accelerate vImage`、`hostcerts` 并发原子更新、`login.keychain` 守护进程 |
-| `cocotron` | 5 | 按 `CoreText` / `Onyx2D` / `QuartzCore` / `CoreGraphics` / `AppKit` 五模块重整：X11/XIM UTF-8 中文输入、`O2Font_freetype` 分层回退与枚举缓存、SSE2 渐变/混合/遮罩/`sover`/纯色字形与零拷贝图层池、`O2ColorConversion` 预缓存 + `BGRA8` 原生 LUT、`O2ImageBilinear` 轴对齐 SSE2 定点缩放、真实脏区收敛与事件合并、延迟同步 MIT-SHM、`NSImageView updateLayer`、`NSAlert` / `NSTextInput` / `NSApplication` / `NSSavePanel` 修复 |
+| `darling` | 12 | `JavaScriptCore` / 轻量 `WebKit` + Linux 原生 `WebKit2GTK 4.1` helper、`LaunchServices`、`Accelerate vImage`、`hostcerts` 并发原子更新、`login.keychain` 守护进程 |
+| `cocotron` | 5 | 按 `CoreText` / `Onyx2D` / `QuartzCore` / `CoreGraphics` / `AppKit` 五模块重整：X11/XIM UTF-8 中文输入、`O2Font_freetype` 分层回退与枚举缓存、SSE2 渐变/混合/遮罩/`sover`/纯色字形与零拷贝图层池、`O2ColorConversion` 预缓存 + `BGRA8` 原生 LUT、`O2ImageBilinear` 轴对齐 SSE2 定点缩放、真实脏区收敛与事件合并、延迟同步 MIT-SHM、`-[X11Window nativeWindowID]`、`NSImageView updateLayer`、`NSAlert` / `NSTextInput` / `NSApplication` / `NSSavePanel` 修复 |
 | `corefoundation` | 6 | `CFStreamCreateBoundPair`、`CFCalendar` 线程安全、卷属性 `resourceReadError` 补齐 |
 | `foundation` | 6 | `NSFileManager replaceItemAtURL` 跨卷 `EXDEV` 与 `NSAtom` / `NSCopyObject` 修复 |
 | `cfnetwork` | 3 | `CFHTTPMessage` 与登录页异步 XHR 修复 |
@@ -55,7 +64,7 @@
 git clone https://github.com/MF-Dust/MSOffice4Linux.git && cd MSOffice4Linux
 git clone --recursive https://github.com/darlinghq/darling.git upstream/darling
 
-# 2. 校验并一键应用全部 37 个补丁
+# 2. 校验并一键应用全部 38 个补丁
 tools/apply_patches.sh upstream/darling --check
 tools/apply_patches.sh upstream/darling
 
@@ -91,7 +100,7 @@ tools/run_office_desktop.sh powerpoint --kill
 统一主入口为 [tests/run_tests.sh](tests/run_tests.sh)（脚本自动推导仓库根目录，无硬编码路径）：
 
 ```bash
-tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（64/64，~33s）
+tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（65/65，~43s）
 tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
 tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制至 tests/build/
@@ -104,7 +113,7 @@ tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制�
 ├── README.md                  # 项目总览与快速入口
 ├── LICENSE                    # MIT 许可证及上游补丁许可声明
 ├── docs/screenshots/          # 精选无隐私渲染展示截图
-├── patches/                   # 按模块重整导出的 37 个标准 Darling 补丁与 MANIFEST.md
+├── patches/                   # 按模块重整导出的 38 个标准 Darling 补丁与 MANIFEST.md
 ├── reports/                   # M0–M10-P 报告总索引、空间审计与 PUBLISH-AUDIT.md
 ├── tools/                     # apply_patches.sh、run_office_desktop.sh、prune_runtime.py、macho_scan.py 等
 ├── tests/                     # 统一入口 run_tests.sh 与 M0–M10-P guest 单元/基准测试
