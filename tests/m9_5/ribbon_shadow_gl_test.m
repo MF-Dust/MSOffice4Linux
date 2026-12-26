@@ -299,6 +299,70 @@ static void test_client_side_resize_flag(void) {
     [hw close];
 }
 
+@interface RecordingTitleButtonCell : NSButtonCell
+@property (nonatomic, assign) NSRect lastTitleFrame;
+@property (nonatomic, assign) BOOL drewTitle;
+@end
+
+@implementation RecordingTitleButtonCell
+- (NSRect)drawTitle:(NSAttributedString *)title withFrame:(NSRect)frame inView:(NSView *)controlView {
+    (void)title; (void)controlView;
+    self.lastTitleFrame = frame;
+    self.drewTitle = YES;
+    return frame;
+}
+- (void)drawBezelWithFrame:(NSRect)frame inView:(NSView *)controlView {
+    (void)frame; (void)controlView;
+}
+@end
+
+static void test_button_cell_opaque_and_nil_image_title_rect(void) {
+    NSBezelStyle nonOpaqueStyles[] = {
+        NSSmallSquareBezelStyle,
+        NSRoundedBezelStyle,
+        NSRoundRectBezelStyle,
+        NSInlineBezelStyle,
+        NSCircularBezelStyle,
+        NSRoundedDisclosureBezelStyle,
+    };
+    for (size_t i = 0; i < sizeof(nonOpaqueStyles) / sizeof(nonOpaqueStyles[0]); i++) {
+        NSButtonCell *c = [[NSButtonCell alloc] initTextCell:@"Tab"];
+        [c setBordered:YES];
+        [c setTransparent:NO];
+        [c setBezelStyle:nonOpaqueStyles[i]];
+        expect_cond(![c isOpaque], "NSButtonCell bezel style is not opaque");
+        [c release];
+    }
+
+    // Nil-image NSImageLeft / NSImageRight buttons must not lose 4px to a phantom image gap.
+    NSImageRep *bm = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+        pixelsWide:120 pixelsHigh:30 bitsPerSample:8 samplesPerPixel:4
+        hasAlpha:YES isPlanar:NO colorSpaceName:NSCalibratedRGBColorSpace
+        bytesPerRow:120 * 4 bitsPerPixel:32];
+    NSGraphicsContext *ctx = [NSGraphicsContext graphicsContextWithBitmapImageRep:(NSBitmapImageRep *)bm];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext:ctx];
+
+    NSCellImagePosition positions[] = { NSImageLeft, NSImageRight };
+    for (int i = 0; i < 2; i++) {
+        NSButton *btn = [[NSButton alloc] initWithFrame:NSMakeRect(0, 0, 100, 25)];
+        RecordingTitleButtonCell *cell = [[RecordingTitleButtonCell alloc] initTextCell:@"Slide Show"];
+        [cell setBordered:YES];
+        [cell setBezelStyle:NSSmallSquareBezelStyle];
+        [cell setImage:nil];
+        [cell setImagePosition:positions[i]];
+        [btn setCell:cell];
+        [cell drawInteriorWithFrame:NSMakeRect(0, 0, 100, 25) inView:btn];
+        // Bordered frame is inset by (2, 2) -> width 96; titleRect must keep full width 96 (not 92).
+        expect_cond(cell.drewTitle && fabs(cell.lastTitleFrame.size.width - 96.0) < 0.01,
+                    "Nil-image NSImageLeft/NSImageRight button keeps full titleRect width");
+        [cell release];
+        [btn release];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    [bm release];
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc; (void)argv;
     @autoreleasepool {
@@ -308,6 +372,7 @@ int main(int argc, const char *argv[]) {
         test_opengl_storage_hint();
         test_flipped_italic_glyph();
         test_client_side_resize_flag();
+        test_button_cell_opaque_and_nil_image_title_rect();
     }
     printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
     return g_fails == 0 ? 0 : 1;
