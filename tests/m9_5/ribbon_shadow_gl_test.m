@@ -577,6 +577,30 @@ static void test_autolayout_kiwi_merge(void) {
     [root release];
 }
 
+static void test_nsmutabledata_append_growth_and_zero_tail(void) {
+    NSMutableData *d = [[NSMutableData alloc] init];
+    unsigned char chunk[8192];
+    memset(chunk, 0x5a, sizeof(chunk));
+    const int iters = 1280; // 10 MiB
+    double t0 = [[NSProcessInfo processInfo] systemUptime];
+    for (int i = 0; i < iters; i++)
+        [d appendBytes:chunk length:sizeof(chunk)];
+    double dt_ms = ([[NSProcessInfo processInfo] systemUptime] - t0) * 1000.0;
+    const unsigned char *bytes = [d bytes];
+    BOOL contentOk = ([d length] == (NSUInteger)(iters * (int)sizeof(chunk)) &&
+                      bytes[0] == 0x5a &&
+                      bytes[(NSUInteger)(iters * (int)sizeof(chunk)) - 1] == 0x5a);
+    [d setLength:[d length] + 128];
+    const unsigned char *bytes2 = [d bytes];
+    BOOL zerosOk = YES;
+    for (NSUInteger i = (NSUInteger)(iters * (int)sizeof(chunk)); i < [d length]; i++) {
+        if (bytes2[i] != 0) { zerosOk = NO; break; }
+    }
+    expect_cond(contentOk && zerosOk && dt_ms < 250.0,
+                "NSConcreteMutableData 10MiB appendBytes grows exponentially and zeroes tail on setLength:");
+    [d release];
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc; (void)argv;
     @autoreleasepool {
@@ -590,6 +614,7 @@ int main(int argc, const char *argv[]) {
         test_notification_center_indexed_and_string_fit_cache();
         test_context_menu_will_open_populates_empty_menu();
         test_autolayout_kiwi_merge();
+        test_nsmutabledata_append_growth_and_zero_tail();
     }
     printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
     return g_fails == 0 ? 0 : 1;
