@@ -670,6 +670,63 @@ static void test_layer_pooled_zerocopy_partial_redisplay(void) {
     [win release];
 }
 
+static void test_layer_pooled_text_rendering_across_repaints(void) {
+    NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 340, 80)
+                                                styleMask:NSWindowStyleMaskBorderless
+                                                  backing:NSBackingStoreBuffered
+                                                    defer:NO];
+    NSView *cv = [win contentView];
+    [cv setWantsLayer:YES];
+    NSTextField *tf = [[NSTextField alloc] initWithFrame:NSMakeRect(10, 10, 295, 18)];
+    [tf setBezeled:NO];
+    [tf setDrawsBackground:NO];
+    [tf setEditable:NO];
+    [tf setFont:[NSFont systemFontOfSize:13.0]];
+    [tf setTextColor:[NSColor textColor]];
+    [tf setStringValue:@"Inspection Results"];
+    [cv addSubview:tf];
+
+    size_t firstNz = 0;
+    BOOL ok = YES;
+    for (int pass = 0; pass < 4; pass++) {
+        // Use width < frame width on pass 1..2 to exercise pooled partial repaint path
+        NSRect dirty = (pass == 0) ? NSMakeRect(0, 0, 295, 18) : NSMakeRect(0, 0, 283, 18);
+        [tf displayRectIgnoringOpacity:dirty];
+        id contents = [[tf layer] contents];
+        if (contents == nil || CFGetTypeID((CFTypeRef)contents) != CGImageGetTypeID()) {
+            ok = NO;
+            break;
+        }
+        CGImageRef img = (CGImageRef)contents;
+        size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        uint8_t *buf = calloc(w * h, 4);
+        CGContextRef ctx = CGBitmapContextCreate(
+                buf, w, h, 8, w * 4, cs,
+                kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+        CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+        size_t nz = 0;
+        for (size_t i = 0; i < w * h; i++)
+            if (buf[i * 4 + 3] > 0) nz++;
+        free(buf);
+        CGContextRelease(ctx);
+        CGColorSpaceRelease(cs);
+        if (pass == 0)
+            firstNz = nz;
+        if (nz == 0 || nz != firstNz) {
+            fprintf(stderr, "  pooled text pass=%d nz=%zu expected=%zu\n", pass, nz, firstNz);
+            ok = NO;
+            break;
+        }
+    }
+    expect_cond(ok && firstNz > 100,
+                "Layer-backed NSTextField keeps FreeType glyphs across pooled repaints (O2Context_builtin_FT)");
+    expect_cond(fabs([NSEvent doubleClickInterval] - 0.5) < 0.01,
+                "NSEvent default doubleClickInterval matches macOS (0.5s)");
+    [tf release];
+    [win release];
+}
+
 int main(int argc, const char *argv[]) {
     (void)argc; (void)argv;
     @autoreleasepool {
@@ -685,6 +742,7 @@ int main(int argc, const char *argv[]) {
         test_autolayout_kiwi_merge();
         test_nsmutabledata_append_growth_and_zero_tail();
         test_layer_pooled_zerocopy_partial_redisplay();
+        test_layer_pooled_text_rendering_across_repaints();
     }
     printf("ribbon_shadow_gl_test: %s (fails=%d)\n", g_fails == 0 ? "PASS" : "FAIL", g_fails);
     return g_fails == 0 ? 0 : 1;
