@@ -7,6 +7,64 @@
 static int failures = 0;
 #define CHECK(cond, msg) do { if (cond) printf("PASS %s\n", msg); else { printf("FAIL %s\n", msg); failures++; } } while (0)
 
+typedef struct {
+    CFRunLoopRef rl;
+    int gotCanAcceptBytes;
+    int gotHasBytesAvailable;
+    int gotEndEncountered;
+    int gotError;
+    int wrotePayload;
+    char received[64];
+    CFIndex receivedLen;
+    CFWriteStreamRef writeStream;
+} BoundPairRLState;
+
+static void bound_write_cb(CFWriteStreamRef stream, CFStreamEventType type, void *info)
+{
+    BoundPairRLState *st = (BoundPairRLState *)info;
+    if (type == kCFStreamEventCanAcceptBytes) {
+        st->gotCanAcceptBytes = 1;
+        if (!st->wrotePayload) {
+            const char *msg = "async-runloop-ok";
+            CFIndex n = CFWriteStreamWrite(stream, (const UInt8 *)msg, (CFIndex)strlen(msg));
+            if (n == (CFIndex)strlen(msg)) {
+                st->wrotePayload = 1;
+                CFWriteStreamUnscheduleFromRunLoop(stream, st->rl, kCFRunLoopDefaultMode);
+            }
+        }
+    } else if (type == kCFStreamEventErrorOccurred) {
+        st->gotError = 1;
+        CFRunLoopStop(st->rl);
+    }
+}
+
+static void bound_read_cb(CFReadStreamRef stream, CFStreamEventType type, void *info)
+{
+    BoundPairRLState *st = (BoundPairRLState *)info;
+    if (type == kCFStreamEventHasBytesAvailable) {
+        st->gotHasBytesAvailable = 1;
+        if (st->receivedLen < (CFIndex)sizeof(st->received) - 1) {
+            CFIndex n = CFReadStreamRead(stream, (UInt8 *)st->received + st->receivedLen,
+                                         (CFIndex)sizeof(st->received) - 1 - st->receivedLen);
+            if (n > 0) {
+                st->receivedLen += n;
+                st->received[st->receivedLen] = '\0';
+            }
+        }
+        if (st->receivedLen == (CFIndex)strlen("async-runloop-ok") && st->writeStream != NULL) {
+            CFWriteStreamClose(st->writeStream);
+            CFRelease(st->writeStream);
+            st->writeStream = NULL;
+        }
+    } else if (type == kCFStreamEventEndEncountered) {
+        st->gotEndEncountered = 1;
+        CFRunLoopStop(st->rl);
+    } else if (type == kCFStreamEventErrorOccurred) {
+        st->gotError = 1;
+        CFRunLoopStop(st->rl);
+    }
+}
+
 int main(void)
 {
     setvbuf(stdout, NULL, _IONBF, 0);
@@ -38,6 +96,56 @@ int main(void)
         CFReadStreamClose(readStream);
         CFRelease(readStream);
         CFRelease(writeStream);
+    }
+
+    // CFStreamCreateBoundPair async CFRunLoop event delivery (CanAcceptBytes, HasBytesAvailable, EndEncountered).
+    {
+        CFReadStreamRef rStream = NULL;
+        CFWriteStreamRef wStream = NULL;
+        CFStreamCreateBoundPair(kCFAllocatorDefault, &rStream, &wStream, 4096);
+        CHECK(rStream != NULL && wStream != NULL, "async bound pair created");
+        if (rStream != NULL && wStream != NULL) {
+            BoundPairRLState st;
+            memset(&st, 0, sizeof(st));
+            st.rl = CFRunLoopGetCurrent();
+            st.writeStream = (CFWriteStreamRef)CFRetain(wStream);
+
+            CFStreamClientContext ctx = { 0, &st, NULL, NULL, NULL };
+            Boolean rClientOk = CFReadStreamSetClient(
+                rStream,
+                kCFStreamEventHasBytesAvailable | kCFStreamEventEndEncountered | kCFStreamEventErrorOccurred,
+                bound_read_cb, &ctx);
+            Boolean wClientOk = CFWriteStreamSetClient(
+                wStream,
+                kCFStreamEventCanAcceptBytes | kCFStreamEventErrorOccurred,
+                bound_write_cb, &ctx);
+            CHECK(rClientOk && wClientOk, "async bound pair clients set");
+
+            CFReadStreamScheduleWithRunLoop(rStream, st.rl, kCFRunLoopDefaultMode);
+            CFWriteStreamScheduleWithRunLoop(wStream, st.rl, kCFRunLoopDefaultMode);
+            CHECK(CFReadStreamOpen(rStream) && CFWriteStreamOpen(wStream), "async bound pair streams open");
+
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 3.0, false);
+
+            CHECK(st.gotCanAcceptBytes == 1, "async bound write stream fired kCFStreamEventCanAcceptBytes");
+            CHECK(st.gotHasBytesAvailable == 1, "async bound read stream fired kCFStreamEventHasBytesAvailable");
+            CHECK(strcmp(st.received, "async-runloop-ok") == 0, "async bound read stream delivered written bytes");
+            CHECK(st.gotEndEncountered == 1, "async bound read stream fired kCFStreamEventEndEncountered on close");
+            CHECK(st.gotError == 0, "async bound pair reported no errors");
+
+            CFReadStreamUnscheduleFromRunLoop(rStream, st.rl, kCFRunLoopDefaultMode);
+            CFWriteStreamUnscheduleFromRunLoop(wStream, st.rl, kCFRunLoopDefaultMode);
+            CFReadStreamSetClient(rStream, kCFStreamEventNone, NULL, NULL);
+            CFWriteStreamSetClient(wStream, kCFStreamEventNone, NULL, NULL);
+            CFReadStreamClose(rStream);
+            if (st.writeStream != NULL) {
+                CFWriteStreamClose(st.writeStream);
+                CFRelease(st.writeStream);
+                st.writeStream = NULL;
+            }
+            CFRelease(rStream);
+            CFRelease(wStream);
+        }
     }
 
     // CFURL volume encryption key.
