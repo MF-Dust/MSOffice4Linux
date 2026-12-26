@@ -1,4 +1,4 @@
-# DarlingOffice 报告总索引（M0 – M10-P）
+# MSOffice4Linux 报告总索引（M0 – M10-P）
 
 本文档按里程碑索引所有阶段报告、核心根因/成果与对应提交哈希。空间瘦身与前缀收口审计见顶层 [STORAGE.md](STORAGE.md)。
 

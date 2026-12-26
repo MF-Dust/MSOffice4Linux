@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Launch Microsoft Word / Excel / PowerPoint on a real KDE Plasma (X11/XWayland)
-# desktop via DarlingOffice without modifying host packages or environment.
+# desktop via MSOffice4Linux without modifying host packages or environment.
 #
 # Usage:
 #   tools/run_office_desktop.sh [word|excel|powerpoint] [options] [-- <doc_path>]

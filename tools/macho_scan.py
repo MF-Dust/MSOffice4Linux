@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""macho_scan.py - static Mach-O dependency analyzer for DarlingOffice (M1).
+"""macho_scan.py - static Mach-O dependency analyzer for MSOffice4Linux (M1).
 
 Recursively scans a macOS .app bundle (or a directory / single Mach-O file),
 parses every Mach-O slice without external tools, and reports:

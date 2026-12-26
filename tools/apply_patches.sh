@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Apply or verify DarlingOffice patch series against an upstream Darling checkout.
+# Apply or verify MSOffice4Linux patch series against an upstream Darling checkout.
 #
 # Usage:
 #   tools/apply_patches.sh <darling_dir> [--check]

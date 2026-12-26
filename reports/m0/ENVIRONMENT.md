@@ -1,4 +1,4 @@
-# ENVIRONMENT.md — DarlingOffice M0 环境普查
+# ENVIRONMENT.md — MSOffice4Linux M0 环境普查
 
 > 采集时间：2026-12-19 (UTC)
 > 主机：CachyOS (Arch Linux rolling) / x86_64

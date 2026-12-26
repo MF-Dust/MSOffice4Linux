@@ -1,7 +1,7 @@
 # M6 — KDE Plasma Desktop Launcher (`tools/run_office_desktop.sh`)
 
 ## Purpose
-`tools/run_office_desktop.sh` provides a single, non-invasive launcher for running Microsoft Word, Excel, and PowerPoint directly on a real KDE Plasma (Wayland + XWayland / X11) desktop via DarlingOffice without modifying host packages or global shell configuration.
+`tools/run_office_desktop.sh` provides a single, non-invasive launcher for running Microsoft Word, Excel, and PowerPoint directly on a real KDE Plasma (Wayland + XWayland / X11) desktop via MSOffice4Linux without modifying host packages or global shell configuration.
 
 ## Usage
 ```bash

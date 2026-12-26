@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unified flat high-speed regression runner for DarlingOffice (M0 through M9+).
+# Unified flat high-speed regression runner for MSOffice4Linux (M0 through M9+).
 #
 # Modes:
 #   --fast  (default) Warm-container M0-M9 guest tests + loginkeychain + hostcerts

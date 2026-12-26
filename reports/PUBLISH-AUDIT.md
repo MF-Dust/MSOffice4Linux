@@ -1,4 +1,4 @@
-# DarlingOffice 开源发布前审计报告
+# MSOffice4Linux 开源发布前审计报告
 
 - **审计基线**：`m10-perf`（`2fa81f0` / Darling `956612bbf`）
 - **上游 Darling M0 基线**：`9d3e7fc337a4533cb6337d222e682cbb32b81914`

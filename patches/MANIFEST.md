@@ -1,4 +1,4 @@
-# DarlingOffice Patch Series Manifest
+# MSOffice4Linux Patch Series Manifest
 
 本目录包含自 Darling M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起至 `M10-P` 的全部补丁序列。
 所有补丁已按仓库分层导出（`darling` 主树仅含源码补丁，不含纯子模块指针提交），并沿用对应 Darling 上游开源许可证。

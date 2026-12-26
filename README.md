@@ -1,4 +1,4 @@
-# DarlingOffice
+# MSOffice4Linux
 
 在 Linux 上基于 [Darling](https://github.com/darlinghq/darling) 兼容层研究、调试并运行 **Microsoft Office 2016 for Mac（16.16.27，x86_64）** 的隔离实验与补丁集合仓库。
 
@@ -52,7 +52,7 @@
 
 ```bash
 # 1. 克隆本仓库与 Darling 上游（含子模块）
-git clone <your-repo-url> DarlingOffice && cd DarlingOffice
+git clone https://github.com/MF-Dust/MSOffice4Linux.git && cd MSOffice4Linux
 git clone --recursive https://github.com/darlinghq/darling.git upstream/darling
 
 # 2. 校验并一键应用全部 74 个补丁
