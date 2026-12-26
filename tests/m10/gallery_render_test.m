@@ -182,6 +182,24 @@ static int test_centered_single_line_draw(NSTextAlignment align, const char *lab
     return 0;
 }
 
+static int test_openpanel_validate_visible_columns(void) {
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    if (![panel respondsToSelector:@selector(validateVisibleColumns)]) {
+        fprintf(stderr, "FAIL: NSOpenPanel does not respond to validateVisibleColumns\n");
+        return 1;
+    }
+    [panel setDirectoryURL:[NSURL fileURLWithPath:@"/tmp" isDirectory:YES]];
+    [panel validateVisibleColumns];
+    NSSavePanel *save = [NSSavePanel savePanel];
+    if (![save respondsToSelector:@selector(validateVisibleColumns)]) {
+        fprintf(stderr, "FAIL: NSSavePanel does not respond to validateVisibleColumns\n");
+        return 1;
+    }
+    [save validateVisibleColumns];
+    printf("openpanel_validate_visible_columns=PASS\n");
+    return 0;
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -190,6 +208,7 @@ int main(void) {
         fails += test_collectionview_eager_item_view();
         fails += test_centered_single_line_draw(NSCenterTextAlignment, "button_title_center", 12, 66);
         fails += test_centered_single_line_draw(NSRightTextAlignment, "button_title_right", 28, 76);
+        fails += test_openpanel_validate_visible_columns();
         if (fails) {
             fprintf(stderr, "GALLERY_RENDER_TEST FAIL (%d)\n", fails);
             return 1;
