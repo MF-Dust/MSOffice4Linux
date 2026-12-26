@@ -198,6 +198,11 @@ run_warm_tests() {
     compile_if_needed ppt_slideshow_fixes_test "$ROOT/tests/m9_5/ppt_slideshow_fixes_test.m" -g -framework AppKit -framework CoreGraphics -framework CoreText -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed window_drag_resize_icon_test "$ROOT/tests/m9_5/window_drag_resize_icon_test.m" -g -framework AppKit -framework CoreGraphics -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed ribbon_shadow_gl_test "$ROOT/tests/m9_5/ribbon_shadow_gl_test.m" -g -framework AppKit -framework CoreGraphics -framework CoreText -framework OpenGL -framework QuartzCore -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed m10_font_enum_cache_test "$ROOT/tests/m10/font_enum_cache_test.m" -g -framework CoreText -framework Foundation & pids+=($!)
+    compile_if_needed m10_nsalert_textinput_test "$ROOT/tests/m10/nsalert_textinput_test.m" -g -framework AppKit -framework Foundation & pids+=($!)
+    compile_if_needed m10_objc_cache_mt_test "$ROOT/tests/m10/objc_cache_mt_test.m" -g -framework Foundation -lpthread -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed m10_appkit_launch_order_and_rw_test "$ROOT/tests/m10/appkit_launch_order_and_rw_test.m" -g -framework AppKit -framework CoreFoundation -framework Foundation & pids+=($!)
+    compile_if_needed m10_app_clean_exit_test "$ROOT/tests/m10/app_clean_exit_test.m" -g -framework AppKit -framework Foundation & pids+=($!)
 
     local comp_fails=0
     for p in "${pids[@]}"; do wait "$p" || comp_fails=$((comp_fails + 1)); done
@@ -279,6 +284,11 @@ run_one m9_5_assetcatalog_lzvn "$GBIN/assetcatalog_lzvn_test"
 run_one m9_5_ppt_slideshow_fixes "$GBIN/ppt_slideshow_fixes_test"
 run_one m9_5_window_drag_resize_icon "$GBIN/window_drag_resize_icon_test"
 run_one m9_5_ribbon_shadow_gl "$GBIN/ribbon_shadow_gl_test"
+run_one m10_font_enum_cache "$GBIN/m10_font_enum_cache_test"
+run_one m10_nsalert_textinput "$GBIN/m10_nsalert_textinput_test"
+run_one m10_objc_cache_mt "$GBIN/m10_objc_cache_mt_test"
+run_one m10_appkit_launch_order_and_rw "$GBIN/m10_appkit_launch_order_and_rw_test"
+run_one m10_app_clean_exit "$GBIN/m10_app_clean_exit_test"
 
 # M3 crash harness selftests (inside the same warm container!)
 for st in segv bus abort ill objc cpp; do

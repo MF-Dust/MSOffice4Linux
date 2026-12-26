@@ -1,4 +1,4 @@
-# DarlingOffice 报告总索引（M0 – M9.5）
+# DarlingOffice 报告总索引（M0 – M10-A）
 
 本文档按里程碑索引所有阶段报告、核心根因/成果与对应提交哈希。空间瘦身与前缀收口审计见顶层 [STORAGE.md](STORAGE.md)。
 
@@ -19,7 +19,8 @@
 | **M7** | `m7` / `3a88a41` | `efb44cd29` | 微软登录页 WebView 白屏/挂起根治、SVG/XHR 异步渲染验收与空间瘦身收口 |
 | **M8** | `m8` / `f9301d2` | `015816b48` | WebKit 缓存 XHR 堆损坏（`MADV_DONTNEED` → `MADV_COLD`）根治、PowerPoint `can't read`（`NSAccessibility` 属性）修复 |
 | **M9** | `m9` / `75dcd46` | `43a7be861` | Excel 首启门控定位（`SetupUI_HasAppCompletedFirstRun`）、CoreText 拉丁/中文/数学分层字体回退修复 |
-| **M9.5** | `m9.5` / `58315d8` | `59731b90c` | 激活态三应用验收、39 页物理课件性能与交互修复：SSE2 渐变/遮罩与零拷贝图层池（`NSThemeFrame.drawRect` -88.0%）、右键菜单、退出卡死、空白窗格、`-[NSEvent context]`（演讲者视图翻页 `SIGILL`）、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询；`--fast` **57/57 PASS (40.0s)** |
+| **M9.5** | `m9.5` / `bba3942` | `59731b90c` | 激活态三应用验收、39 页物理课件性能与交互修复：SSE2 渐变/遮罩与零拷贝图层池（`NSThemeFrame.drawRect` -88.0%）、右键菜单、退出卡死、空白窗格、`-[NSEvent context]`（演讲者视图翻页 `SIGILL`）、`CATextLayer` 翻转页码、`MacWorkspace` 路径查询；`--fast` **57/57 PASS (40.0s)** |
+| **M10-A** | `m10-polish` | `fd09f1c2c` | Office 2016 日常可用性五项清零：字体枚举/描述符哈希缓存（`Collection` 39.5×/301.8×）、`NSAlert` 立即 unmap + `NSTextInput` 防重入（Excel 保存 XML 闭环）、`NSApplication` 启动顺序对齐（PowerPoint 原地 `Cmd+S` 保存 XML 闭环）、`objc4` 保留死缓存桶、`NSURL` 卷属性错误码与干净 `_exit(0)`（Word 12/12 退出压测零崩溃）；`--fast` **62/62 PASS (35.9s)** |
 
 ## 专项与顶层文档
 
@@ -108,3 +109,8 @@
 - [M9.5-ACTIVATED-VERIFICATION.md](m9.5/M9.5-ACTIVATED-VERIFICATION.md) — 三应用激活态渲染、Word `.docx` 保存 XML 校验、39 页物理课件性能对比、演讲者视图与实机修复验收、`--fast` 57/57 回归与空间复核
 - [M9.5-PATCHES.md](m9.5/M9.5-PATCHES.md) — M9.5 全量 Darling/项目补丁明细（至 `59731b90c` / `58315d8`）与 7 组件 SHA-256 校验
 - [M9.5-BLOCKERS.md](m9.5/M9.5-BLOCKERS.md) — 已关闭缺陷与待 M10 解决的真实遗留项（无响应挂起待复现、`dwrite10` 首次点击顿挫、Word `0x...391`、Excel 恢复弹窗、PowerPoint `(Read-Only)`）
+
+### M10-A — 日常可用性打磨与遗留缺陷清零（[m10-polish/](m10-polish/)）
+- [M10A-POLISH-SUMMARY.md](m10-polish/M10A-POLISH-SUMMARY.md) — 五项缺陷根因与修复总结、`dwrite10` 前后耗时表、Excel/PowerPoint 保存 XML 校验、Word 12/12 压测、Btrfs 空间与 `--fast` 62/62 回归
+- [M10A-PATCHES.md](m10-polish/M10A-PATCHES.md) — M10-A Darling/子模块补丁（`fd09f1c2c`）与 8 个变更组件 SHA-256 校验表
+- [M10A-BLOCKERS.md](m10-polish/M10A-BLOCKERS.md) — 已关闭缺陷与后续观察项（rootless `0444` 语义、PowerPoint 文件变更提示等）
