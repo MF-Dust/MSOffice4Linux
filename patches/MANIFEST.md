@@ -16,7 +16,7 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 | 组件 | 子模块路径 | 上游基线 SHA | 当前目标 SHA | 补丁数量 |
 |---|---|---|---|---:|
 | `darling` | `.` | `9d3e7fc337a4533cb6337d222e682cbb32b81914` | `d0aad3812a05aa9e1415e87c03991af5aad1d99c` | 12 |
-| `cocotron` | `src/external/cocotron` | `2fb1598630608a4f25a621e1ba874b7f26c6324a` | `99e009ee679615d1940891e79ce59992be2d8776` | 5 |
+| `cocotron` | `src/external/cocotron` | `2fb1598630608a4f25a621e1ba874b7f26c6324a` | `d03ec34e52124ab6430e1b7ed36b4944a2f9e40f` | 5 |
 | `corefoundation` | `src/external/corefoundation` | `9564df47895561b4f7123f3ce811ea8b86a45643` | `3e2b05bcb87a92c6fd06aa99d2484e3277a6d7ad` | 6 |
 | `foundation` | `src/external/foundation` | `58057aefa3e815a5d6c977bccb039cb2c386c57b` | `21dbe645710b691aa943411e649a76c614477a2b` | 6 |
 | `cfnetwork` | `src/external/cfnetwork` | `8ea2501dafdac2e26b1615560d0b8bfa4efb1543` | `32c533f8a0f7f58ec578f6b1ae320347f849f1a2` | 3 |

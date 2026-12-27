@@ -1,6 +1,6 @@
-From 6f80893938b13c7bebb5488569a92f17874a5a1a Mon Sep 17 00:00:00 2001
+From 676e400c89563a2d4bdbfd1a1e047dfe44853fbb Mon Sep 17 00:00:00 2001
 From: DarlingOffice Contributor <dev@local>
-Date: Sat, 26 Dec 2026 22:35:34 +0800
+Date: Sun, 27 Dec 2026 09:14:19 +0800
 Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  rects, and launch lifecycle
 
@@ -11,7 +11,7 @@ Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  AppKit/MacWorkspace.m                       |   7 +-
  AppKit/NSAccessibilityProtocols.m           |  18 +
  AppKit/NSAccessibilityStorage.h             |  22 +
- AppKit/NSApplication.m                      |  36 +-
+ AppKit/NSApplication.m                      |  47 +-
  AppKit/NSAssetCatalog.m                     |  91 +++
  AppKit/NSBox.m                              |  10 +
  AppKit/NSButton.m                           |  15 +
@@ -44,7 +44,7 @@ Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  AppKit/NSView.m                             | 159 ++++-
  AppKit/NSWindow.m                           | 252 +++++++-
  AppKit/X11.backend/X11Display.m             |  10 +-
- AppKit/X11.backend/X11Window.m              |  98 +++-
+ AppKit/X11.backend/X11Window.m              | 113 +++-
  AppKit/include/AppKit/NSButton.h            |   1 +
  AppKit/include/AppKit/NSButtonCell.h        |   6 +
  AppKit/include/AppKit/NSCell.h              |   8 +
@@ -54,8 +54,9 @@ Subject: [PATCH 5/5] AppKit: Office 2016 UI controls, layout, tracking, dirty
  AppKit/include/AppKit/NSMatrix.h            |   1 +
  AppKit/include/AppKit/NSSavePanel.h         |   1 +
  AppKit/include/AppKit/NSSpeechSynthesizer.h |   5 +
+ AppKit/nib.subproj/NSNib.m                  |  25 +-
  AppKit/third_party/kiwi/row.h               | 133 ++++-
- 50 files changed, 1641 insertions(+), 832 deletions(-)
+ 51 files changed, 1677 insertions(+), 847 deletions(-)
  delete mode 100644 AppKit/NSFontCollection.m
 
 diff --git a/AppKit/CMakeLists.txt b/AppKit/CMakeLists.txt
@@ -300,7 +301,7 @@ index 67d7b4f59..60b9afc23 100644
      ACCESSIBILITY_SETTER(NSString *, setAccessibilityLabel:, NSAccessibilityDescriptionAttribute)   \
      ACCESSIBILITY_SETTER(NSString *, setAccessibilityTitle:, NSAccessibilityTitleAttribute)         \
 diff --git a/AppKit/NSApplication.m b/AppKit/NSApplication.m
-index 5c1394dcb..32211b86a 100644
+index 5c1394dcb..5d9ac1f44 100644
 --- a/AppKit/NSApplication.m
 +++ b/AppKit/NSApplication.m
 @@ -690,6 +690,7 @@ static BOOL initialEventHandled = NO;
@@ -311,7 +312,26 @@ index 5c1394dcb..32211b86a 100644
  // Documents and URLs that arrive during launch after the initial event; opened when launching is done.
  static NSMutableArray *pendingOpenFiles = nil;
  static NSMutableArray *pendingOpenURLs = nil;
-@@ -1904,11 +1905,26 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
+@@ -811,9 +812,16 @@ static NSMutableArray *pendingOpenURLs = nil;
+         return;
+
+     BOOL hasVisibleWindows = NO;
+-    for (NSWindow *window in _windows)
+-        if ([window isVisible] && !([window styleMask] & NSAppKitPrivateWindow))
++    // applicationShouldHandleReopen:hasVisibleWindows: counts miniaturized
++    // windows, but a panel alone does not suppress an untitled document.
++    for (NSWindow *window in _windows) {
++        if (([window styleMask] & NSAppKitPrivateWindow) || [window isKindOfClass: [NSPanel class]])
++            continue;
++        if ([window isVisible] || [window isMiniaturized]) {
+             hasVisibleWindows = YES;
++            break;
++        }
++    }
+
+     BOOL handle = YES;
+     if ([_delegate respondsToSelector: @selector(applicationShouldHandleReopen:
+@@ -1904,11 +1912,26 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
  
      [self _closeSplashImage];
  
@@ -343,7 +363,7 @@ index 5c1394dcb..32211b86a 100644
  
      if (!initialEventHandled) {
          if (initialEventKind != InitialEventNone) {
-@@ -2019,6 +2035,12 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
+@@ -2019,6 +2042,12 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
      NS_ENDHANDLER
  
      launchComplete = YES;
@@ -356,7 +376,7 @@ index 5c1394dcb..32211b86a 100644
      if ([pendingOpenFiles count] > 0) {
          NSArray *paths = [pendingOpenFiles autorelease];
  
-@@ -3162,7 +3184,9 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
+@@ -3162,7 +3191,9 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
                  postNotificationName: NSApplicationWillTerminateNotification
                                object: self];
  
@@ -3411,7 +3431,7 @@ index f3cc63df3..34415f9fa 100644
  
      case LeaveNotify:
 diff --git a/AppKit/X11.backend/X11Window.m b/AppKit/X11.backend/X11Window.m
-index 4dacb29ae..259869d85 100644
+index 4dacb29ae..2bd54b63c 100644
 --- a/AppKit/X11.backend/X11Window.m
 +++ b/AppKit/X11.backend/X11Window.m
 @@ -39,6 +39,8 @@
@@ -3470,7 +3490,49 @@ index 4dacb29ae..259869d85 100644
  #pragma mark - Input method
  
  // The window uses the window system's input method, which CoreGraphics runs; what it composes comes back as
-@@ -816,8 +856,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+@@ -310,7 +350,9 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
+         presentation = (DarlingWindowPresentation) [delegate _windowPresentation];
+     BOOL canBecomeKey = [delegate canBecomeKeyWindow];
+
+-    _isModal = [delegate isSheet] || [NSApp modalWindow] == delegate;
++    BOOL isSheet = [delegate isSheet];
++    BOOL appModal = !isSheet && [NSApp modalWindow] == delegate;
++    _isModal = isSheet || appModal;
+     // FIXME: There should be no need for this.
+     _isModal |= [delegate isKindOfClass: NSClassFromString(@"NSSavePanel")];
+
+@@ -340,14 +382,16 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
+         isTransient = NO;
+     }
+
+-    _skipTaskbar = !_dock && presentation != DarlingWindowPresentationApplication;
+-
+     // The window a window belongs to: the one it is attached to as a child window, else the
+     // application's main window. A window must not become its own ancestor.
+     X11Window *parent = nil;
+     if (isTransient) {
+         NSWindow *candidates[3] = {[delegate parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
+         for (int i = 0; i < 3 && parent == nil; i++) {
++            // An ordered-out window can still be main when the application starts a modal
++            // session. It cannot serve as the dialog's owner in the window manager.
++            if (appModal && ![candidates[i] isVisible])
++                continue;
+             X11Window *platform = (X11Window *) [candidates[i] platformWindow];
+             if (![platform isKindOfClass: [X11Window class]] || platform == self || platform->_window == 0)
+                 continue;
+@@ -365,6 +409,11 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
+         _transientParent = parent;
+     }
+
++    // Without an owner, the dialog itself is how the user can switch back to the application.
++    // Keep its dialog type and focus policy independent of its task list entry (EWMH 5.7).
++    _skipTaskbar = !_dock && presentation != DarlingWindowPresentationApplication &&
++                   !(appModal && parent == nil);
++
+     // Whether the window takes the input focus when the window manager maps it (ICCCM 4.1.7). A
+     // window that is not an application window, or one of an application that is not active, is
+     // not given the focus by being shown either. Making it the key window
+@@ -816,8 +865,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                  VisibilityChangeMask | FocusChangeMask | PropertyChangeMask |
                  SubstructureRedirectMask;
  
@@ -3482,7 +3544,7 @@ index 4dacb29ae..259869d85 100644
              [(X11Display *) [NSDisplay currentDisplay] cursorAwaitsPointerMotion]);
      XSelectInput(_display, _window, mask);
      // Touch screens and pinch gestures are CoreGraphics': it selects them and posts them as CGEvents.
-@@ -1060,7 +1102,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+@@ -1060,7 +1111,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
  // back, so the unmap waits for the end of the pass and is dropped if the window is ordered in by then.
  // Menus and the menu bar unmap at once.
  - (void) hideWindow {
@@ -3494,7 +3556,7 @@ index 4dacb29ae..259869d85 100644
          [self unmapNow];
          return;
      }
-@@ -1199,6 +1244,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+@@ -1199,6 +1253,10 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
      return [_cgsWindow beginToplevelMoveByWindowSystem] == kCGSErrorSuccess;
  }
  
@@ -3505,7 +3567,7 @@ index 4dacb29ae..259869d85 100644
  - (void) miniaturize {
      [_cgsWindow miniaturizeToplevel];
  }
-@@ -1276,6 +1325,32 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+@@ -1276,6 +1334,32 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
      CGLSetCurrentContext(prevContext);
  }
  
@@ -3538,7 +3600,7 @@ index 4dacb29ae..259869d85 100644
  - (void) flushBuffer {
      if (_context == nil)
          return;
-@@ -1287,14 +1362,30 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
+@@ -1287,14 +1371,30 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
      if (_layerDrawableOwner == nil) {
          O2Surface *surface = [_context surface];
          size_t width = O2SurfaceGetWidth(surface), height = O2SurfaceGetHeight(surface);
@@ -3570,7 +3632,7 @@ index 4dacb29ae..259869d85 100644
      }
      // Layer trees in child windows show the pixels drawn beneath them (see
      // -[X11SubWindow createBackdropImage]).
-@@ -1382,6 +1473,7 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
+@@ -1382,6 +1482,7 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
          // flushed and the delegate told once, for the union of the areas the window system reported.
          O2Rect rect = NSRectFromCGRect(event->rect);
          rect.origin.y = _frame.size.height - rect.origin.y - rect.size.height;
@@ -3710,6 +3772,82 @@ index 1a0ad0302..0da4508d3 100644
  
  @class NSArray, NSDictionary;
  
+diff --git a/AppKit/nib.subproj/NSNib.m b/AppKit/nib.subproj/NSNib.m
+index 50cc96d03..0b9308eaa 100644
+--- a/AppKit/nib.subproj/NSNib.m
++++ b/AppKit/nib.subproj/NSNib.m
+@@ -176,8 +176,6 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
+         return nil;
+     }
+
+-    _allObjects = [NSMutableArray new];
+-
+     return self;
+ }
+
+@@ -189,7 +187,6 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
+     _data = [data copy];
+     // The bundle is not kept, as for a nib read from a file.
+     _flags._isKeyed = NSNibDataIsKeyed(_data);
+-    _allObjects = [NSMutableArray new];
+     return self;
+ }
+
+@@ -226,7 +223,6 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
+
+ - (void) dealloc {
+     [_data release];
+-    [_allObjects release];
+     [super dealloc];
+ }
+
+@@ -258,12 +254,19 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
+ - (BOOL) instantiateNibWithExternalNameTable: (NSDictionary *) nameTable {
+     NIBDEBUG(@"instantiateNibWithExternalNameTable: %@", nameTable);
+
++    // Only awaken objects decoded by this instantiation. An awakeFromNib
++    // callback can instantiate the same nib again with another owner.
++    NSMutableArray *previousObjects = _allObjects;
++    NSDictionary *previousTable = _nameTable;
++    _allObjects = [NSMutableArray new];
+     _nameTable = [nameTable retain];
+     @try {
+         return [self _instantiateWithNameTable];
+     } @finally {
++        [_allObjects release];
+         [_nameTable release];
+-        _nameTable = nil;
++        _allObjects = previousObjects;
++        _nameTable = previousTable;
+     }
+ }
+
+@@ -407,18 +410,20 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
+                     setArray: topLevelObjects];
+         }
+
+-        // We do not need to add the objects from nameTable to allObjects as
+-        // they get put into the uid->object table already Do we send
+-        // awakeFromNib to objects in the nameTable *not* present in the nib ?
+-
++        // The Resource Programming Guide ("Nib Files") describes a best
++        // effort to awaken File's Owner last on macOS. Its outlets may
++        // refer to views that finish building their controls in awakeFromNib.
++        id owner = [_nameTable objectForKey: NSNibOwner];
+         count = [_allObjects count];
+
+         for (i = 0; i < count; i++) {
+             id object = [_allObjects objectAtIndex: i];
+
+-            if ([object respondsToSelector: @selector(awakeFromNib)])
++            if (object != owner && [object respondsToSelector: @selector(awakeFromNib)])
+                 [object awakeFromNib];
+         }
++        if ([owner respondsToSelector: @selector(awakeFromNib)])
++            [owner awakeFromNib];
+
+         for (i = 0; i < count; i++) {
+             id object = [_allObjects objectAtIndex: i];
 diff --git a/AppKit/third_party/kiwi/row.h b/AppKit/third_party/kiwi/row.h
 index f0598f673..497c27187 100644
 --- a/AppKit/third_party/kiwi/row.h

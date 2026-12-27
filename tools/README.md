@@ -7,13 +7,168 @@
 | 工具 | 用途 | 常用命令 |
 |---|---|---|
 | `macho_scan.py` | 纯标准库 Mach-O 静态依赖、导入/导出符号与闭包分析（schema v2） | `python3 tools/macho_scan.py "<App>.app" --arch x86_64 --darling-root opt/darling-m2/libexec/darling --json out.json --tsv out.tsv --tsv-libraries libs.tsv` |
-| `prune_runtime.py` | 审计并基于 Btrfs reflink 生成精简运行层 `opt/darling-slim` | `python3 tools/prune_runtime.py --source opt/darling-m2 --output opt/darling-slim --runtime-log logs/m6/word-webview-crash.log --scan-tsv logs/m5/full/20-scan-word-libs.tsv --manifest logs/slim-manifest.json`（加 `--apply` 实际执行） |
+| `prune_runtime.py` | 审计并基于 Btrfs reflink 生成精简运行层 `opt/darling-slim` | [使用三应用扫描结果生成精简运行时](#生成精简运行时) |
 | `run_office_desktop.sh` | 在宿主 KDE Plasma（X11/XWayland）桌面启动 Word/Excel/PowerPoint，透传 DISPLAY/locale/XIM | `tools/run_office_desktop.sh word [--slim] [--prefix dprefix-m7] [--dry-run] [-- <doc>]` |
+| `open_running.m` | 来宾程序，向运行中的应用发送文档请求 | [通过启动器使用和单独构建](#powerpoint-已运行时打开本地文档) |
 | `m3_symbolize.py` | 离线符号化 `libm3crash.dylib` 产出的 guest 崩溃报告（DWARF + Office 基址偏移） | `python3 tools/m3_symbolize.py logs/crash.log` |
 | `m2_diff.py` | 对比 M1 基线与当前 `macho_scan` 报告，刷新 `reports/m2/M2-SYMBOL-DIFF.tsv` | `python3 tools/m2_diff.py --m1-dir logs/m1 --m2-dir logs/m5/full --tsv reports/m2/M2-SYMBOL-DIFF.tsv` |
 | `m2_jsc_verify.py` | 校验已安装 `JavaScriptCore.framework` 导出符号完整性 | `python3 tools/m2_jsc_verify.py --root opt/darling-m2/libexec/darling --json logs/jsc-verify.json` |
 | `apply_patches.sh` | 校验或按序应用 `patches/` 中全部补丁至 Darling 源码树 | `tools/apply_patches.sh upstream/darling [--check]` |
 | `x11_list_windows.py` | 轻量枚举 X11 顶层窗口及单进程轮询等待（无 `xwininfo`/`xdotool` 依赖） | `python3 tools/x11_list_windows.py :98 [--wait-mapped 20 --regex ... --pid ...] [--wait-clear 1.5]` |
+
+## 生成精简运行时
+
+在仓库根目录运行。下例使用本机的运行时镜像记录和三应用的扫描结果。先确认这些输入文件存在，缺失的输入会被跳过。扫描结果若已压缩，可传对应的 `.tsv.zst` 文件。
+
+```bash
+python3 tools/prune_runtime.py --source opt/darling-m2 --output opt/darling-slim \
+  --runtime-log logs/m6/word-webview-crash.log \
+  --scan-tsv logs/m5/full/20-scan-word-libs.tsv \
+  --scan-tsv logs/m5/full/21-scan-excel-libs.tsv \
+  --scan-tsv logs/m5/full/22-scan-powerpoint-libs.tsv \
+  --manifest logs/slim-manifest.json
+```
+
+默认只审计并写清单。加 `--apply` 会删除并重建输出目录。更新已有安装前，先关闭使用它的 Darling 容器，或指定全新的 `--output` 目录做对照。
+
+裁剪时要保留 `com.apple.diskarbitrationd.plist` 及其指定的 `/usr/libexec/diskarbitrationd`。缺少该服务时，DiskArbitration 无法通过 `DADiskCreateFromVolumePath` 查询根卷，在旧 slim 上可复现 PowerPoint 首窗前退出 139。WebKit 的独立辅助程序 `/usr/libexec/darling-webview-gtk` 也需要保留。只看应用加载的动态库会漏掉这些进程。
+
+Darling 在来宾中用 `/dev` 和 `/usr/share/zoneinfo` 两条符号链接访问宿主的设备和时区数据。两条链接分别指向 `/Volumes/SystemRoot/dev` 和 `/Volumes/SystemRoot/usr/share/zoneinfo`，在宿主上可用 `readlink` 核对目标。旧版 slim 漏掉这两条链接时，来宾无法向 `/dev/null` 重定向，指定 `TZ=America/New_York` 时也可能显示 UTC。
+
+`tests/test_prune_runtime.sh` 用小型样例验证裁剪规则。`tests/run_tests.sh --full` 还会在已安装的 slim 内查询根卷、读写 `/dev/null`、核对纽约冬夏两季的 UTC 偏移量、运行 Word 冒烟并检查无文档启动的 PowerPoint 窗口。
+
+## 找回已关闭最后一个窗口的应用
+
+PowerPoint 在没有文档时取消位置页或文件选择器，会关闭引导窗，进程仍在运行。若顶部菜单栏还在，可以点 `File → Open…` 回到位置页。菜单栏消失时，按原来的前缀和运行时选用下面一条命令。默认前缀为 `dprefix-m7`。
+
+```bash
+tools/run_office_desktop.sh ppt --reopen </dev/null
+# 初次启动时指定了 --prefix 的情况
+tools/run_office_desktop.sh ppt --prefix "$prefix" --reopen </dev/null
+```
+
+启动器调用来宾 `/usr/bin/open` 打开应用包。Launch Services 会向已运行的实例发送重开事件，由应用决定显示什么。找不到实例时会尝试启动应用。命令返回的是请求状态，窗口可能稍后才出现。若 KWin 保持其他窗口的焦点，可从任务栏切回 PowerPoint。
+
+在 m2 的 KWin/XWayland 测试中，两种取消之后都能重新进入原位置页，再点 `On my Mac` 打开本地文件。更新后的 slim 已验证无实例时执行 `tools/run_office_desktop.sh ppt --slim --reopen </dev/null` 可显示引导窗。Word 和 Excel 也可用该参数，具体窗口行为取决于应用。
+
+`--reopen` 可与 `--dry-run` 合用。它只接受应用请求，不能同时指定文档、`--kill` 或 `--capture-crash`。已运行进程沿用启动时的语言和输入法设置。
+
+### PowerPoint 已运行时打开本地文档
+
+取消文件选择器后，可以直接把一个文档发给原进程。沿用首次启动的运行时和前缀。已有宿主文件可以用相对或绝对路径，来宾文件请传来宾内的绝对路径。
+
+```bash
+tools/run_office_desktop.sh ppt --open-running -- './演示 #1.pptx' </dev/null
+# 首次启动使用了 slim 和自定义前缀时
+tools/run_office_desktop.sh ppt --slim --prefix "$prefix" --open-running -- /path/to/slides.pptx </dev/null
+```
+
+`--open-running` 只向前缀内唯一匹配应用包的运行实例发送请求。零个或多个匹配、文件不存在或不可读时会报错。它与 `--reopen`、`--kill`、`--capture-crash` 互斥。成功时打印来宾 PID，表示请求已发送。编辑器可能稍后才出现，KWin 保持其他应用焦点时可从任务栏切回。
+
+发送程序由 `tests/run_tests.sh --fast` 构建。若缺少 `tests/build/open_running`，也可在仓库根目录单独构建。两套运行时共用这份通过 m2 链接的来宾程序。
+
+```bash
+mkdir -p tests/build
+DARLING_SRC="$PWD/upstream/darling" DARLING_BUILD="$PWD/build-m2" \
+DARLING_ROOT="$PWD/opt/darling-m2/libexec/darling" \
+PATH="$PWD/opt/darling-m2/bin:$PWD/upstream/third-party/bin:$PATH" \
+    upstream/darling-skills/darling-guest-testing/scripts/guest-cc.sh \
+    -o "$PWD/tests/build/open_running" tools/open_running.m \
+    -framework AppKit -framework Foundation -framework CoreServices -Wl,-sdk_version,10.15
+```
+
+在本机 Darling 上，来宾 `open -a` 发送的 `typeFileURL` 在 PowerPoint 的事件处理期间经 `stringValue` 读取时返回空值。[发送程序](open_running.m) 将同一个文件 URL 作为 UTF-8 文本放入打开文档事件。在隔离 KWin/XWayland 的 m2 和 slim 下，取消文件选择器后均在原进程显示了样例幻灯片。这是启动器提供的兼容选项，来宾 `open -a` 的行为未变。
+
+要手动选择文件，可用 `--reopen` 回到位置页，再点 `On my Mac`。要启动新进程，可用 `tools/run_office_desktop.sh ppt -- /path/to/slides.pptx`。
+
+Word 也支持 `--open-running`。在 m2 和 slim 的 Xvfb 测试中，Word 均从模板库在原进程打开了样例正文。
+
+### Excel 已运行时打开工作簿
+
+如果 Excel 启动时询问是否打开上次保存的版本，请先按需要处理恢复提示。可选项是 `Open` 和 `Cancel`。测试只在临时前缀中选择了 `Cancel`，随后出现 Excel 模板库。启动器不会自动选择恢复选项。
+
+**请等恢复提示关闭后再发送工作簿。** 在 m2 和 slim 上，提示仍显示时执行 `--open-running` 都返回了成功。5 秒后点击 `Cancel`，再等 25 秒，Excel 仍停在模板库。如果已提前发送，请先确认工作簿没有打开。在模板库中重新发送一次，两套运行时都在原进程打开了样例。
+
+在隔离副本里，Excel 在启动时用自己的处理器替换了 AppKit 默认的 `odoc` 处理器。恢复提示出现在 `NSApplicationDidFinishLaunchingNotification` 分发期间。两种发送时机下，事件里的 UTF-8 URL 字节都与样例一致，Excel 的处理器都在主线程收到事件。恢复提示仍显示时，处理器返回前未观察到 `AEGetParamDesc`、`AEGetParamPtr` 或列表项读取。模板库可操作后，处理器通过 `AEGetParamDesc` 和 `AEGetNthDesc` 读取文档，`stringValue` 返回样例 URL，随后文档控制器收到打开请求。两次 Apple Event 分发都返回 0。提前返回的原因尚未确定。
+
+确认 Excel 已经可以操作后，用[同一个发送程序](#powerpoint-已运行时打开本地文档)发送工作簿。沿用首次启动的运行时和前缀，在另一个终端按实际路径选用一条命令。
+
+```bash
+# m2，默认前缀，宿主文件
+tools/run_office_desktop.sh excel --open-running -- './表格 #1.xlsx' </dev/null
+# slim，自定义前缀，来宾文件
+tools/run_office_desktop.sh excel --slim --prefix "$prefix" --open-running -- /Users/mf/GridTest.xlsx </dev/null
+```
+
+在 Xvfb 下，m2 和 slim 均从模板库在原进程打开了宿主和来宾文件。复测时可复制 `samples/m5/sample.xlsx` 并改名，核对工作簿标题、A1 的 `Hello M4`、B1 的 `42` 和 A2 的 `DarlingOffice`。标题可能先于内容出现。`tests/run_tests.sh --fast` 的 Excel 冒烟只检查启动窗口，出现恢复提示也能通过。
+
+在 m2 和 slim 的隔离对照中，从命令行传入样例和从模板库发送样例，都观察到 AppKit 基类的完成回调收到 `NSCocoaErrorDomain/3072`（`NSUserCancelledError`）。回调前控制器已经登记了同一 URL 的文档，两种方式都显示了内容正确的工作簿。`--fast` 另用独立的 `NSDocument` 程序检查正常打开、复用已有文档、传递读取器的取消错误和报告文件不存在。[独立测试源码](../tests/guest/document_controller_completion_test.m)
+
+### 模态面板期间的文档请求
+
+`--fast` 用[独立 AppKit 程序](../tests/guest/application_open_documents_test.m)测试 `open_running`。它在自己的模态面板可见时发送 `文档 #1.txt`，等发送进程退出后结束面板。只有面板已关闭、原进程已读到第一份文件的预期内容，才发送 `文档 #2.txt`。两次都检查发送状态、主线程回调、文件路径和内容。
+
+| 面板出现的时点 | 本机 m2 和 slim 上第一次 `application:openFile:` 的时点 | 快速回归日志 |
+| --- | --- | --- |
+| 在 `applicationDidFinishLaunching:` 内 | 面板关闭、启动回调返回后 | `logs/m5/fast/run-application_modal_launch.txt` |
+| 启动回调返回后 | 面板仍可见时 | `logs/m5/fast/run-application_modal_running.txt` |
+
+两组的第二份文件均在面板关闭后读到。日志中可按 `send-1`、`panel-returned` 和 `callback-1` 的顺序核对时点。测试允许第一份文件延后送达。上表两组使用 AppKit 默认的文档事件处理器。
+
+第三组 `--modal-handler` 在 `applicationWillFinishLaunching:` 中通过 `NSAppleEventManager` 注册自己的 `odoc` 处理器，随后在 `applicationDidFinishLaunching:` 内运行面板。处理器检查事件和 URL 文本，从 URL 读取两份文件。若 `application:openFile:` 也收到请求，测试失败。m2 和 slim 上，`handler-1` 均发生在面板可见时，`handler-2` 均发生在面板关闭后。可查看 `logs/m5/fast/run-application_modal_handler.txt`。用例记录时序，未将首次回调相对关窗的时点作为通过条件。
+
+### 对照 Apple Event 文件转换
+
+[独立用例](../tests/guest/ae_file_coercion_test.m)在临时目录创建 `文档 #2.txt`，用同一文件生成文件 URL（`furl`）、书签（`bmrk`）和 URL 的 UTF-8 文本（`utf8`）。程序分别记录 `stringValue`、`coerceToDescriptorType:` 和 `AECoerceDesc` 的结果。它直接解码后两者返回的字节，避免再次调用 `stringValue`。程序不发送事件，结束时清理样例。
+
+Darling 的 `--fast` 会运行带 `--appkit` 的版本，记录在 `logs/m5/fast/run-ae_file_coercion.txt`。在 macOS 图形会话中，从仓库根目录执行以下命令。只需这份源码和 Xcode 命令行工具。
+
+```bash
+(
+    set -e
+    mkdir -p tests/build logs
+    xcrun --sdk macosx clang -fobjc-arc tests/guest/ae_file_coercion_test.m \
+        -framework AppKit -framework Foundation -framework CoreServices \
+        -o tests/build/ae_file_coercion_macos
+    sw_vers > logs/ae-macos.txt
+    result=0
+    tests/build/ae_file_coercion_macos >> logs/ae-macos.txt || result=1
+    tests/build/ae_file_coercion_macos --appkit >> logs/ae-macos.txt || result=1
+    exit "$result"
+)
+```
+
+两次运行分别省略和调用 `[NSApplication sharedApplication]`。比较 `logs/ae-macos.txt` 与来宾日志时，按相同模式查看 `furl -> utxt` 和 `bmrk -> utxt`。其中 `utxt` 表示 Unicode 文本，`URL` 和 `PATH` 分别表示与本次的完整 URL、POSIX 路径相同，`nil` 表示没有返回值。对照行 `utf8 -> utxt` 与 `bmrk -> furl` 应返回原 URL。
+
+**文件 URL 和书签转 Unicode 的结果只作记录。** m2 和 slim 下，Foundation 对这两种输入均返回 `nil`，`AECoerceDesc` 均返回 `-1700`。尚无原生 macOS 对照。测试检查输入是否完整、成功转换的结果能否解码、两项对照是否返回原 URL，以及临时文件是否清理成功。
+
+## 采集桌面启动崩溃
+
+偶发退出时，可给 `run_office_desktop.sh` 加 `--capture-crash`。它只给这次启动的应用加载 M3 采集器，启动前在标准错误输出 `M3_CRASH_LOG=<宿主路径>`，每次在 `logs/` 新建一个权限为 `0600` 的文件。默认启动不加载采集器。`--dry-run` 只显示路径模板，`--kill` 不能与采集选项合用。
+
+已有 `tests/build/libm3crash.dylib` 时可跳过编译。若缺失，在项目根目录单独构建即可，无需启动测试套件。
+
+```bash
+mkdir -p tests/build
+DARLING_SRC="$PWD/upstream/darling" DARLING_BUILD="$PWD/build-m2" \
+DARLING_ROOT="$PWD/opt/darling-m2/libexec/darling" \
+PATH="$PWD/opt/darling-m2/bin:$PWD/upstream/third-party/bin:$PATH" \
+    upstream/darling-skills/darling-guest-testing/scripts/guest-cc.sh \
+    -o "$PWD/tests/build/libm3crash.dylib" tests/m3/crash_harness.mm \
+    -g -dynamiclib -fobjc-arc -framework Foundation -D_XOPEN_SOURCE=600 \
+    -lc++ -lc++abi -Wl,-sdk_version,10.15
+```
+
+用已准备好的测试前缀副本启动。应用退出后，将 `report` 设为本次打印的路径，并在清理副本前符号化。
+
+```bash
+prefix=/absolute/path/to/test-prefix
+tools/run_office_desktop.sh ppt --prefix "$prefix" --capture-crash </dev/null
+report=/absolute/path/to/printed.log
+python3 tools/m3_symbolize.py "$report" --prefix "$prefix"
+```
+
+只有 `M3_CRASH_HARNESS_LOADED` 表示采集器已加载，尚无崩溃记录。空日志可能意味着程序在采集器初始化前就已退出。检查 `CRASH_SIGNAL`、`UNCAUGHT_OBJECTIVE_C_EXCEPTION` 或 `CXX_TERMINATE` 段来确认是否捕获异常。采集器可能改变启动时序，请保留普通启动对照。原始报告含路径和地址，分享前请脱敏。
 
 ---
 

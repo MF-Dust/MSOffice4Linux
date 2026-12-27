@@ -126,6 +126,27 @@ compile_if_needed() {
     return $rc
 }
 
+# Give /usr/bin/open a real application bundle to find in Launch Services.
+build_document_receiver() {
+    local contents="$BIN/Document Receiver.app/Contents"
+    compile_if_needed application_open_documents_test "$ROOT/tests/guest/application_open_documents_test.m" \
+        -framework AppKit -framework Foundation -framework CoreServices -Wl,-sdk_version,10.15 || return 1
+    mkdir -p "$contents/MacOS" || return 1
+    cp "$BIN/application_open_documents_test" "$contents/MacOS/DocumentReceiver" || return 1
+    printf 'first document\n' > "$BIN/文档 #1.txt" || return 1
+    printf 'second document\n' > "$BIN/文档 #2.txt" || return 1
+    cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>org.msoffice4linux.tests.document-receiver</string>
+<key>CFBundleName</key><string>Document Receiver</string>
+<key>CFBundleExecutable</key><string>DocumentReceiver</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+</dict></plist>
+PLIST
+}
+
 run_warm_tests() {
     echo "== Compile M0-M10+ guest tests (incremental, parallel) =="
     local t_comp=$EPOCHREALTIME
@@ -134,6 +155,13 @@ run_warm_tests() {
     compile_if_needed foundation "$ROOT/tests/guest/foundation_test.m" -framework Foundation -fobjc-arc -fblocks -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed objc_runtime_test "$ROOT/tests/guest/objc_runtime_test.m" -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed appkit_window_test "$ROOT/tests/guest/appkit_window_test.m" -framework AppKit -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed nib_owner_awake_test "$ROOT/tests/guest/nib_owner_awake_test.m" -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed application_reopen_test "$ROOT/tests/guest/application_reopen_test.m" -framework AppKit -framework Foundation -framework CoreServices -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed ae_file_coercion_test "$ROOT/tests/guest/ae_file_coercion_test.m" -fobjc-arc -framework AppKit -framework Foundation -framework CoreServices -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed document_controller_completion_test "$ROOT/tests/guest/document_controller_completion_test.m" -fobjc-arc -fblocks -framework AppKit -framework Foundation -Wl,-sdk_version,10.15 & pids+=($!)
+    build_document_receiver & pids+=($!)
+    compile_if_needed open_running "$ROOT/tools/open_running.m" -framework AppKit -framework Foundation -framework CoreServices -Wl,-sdk_version,10.15 & pids+=($!)
+    compile_if_needed modal_taskbar_test "$ROOT/tests/guest/modal_taskbar_test.m" -framework AppKit -framework Foundation -idirafter /usr/include -L"$DARLING_ROOT/usr/lib/native" -lX11 -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed framework_smoke "$ROOT/tests/guest/framework_smoke.m" -framework Foundation -framework AppKit -framework CoreFoundation -framework CoreGraphics -framework CoreText -framework QuartzCore -framework Security -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed jsc_test "$ROOT/tests/guest/jsc_test.c" -framework JavaScriptCore -Wl,-sdk_version,10.15 & pids+=($!)
     compile_if_needed coretext_font_names_test "$ROOT/tests/guest/coretext_font_names_test.m" -framework CoreText -framework CoreFoundation -framework Foundation -fobjc-arc -Wl,-sdk_version,10.15 & pids+=($!)
@@ -226,6 +254,17 @@ run_one m0_foundation "$GBIN/foundation"
 run_one m0_objc "$GBIN/objc_runtime_test"
 run_one m0_smoke "$GBIN/framework_smoke"
 run_one m0_appkit env M0_HOLD=1 "$GBIN/appkit_window_test"
+run_one nib_owner_awake "$GBIN/nib_owner_awake_test"
+run_one application_reopen "$GBIN/application_reopen_test"
+run_one ae_file_coercion "$GBIN/ae_file_coercion_test" --appkit
+run_one document_controller_completion "$GBIN/document_controller_completion_test"
+receiver="$GBIN/Document Receiver.app/Contents"
+run_one application_open_documents "$receiver/MacOS/DocumentReceiver" "$receiver/Info.plist"
+run_one application_open_running env TEST_OPEN_RUNNING_HELPER="$GBIN/open_running" "$receiver/MacOS/DocumentReceiver" "$receiver/Info.plist"
+run_one application_modal_launch env TEST_OPEN_RUNNING_HELPER="$GBIN/open_running" "$receiver/MacOS/DocumentReceiver" --modal-launch
+run_one application_modal_handler env TEST_OPEN_RUNNING_HELPER="$GBIN/open_running" "$receiver/MacOS/DocumentReceiver" --modal-handler
+run_one application_modal_running env TEST_OPEN_RUNNING_HELPER="$GBIN/open_running" "$receiver/MacOS/DocumentReceiver" --modal-running
+run_one modal_taskbar "$GBIN/modal_taskbar_test"
 run_one m2_jsc "$GBIN/jsc_test"
 run_one m2_coretext "$GBIN/coretext_font_names_test"
 run_one m2_coreimage "$GBIN/coreimage_constants_test"
@@ -385,42 +424,88 @@ run_full_extras() {
     python3 "$ROOT/tools/m2_diff.py" --m1-dir "$ROOT/logs/m1" --m2-dir "$LOGS" --tsv "$ROOT/reports/m2/M2-SYMBOL-DIFF.tsv" > "$LOGS/m1-m2-diff.txt" 2>&1
     note m1_m2_diff "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "$ROOT/reports/m2/M2-SYMBOL-DIFF.tsv"
 
-    # opt/darling-slim smoke test
-    timeout -s KILL 15 darling shutdown >/dev/null 2>&1 || true
-    if [ -d "$SLIM_ROOT/libexec/darling" ]; then
-        [ -d "$SLIM_PREFIX" ] || { cp -a --reflink=always "$PREFIX" "$SLIM_PREFIX" && rm -f "$SLIM_PREFIX/.darlingserver.sock"; }
-        (
-            export DARLING_ROOT=$SLIM_ROOT/libexec/darling
-            export PATH=$SLIM_ROOT/bin:$PATH
-            export DPREFIX=$SLIM_PREFIX
-            timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test && /Volumes/SystemRoot$BIN/xim_text_input_test && /Volumes/SystemRoot$BIN/webkit_smoke_test && /Volumes/SystemRoot$BIN/madvise_dontneed_test && /Volumes/SystemRoot$BIN/wv_cache_heap_test && /Volumes/SystemRoot$BIN/nsaccessibility_orientation_test && /Volumes/SystemRoot$BIN/coretext_font_fallback_test && /Volumes/SystemRoot$BIN/appkit_launch_doc_open_test && /Volumes/SystemRoot$BIN/nsstackview_hugging_test && /Volumes/SystemRoot$BIN/nsfilemanager_replace_exdev_test && /Volumes/SystemRoot$BIN/coregraphics_m9_5_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
-            local st_rc=$?
-            local slog="$LOGS/slim-word-crash.log"
-            local swlog="$LOGS/slim-word-windows.txt"
-            rm -f "$slog" "$swlog" "$LOGS/slim-word.png"
-            (darling shell env DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
-                DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
-                M3_CRASH_OUT=/Volumes/SystemRoot$slog \
-                "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word" \
-                "/Volumes/SystemRoot$SAMPLES/sample.docx" </dev/null > "$LOGS/slim-word-run.txt" 2>&1) &
-            local spid=$!
-            wait_for_window "$spid" 20 "$swlog" "sample |Word 2016 for Mac"
-            local swrc=$?
-            local swin=0; [ $swrc -eq 0 ] && swin=1
-            [ $swin -eq 1 ] && { sleep 0.6; ffmpeg -hide_banner -loglevel error -f x11grab -video_size 1280x800 -i :98 -frames:v 1 -y "$LOGS/slim-word.png" >/dev/null 2>&1 || true; }
-            stop_guest_app "Microsoft Word" "$spid" "$SAMPLES/sample.docx"
-            local scrash=0
-            [ -s "$slog" ] && grep -qE '^=== (CRASH_SIGNAL|UNCAUGHT_OBJECTIVE_C_EXCEPTION|CXX_TERMINATE) ===' "$slog" && scrash=1
-            timeout -s KILL 15 darling shutdown >/dev/null 2>&1 || true
-            echo "$st_rc $swin $scrash" > "$LOGS/slim-status.txt"
-        )
-        read -r s_trc s_win s_crash < "$LOGS/slim-status.txt"
-        note slim_runtime_smoke \
-            "$([ "${s_trc:-1}" -eq 0 ] && [ "${s_win:-0}" -eq 1 ] && [ "${s_crash:-1}" -eq 0 ] && echo PASS || echo FAIL)" \
-            "tests_rc=$s_trc word_win=$s_win word_crash=$s_crash"
-    else
+    bash "$ROOT/tests/test_prune_runtime.sh" > "$LOGS/prune-runtime.txt" 2>&1
+    note prune_runtime "$([ $? -eq 0 ] && echo PASS || echo FAIL)" "$LOGS/prune-runtime.txt"
+
+    # Link with m2 before switching to slim, which omits development symlinks.
+    compile_if_needed da-disks "$DARLING_SRC/tests/da-disks.c" -framework DiskArbitration -framework CoreFoundation -Wl,-sdk_version,10.15
+    timeout -s KILL 15 darling shutdown </dev/null >/dev/null 2>&1 || true
+    if [ ! -d "$SLIM_ROOT/libexec/darling" ]; then
         note slim_runtime_smoke FAIL "missing $SLIM_ROOT"
+        return
     fi
+    if [ ! -d "$SLIM_PREFIX" ]; then
+        cp -a --reflink=always "$PREFIX" "$SLIM_PREFIX" && rm -f "$SLIM_PREFIX/.init.pid" "$SLIM_PREFIX/.darlingserver.sock" || {
+            note slim_runtime_smoke FAIL "could not prepare $SLIM_PREFIX"
+            return
+        }
+    fi
+    run_slim_smoke
+}
+
+run_slim_smoke() {
+    # Keep the environment local and report each failure in the parent shell.
+    local PREFIX=$SLIM_PREFIX
+    local -x DARLING_ROOT=$SLIM_ROOT/libexec/darling PATH=$SLIM_ROOT/bin:$PATH DPREFIX=$SLIM_PREFIX
+    local disk_log="$LOGS/slim-root-disk.txt"
+    if timeout -s KILL 25 darling shell "/Volumes/SystemRoot$BIN/da-disks" --name / </dev/null > "$disk_log" 2>&1 \
+        && grep -Eq '^disk[0-9]+(s[0-9]+)*$' "$disk_log"; then
+        note slim_root_disk PASS "$disk_log"
+    else
+        note slim_root_disk FAIL "$disk_log"
+    fi
+
+    local null_log="$LOGS/slim-dev-null.txt"
+    if timeout -s KILL 25 darling shell /bin/sh -exc '
+        test -c /dev/null
+        printf test >/dev/null
+        /bin/cat </dev/null >/dev/null
+    ' </dev/null > "$null_log" 2>&1; then
+        note slim_dev_null PASS "$null_log"
+    else
+        note slim_dev_null FAIL "$null_log"
+    fi
+
+    # Use fixed winter and summer instants to catch silent fallback to UTC.
+    local zone_log="$LOGS/slim-zoneinfo.txt"
+    if timeout -s KILL 25 darling shell /bin/sh -exc '
+        export TZ=America/New_York
+        test -s "/usr/share/zoneinfo/$TZ"
+        test -s "/var/db/timezone/zoneinfo/$TZ"
+        test "$(/bin/date -r 1704067200 +%z)" = -0500
+        test "$(/bin/date -r 1719792000 +%z)" = -0400
+    ' </dev/null > "$zone_log" 2>&1; then
+        note slim_zoneinfo PASS "$zone_log"
+    else
+        note slim_zoneinfo FAIL "$zone_log"
+    fi
+
+    timeout -s KILL 25 darling shell /bin/sh -c "/Volumes/SystemRoot$BIN/constant_color_uaf_test && /Volumes/SystemRoot$BIN/gstate_copy_test && /Volumes/SystemRoot$BIN/cfcalendar_mt_test && /Volumes/SystemRoot$BIN/fontconfig_mt_test && /Volumes/SystemRoot$BIN/xim_text_input_test && /Volumes/SystemRoot$BIN/webkit_smoke_test && /Volumes/SystemRoot$BIN/madvise_dontneed_test && /Volumes/SystemRoot$BIN/wv_cache_heap_test && /Volumes/SystemRoot$BIN/nsaccessibility_orientation_test && /Volumes/SystemRoot$BIN/coretext_font_fallback_test && /Volumes/SystemRoot$BIN/appkit_launch_doc_open_test && /Volumes/SystemRoot$BIN/nsstackview_hugging_test && /Volumes/SystemRoot$BIN/nsfilemanager_replace_exdev_test && /Volumes/SystemRoot$BIN/coregraphics_m9_5_test" </dev/null > "$LOGS/slim-tests.txt" 2>&1
+    local st_rc=$?
+    local slog="$LOGS/slim-word-crash.log"
+    local swlog="$LOGS/slim-word-windows.txt"
+    rm -f "$slog" "$swlog" "$LOGS/slim-word.png"
+    (darling shell env DISPLAY=:98 DARLING_APPKIT_BACKEND=x11 \
+        DYLD_INSERT_LIBRARIES=/Volumes/SystemRoot$BIN/libm3crash.dylib \
+        M3_CRASH_OUT=/Volumes/SystemRoot$slog \
+        "/Applications/Microsoft Word.app/Contents/MacOS/Microsoft Word" \
+        "/Volumes/SystemRoot$SAMPLES/sample.docx" </dev/null > "$LOGS/slim-word-run.txt" 2>&1) &
+    local spid=$!
+    wait_for_window "$spid" 20 "$swlog" "sample |Word 2016 for Mac"
+    local swrc=$?
+    local swin=0; [ $swrc -eq 0 ] && swin=1
+    [ $swin -eq 1 ] && { sleep 0.6; ffmpeg -hide_banner -loglevel error -f x11grab -video_size 1280x800 -i :98 -frames:v 1 -y "$LOGS/slim-word.png" >/dev/null 2>&1 || true; }
+    stop_guest_app "Microsoft Word" "$spid" "$SAMPLES/sample.docx"
+    local scrash=0
+    [ -s "$slog" ] && grep -qE '^=== (CRASH_SIGNAL|UNCAUGHT_OBJECTIVE_C_EXCEPTION|CXX_TERMINATE) ===' "$slog" && scrash=1
+    echo "$st_rc $swin $scrash" > "$LOGS/slim-status.txt"
+    note slim_runtime_smoke \
+        "$([ "$st_rc" -eq 0 ] && [ "$swin" -eq 1 ] && [ "$scrash" -eq 0 ] && echo PASS || echo FAIL)" \
+        "tests_rc=$st_rc word_win=$swin word_crash=$scrash"
+
+    # No document. Require a named PowerPoint window, not the menu bar.
+    run_app_smoke slim_powerpoint "Microsoft PowerPoint" "" "title='(Microsoft PowerPoint|PowerPoint 2016 for Mac)'" 20
+    timeout -s KILL 15 darling shutdown </dev/null >/dev/null 2>&1 || true
 }
 
 run_soak() {

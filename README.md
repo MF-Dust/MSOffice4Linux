@@ -91,20 +91,39 @@ tools/run_office_desktop.sh word
 tools/run_office_desktop.sh excel --slim -- /path/to/file.xlsx
 tools/run_office_desktop.sh powerpoint
 
+# 取消打开文件后，找回同一前缀内仍在运行的 PowerPoint
+tools/run_office_desktop.sh ppt --reopen
+
+# 直接把文档发给原进程（需先构建 open_running）
+tools/run_office_desktop.sh ppt --open-running -- '/path/to/演示 #1.pptx'
+
+# Excel 已用 slim 启动，处理完文件恢复提示后再发送工作簿
+tools/run_office_desktop.sh excel --slim --open-running -- '/path/to/表格 #1.xlsx' </dev/null
+
 # 结束当前前缀中的指定应用
 tools/run_office_desktop.sh powerpoint --kill
 ```
+
+[`--reopen`](tools/README.md#找回已关闭最后一个窗口的应用) 通过来宾 Launch Services 请求重开。若应用已退出，会尝试启动它。KWin 可能只高亮任务栏条目，点击该条目即可切回。PowerPoint 的两条取消路径均在默认 m2 运行时验证。
+
+[`--open-running`](tools/README.md#powerpoint-已运行时打开本地文档) 向同一前缀内唯一匹配的进程发送一个文件。没有匹配进程或有多个时会报错。m2 和 slim 均已在 KWin/XWayland 验证取消文件选择器后直接在原进程显示幻灯片。省略该选项并传入文件时，启动器仍会启动新进程。
+
+如果 Excel 询问是否打开上次保存的版本，请先按需要处理[文件恢复提示](tools/README.md#excel-已运行时打开工作簿)。命令返回成功只表示请求已发送，请在 Excel 中核对工作簿标题和单元格内容。
+
+旧版 slim 缺少 `diskarbitrationd`，PowerPoint 可能在显示首窗前退出 139。[更新精简运行时](tools/README.md#生成精简运行时) 后，普通启动和无实例时的 `ppt --slim --reopen` 均已在 KWin/XWayland 显示引导窗。
 
 ## 测试运行
 
 统一主入口为 [tests/run_tests.sh](tests/run_tests.sh)（脚本自动推导仓库根目录，无硬编码路径）：
 
 ```bash
-tests/run_tests.sh --fast            # 日常回归：编译 + 单热容器运行全部 guest 测试 + 三应用快速冒烟（65/65，~43s）
-tests/run_tests.sh --full            # 全量回归：追加 Mach-O 静态扫描、M1/M2 差异与 opt/darling-slim 冒烟
+tests/run_tests.sh --fast            # 日常回归含 nib 加载、控件动作、应用重开、Apple Event 文件转换、跨进程打开文档（含模态面板和自定义事件处理器）、文档控制器回调、X11 模态窗口和三应用快速冒烟，共 75 项
+tests/run_tests.sh --full            # 追加 Mach-O 扫描、M1/M2 差异、裁剪测试，检查 slim 根卷、/dev/null、时区及 Word 与 PowerPoint 启动
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
 tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制至 tests/build/
 ```
+
+排查来宾 `open -a` 时，可用[同一份对照程序](tools/README.md#对照-apple-event-文件转换)在 Darling 和 macOS 上检查文件 URL 与书签转文本的结果。该测试不需要安装 Office。
 
 ## 目录结构
 

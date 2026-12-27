@@ -45,6 +45,8 @@ ESSENTIAL_LAUNCH_DAEMONS = {
     "com.apple.cfprefsd.daemon.plist",
     "com.apple.configd.plist",
     "com.apple.coreservices.launchservicesd.plist",
+    # DiskArbitration resolves volume paths over XPC, outside the client's dylib closure.
+    "com.apple.diskarbitrationd.plist",
     "com.apple.distnoted.xpc.agent.plist",
     "com.apple.notifyd.plist",
     "com.apple.opendirectoryd.plist",
@@ -108,6 +110,8 @@ ESSENTIAL_BIN = {
     "usr/bin/uname",
     "usr/bin/whoami",
     "usr/bin/xattr",
+    # WebKit launches this helper as a separate process.
+    "usr/libexec/darling-webview-gtk",
 }
 
 # Known dlopen'd libraries / backends that won't appear in static Mach-O load commands.
@@ -416,7 +420,9 @@ def main():
         if rel.startswith(("usr/lib/native/", "lib/", "usr/lib/darling/", "usr/lib/system/",
                            "usr/libexec/darling/", "usr/libexec/darling-hostcerts/")):
             return "container_boot"
-        if rel in ("usr/libexec/path_helper", "usr/libexec/PlistBuddy"):
+        # /dev and /usr/share/zoneinfo are links into /Volumes/SystemRoot.
+        # Their targets only resolve in the guest, so keep the links themselves.
+        if rel in ("dev", "usr/libexec/path_helper", "usr/libexec/PlistBuddy"):
             return "container_boot"
         if rel.startswith(("private/etc/", "private/var/")):
             return "container_boot"
@@ -427,7 +433,7 @@ def main():
             return "container_boot"
 
         # 6. Essential system resources (ICU, fonts, Security, OpenSSL, locale, utf8, ColorSync, zoneinfo)
-        if rel.startswith((
+        if rel == "usr/share/zoneinfo" or rel.startswith((
             "usr/share/icu/",
             "System/Library/Fonts/",
             "System/Library/ColorSync/",
