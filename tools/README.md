@@ -7,6 +7,7 @@
 | 工具 | 用途 | 常用命令 |
 |---|---|---|
 | `macho_scan.py` | 纯标准库 Mach-O 静态依赖、导入/导出符号与闭包分析（schema v2） | `python3 tools/macho_scan.py "<App>.app" --arch x86_64 --darling-root opt/darling-m2/libexec/darling --json out.json --tsv out.tsv --tsv-libraries libs.tsv` |
+| `compat_imports.py` | 统计系统库导入并与[独立兼容层](../compat/README.md)的导出表对照 | `python3 tools/compat_imports.py --library Accelerate "<App>.app"` |
 | `prune_runtime.py` | 审计并基于 Btrfs reflink 生成精简运行层 `opt/darling-slim` | [使用三应用扫描结果生成精简运行时](#生成精简运行时) |
 | `run_office_desktop.sh` | 在宿主 KDE Plasma（X11/XWayland）桌面启动 Word/Excel/PowerPoint，透传 DISPLAY/locale/XIM | `tools/run_office_desktop.sh word [--slim] [--prefix dprefix-m7] [--dry-run] [-- <doc>]` |
 | `open_running.m` | 来宾程序，向运行中的应用发送文档请求 | [通过启动器使用和单独构建](#powerpoint-已运行时打开本地文档) |

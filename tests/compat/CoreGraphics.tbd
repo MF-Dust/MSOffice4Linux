@@ -1,0 +1,47 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ _kCGColorSpaceSRGB, _CGColorSpaceCreateDeviceRGB, _CGColorSpaceCreateWithName,
+               _CGColorSpaceRetain, _CGColorSpaceRelease, _CGColorSpaceGetModel,
+               _CGColorSpaceGetNumberOfComponents, _CGDataProviderCreateWithData,
+               _CGDataProviderCreateWithCFData, _CGDataProviderCopyData,
+               _CGDataProviderRetain, _CGDataProviderRelease,
+               _CGDataConsumerCreate, _CGDataConsumerCreateWithCFData, _CGDataConsumerRetain,
+               _CGDataConsumerRelease, _CGDataConsumerGetTypeID,
+               _CGBitmapContextCreate, _CGBitmapContextCreateWithData, _CGBitmapContextCreateImage,
+               _CGBitmapContextGetData, _CGBitmapContextGetWidth, _CGBitmapContextGetHeight,
+               _CGBitmapContextGetBitsPerComponent, _CGBitmapContextGetBitsPerPixel,
+               _CGBitmapContextGetBytesPerRow, _CGBitmapContextGetColorSpace,
+               _CGBitmapContextGetBitmapInfo, _CGBitmapContextGetAlphaInfo,
+               _CGContextClearRect, _CGContextDrawImage, _CGContextFlush, _CGContextSynchronize,
+               _CGPDFContextCreate, _CGPDFContextBeginPage, _CGPDFContextEndPage, _CGPDFContextClose,
+               _CGContextRetain, _CGContextRelease, _CGContextGetTypeID, _CGContextBeginPage,
+               _CGContextEndPage, _CGContextSetRGBFillColor, _CGContextFillRect,
+               _CGContextSaveGState, _CGContextRestoreGState, _CGContextGetCTM,
+               _CGContextConcatCTM, _CGContextTranslateCTM, _CGContextScaleCTM, _CGContextRotateCTM,
+               _CGContextSetAlpha, _CGContextSetGrayFillColor,
+               _CGContextSetGrayStrokeColor, _CGContextSetRGBStrokeColor, _CGContextSetLineWidth,
+               _CGContextSetLineCap, _CGContextSetLineJoin, _CGContextSetMiterLimit,
+               _CGContextSetLineDash, _CGContextSetShouldAntialias, _CGContextSetAllowsAntialiasing,
+               _CGContextBeginPath, _CGContextIsPathEmpty, _CGContextMoveToPoint,
+               _CGContextAddLineToPoint, _CGContextAddLines, _CGContextAddRect, _CGContextClosePath,
+               _CGContextDrawPath, _CGContextFillPath, _CGContextEOFillPath, _CGContextStrokePath,
+               _CGContextStrokeRect, _CGContextStrokeRectWithWidth, _CGContextStrokeLineSegments,
+               _CGContextClip, _CGContextEOClip, _CGContextClipToRect, _CGContextClipToRects,
+               _CGContextGetClipBoundingBox,
+               _CGAffineTransformIdentity, _CGAffineTransformMakeTranslation,
+               _CGAffineTransformMakeScale, _CGAffineTransformMakeRotation,
+               _CGAffineTransformTranslate, _CGAffineTransformScale, _CGAffineTransformRotate,
+               _CGAffineTransformConcat, _CGAffineTransformInvert,
+               _CGAffineTransformEqualToTransform, _CGRectApplyAffineTransform,
+               _CGRectZero, _CGRectNull, _CGRectIsNull, _CGRectIsEmpty,
+               _CGImageCreate, _CGImageCreateCopy,
+               _CGImageRetain, _CGImageRelease, _CGImageGetWidth, _CGImageGetHeight,
+               _CGImageGetBitsPerComponent, _CGImageGetBitsPerPixel, _CGImageGetBytesPerRow,
+               _CGImageGetColorSpace, _CGImageGetBitmapInfo, _CGImageGetAlphaInfo,
+               _CGImageGetDataProvider, _CGImageGetDecode, _CGImageGetShouldInterpolate,
+               _CGImageGetRenderingIntent, _CGImageIsMask ]
+...

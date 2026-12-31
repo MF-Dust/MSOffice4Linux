@@ -2,25 +2,27 @@
 # Unified flat high-speed regression runner for MSOffice4Linux (M0 through M10+).
 #
 # Modes:
+#   --compat          Native Linux Mach-O runner and C APIs (no Darling or Office)
 #   --fast  (default) Warm-container M0-M10+ guest tests + loginkeychain + hostcerts
 #                     + 3-app fast startup smoke (target: < 40s wall clock)
 #   --full            --fast + Mach-O static scans + M1/M2 diff + opt/darling-slim smoke
 #   --soak            Word 10x open .docx + PowerPoint 10x launch stress test
 #
 # Optional flags:
-#   --rebuild         Force recompiling guest test binaries even if up to date
+#   --rebuild         Force recompiling guest test binaries or the native runner
 set -uo pipefail
 
 MODE=fast
 REBUILD=0
 for arg in "$@"; do
     case "$arg" in
+        --compat) MODE=compat ;;
         --fast) MODE=fast ;;
         --full) MODE=full ;;
         --soak) MODE=soak ;;
         --rebuild) REBUILD=1 ;;
         -h|--help)
-            sed -n '2,12p' "$0"
+            sed -n '2,/^#   --rebuild/p' "$0"
             exit 0
             ;;
         *)
@@ -31,6 +33,12 @@ for arg in "$@"; do
 done
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+if [ "$MODE" = compat ]; then
+    args=()
+    if [ "$REBUILD" -eq 1 ]; then args+=(-B); fi
+    exec bash "$ROOT/tests/test_compat.sh" "${args[@]}"
+fi
+
 export DARLING_SRC=$ROOT/upstream/darling
 export DARLING_BUILD=$ROOT/build-m2
 export DARLING_ROOT=$ROOT/opt/darling-m2/libexec/darling

@@ -1,0 +1,312 @@
+# 独立 macOS 兼容层
+
+目前可以在 x86_64 Linux 上直接运行一小类 x86_64 Mach-O 命令行程序。Word、Excel 和 PowerPoint 仍由原桌面启动器通过 Darling 运行。两条路径已开始共享 [vImage 实现](vimage.c)。
+
+## 不安装 Darling 也能验证
+
+在仓库根目录执行。需要 GNU Make、C11 和 C++17 编译器、LLVM 开发文件与 `llvm-config`、`pkg-config` 和带 PDF 后端的 Cairo 开发文件。运行 `pkg-config --modversion cairo-pdf` 可检查依赖。测试还需要 Clang、`ld64.lld`、Python 3、Pillow、Bash 及 Poppler 的 `pdfinfo`、`pdftoppm` 和 `pdftocairo`。本轮在 LLVM 23 上验证。多版本环境可设置 `LLVM_CONFIG`。
+
+```bash
+tests/run_tests.sh --compat --rebuild
+build/compat/macho-run --exports
+```
+
+[独立测试](../tests/test_compat.sh) 在临时目录用 Clang 和 LLD 编译原有的 [hello](../tests/guest/hello.c)、[vImage](../tests/m4/vimage_ops_test.c) 和 [内存提示](../tests/m8/madvise_dontneed_test.c) 程序，再用新运行器执行。测试目录中的头文件和 `.tbd` 只声明编译和链接所需的接口。运行时的函数和数据地址均由 [bindings.cpp](bindings.cpp) 提供。
+
+只构建运行器用 `make -C compat`。若已有旧测试构建产物，也可直接复用，例如 `build/compat/macho-run tests/build/vimage_ops_test`。来宾返回值直接传给调用者，加载失败返回 126。
+
+**只运行可信的测试程序。** 来宾机器码在当前 Linux 进程内执行，继承当前用户权限和环境。运行器不提供沙箱，也不验证签名。
+
+## 按导入清单扩展
+
+```bash
+make -C compat
+python3 tools/compat_imports.py "/path/to/Microsoft Word.app"
+python3 tools/compat_imports.py --library Accelerate "/path/to/Microsoft Word.app"
+python3 tools/compat_imports.py --library CoreGraphics "/path/to/Microsoft Word.app"
+python3 tools/compat_imports.py --library CoreFoundation "/path/to/Microsoft Word.app"
+```
+
+[清单工具](../tools/compat_imports.py) 复用 Mach-O 静态扫描器，按动态库安装路径和符号名与 `--exports` 比对。可以一次传入多个文件或应用包。结果覆盖输入里的全部 x86_64 映像，包含可选插件和辅助程序。同一符号出现多次时，强引用优先。默认按库汇总，加 `--library` 逐个列出。扫描错误会返回非零状态，缺少实现会列为 `missing`。匹配只说明存在绑定，无法证明应用一定会调用该接口或所有参数组合都已支持。
+
+逐个扫描本地 Office 2016 16.16.27 应用包，以下数字为已绑定的强导入数与该框架强导入总数。
+
+| 应用 | Accelerate | CoreGraphics | CoreFoundation |
+|---|---:|---:|---:|
+| Word | 12/15 | 108/288 | 25/608 |
+| Excel | 12/15 | 106/284 | 25/594 |
+| PowerPoint | 12/15 | 106/314 | 25/603 |
+
+三款应用导入的 12 个 vImage 符号都有绑定，包括 RGBA8888 预乘和反预乘、ARGB8888 通道置换、垂直翻转、直方图、盒式卷积和缩放、ARGBFFFF 膨胀、格式转换器的创建、使用和释放，以及从 CGImage 初始化缓冲区。Accelerate 尚缺 `vU128FullMultiply`、`vU256Add` 和 `vU256Divide`。测试还覆盖了三包未强导入的 `CGColorSpaceGetNumberOfComponents`、`CGImageIsMask` 和 `CFDataCreateCopy`。
+
+扩展时先选取实际缺失的导入，写一个能检查输出的 C 测试。实现接口后在绑定表中登记精确的安装路径和符号，并补充测试链接声明。新实现应同时验证成功路径、边界输入和不支持的情况。
+
+## 当前边界
+
+- [加载器](macho_run.cpp) 使用 LLVM Object 读取单架构、双级命名空间的 PIE 可执行文件，支持 `LC_MAIN` 和传统 dyld 指针重定位。加载时解析普通和延迟导入，缺失的弱符号置空。映射完成后按段恢复权限，拒绝同时可写和可执行的段。
+- 目前没有通用 dylib 加载、Objective-C 运行时、AppKit、线程局部存储、初始化器、弱定义合并和链式修复支持。缺少强依赖会停止加载，不会自动切换到 Darling。
+- libSystem 仅提供绑定表列出的 C 接口。标准流须作为不透明指针使用。`mmap` 只支持私有匿名非执行映射。`MADV_DONTNEED` 按页转成 Linux `MADV_COLD`，保留页内已有数据。
+- vImage 仅接受当前实现识别的选项。膨胀沿用先前的零填充边界。重叠读写会按需保存输入快照。独立测试覆盖行填充、局部重叠、原地膨胀和溢出检查，尚未在原生 macOS 上对照全部像素结果。
+- [`vImagePermuteChannels_ARGB8888`](https://developer.apple.com/documentation/accelerate/vimagepermutechannels_argb8888%28_%3A_%3A_%3A_%3A%29) 按目标通道顺序读取源通道索引。例如 `{1, 2, 3, 0}` 将 ARGB 转为 RGBA，可原地操作。当前实现要求 0 到 3 各出现一次，重复或越界时返回 `kvImageInvalidParameter`，不写入目标。错误码尚未在原生 macOS 上复核。
+
+### ARGB8888 盒式卷积
+
+[`vImageBoxConvolve_ARGB8888`](https://developer.apple.com/documentation/accelerate/vimageboxconvolve_argb8888%28_%3A_%3A_%3A_%3A_%3A_%3A_%3A_%3A_%3A%29) 以源图像的 X、Y 偏移和目标宽高确定输出区域。卷积核的高、宽都必须是正奇数。窗口可读取输出区域外的源像素，只有越过源图像边界时才应用边界规则。调用时选择下列一种方式。
+
+| 标志 | 窗口越界时的处理 |
+|---|---|
+| `kvImageCopyInPlace` | 直接复制源图像中窗口中心的像素 |
+| `kvImageTruncateKernel` | 只对窗口内有效的源像素取平均值 |
+| `kvImageEdgeExtend` | 用最近的边缘像素填充越界部分 |
+| `kvImageBackgroundColorFill` | 用指定的四通道背景色填充，空指针按全零处理 |
+
+本层对每个通道求和后一次舍入，恰好半个单位时向上取整。加 `kvImageLeaveAlphaUnchanged` 时从中心像素复制首通道。舍入和错误码尚未在原生 macOS 上复核。
+
+传入空的 `tempBuffer` 可让函数自行分配工作区。要复用内存，先用相同参数加 `kvImageGetTempBufferSize` 查询字节数，再分配独立缓冲区并去掉查询标志执行。查询不会写入目标。工作区大小取决于窗口覆盖的源列数。源和目标重叠时，本层会额外保存源图像快照。
+
+### ARGB8888 缩放
+
+[`vImageScale_ARGB8888`](https://developer.apple.com/documentation/accelerate/vimagescale_argb8888%28_%3A_%3A_%3A_%3A%29) 以目标宽高确定缩放比例，两轴可分别放大或缩小。默认使用 Lanczos-3，加 [`kvImageHighQualityResampling`](https://developer.apple.com/documentation/accelerate/kvimagehighqualityresampling) 时改用 Lanczos-5。两种模式均独立处理四个通道，忽略 `kvImageLeaveAlphaUnchanged`。等尺寸时逐行复制有效像素，保留目标行填充。
+
+本层按像素中心对齐，缩小时加宽滤波窗口，越界时重复最近的边缘像素。两轴处理完成后才舍入并限制到 0–255。支持 `kvImageDoNotTile` 和 `kvImageEdgeExtend`。要求两轴尺寸在 1 到 `INT_MAX` 之间。边界取样、舍入和错误码尚未在原生 macOS 上逐项比对。
+
+传入空的 `tempBuffer` 可让函数管理工作区。也可用相同的尺寸、行跨度和质量标志加 `kvImageGetTempBufferSize` 查询字节数，分配独立工作区后去掉查询标志重复调用。查询不读取像素，返回的大小可覆盖两种处理顺序。Apple 要求分开源和目标。本层额外支持重叠缓冲区，必要时单独分配源快照。
+
+### 在 CFData 和图像提供者之间传递字节
+
+[CFData 和 CFMutableData](cfdata.c) 共用类型标识和读取接口，支持二进制内容和零长度数据。`CFDataGetLength` 返回字节数，`CFDataGetBytePtr` 借出只读指针，使用期间须持有数据对象。`CFDataGetBytes` 按 `CFRangeMake(起点, 长度)` 复制指定区间。本层遇到负数或越界范围时不写目标。
+
+| 创建方式 | 字节归属 |
+|---|---|
+| [`CFDataCreate`](https://developer.apple.com/documentation/corefoundation/cfdatacreate%28_%3A_%3A_%3A%29) 和 `CFDataCreateCopy` | 本层复制全部字节，创建成功后可释放原缓冲区或原对象。 |
+| [`CFDataCreateWithBytesNoCopy`](https://developer.apple.com/documentation/corefoundation/cfdatacreatewithbytesnocopy%28_%3A_%3A_%3A_%3A%29) 的末参数为 `kCFAllocatorNull` | 调用者管理缓冲区，在最后一个引用释放前保持字节有效且不变。 |
+| 同一接口的末参数为 `NULL`、`kCFAllocatorDefault`、`kCFAllocatorSystemDefault` 或 `kCFAllocatorMalloc` | 成功后数据对象接管可用 `free` 回收的缓冲区，最后一次释放时回收。创建失败时仍由调用者负责。 |
+
+本层的默认、系统和 malloc 分配器均使用宿主堆。用 `kCFAllocatorNull` 创建对象或分配内存会失败。不支持自定义分配器或 NSData 桥接。
+
+#### 编辑可变数据
+
+用 [`CFDataCreateMutable`](https://developer.apple.com/documentation/corefoundation/cfdatacreatemutable%28_%3A_%3A%29) 创建空对象，或用 [`CFDataCreateMutableCopy`](https://developer.apple.com/documentation/corefoundation/cfdatacreatemutablecopy%28_%3A_%3A_%3A%29) 复制已有内容。容量为 0 表示按需扩容。正容量指定上限，复制时须能容纳原数据。两种创建方式返回的对象都用 `CFRelease` 释放。
+
+- [`CFDataSetLength`](https://developer.apple.com/documentation/corefoundation/cfdatasetlength%28_%3A_%3A%29) 设置总长度，`CFDataIncreaseLength` 按增量延长。新增加的字节全部清零，包括先前删除或截断后重新露出的区域。
+- [`CFDataAppendBytes`、`CFDataReplaceBytes` 和 `CFDataDeleteBytes`](https://developer.apple.com/documentation/corefoundation/cfmutabledata) 分别用于追加、替换和删除。用长度为 0 的范围可在指定位置插入。本层允许追加或替换时传入同一对象的有效字节区间，读取的是修改前的内容。
+- 用 `CFDataGetMutableBytePtr` 在当前长度内直接写入。零长度时指针可能为空。修改对象后重新获取指针，尤其是可能扩容的操作。调用者负责同步同一可变对象的读写。
+- 本层拒绝向只读对象借用可写指针。越界、超出固定容量或内存分配失败时，创建函数返回空指针，修改操作保留原有内容和长度。这些保护行为未在原生 macOS 上逐项验证。
+
+[编辑用例](../tests/compat/cfdata_mutable.c) 检查了复制、重叠和边界输入。[宿主测试](../tests/compat/cfdata_alloc.c) 用链接器的 `--wrap` 模拟分配失败。[补零测试](../tests/compat/cfdata_growth.c) 有 12 种缩短再延长的组合，独立层全部通过。本地 Darling m2 的固定容量对象经删除或较短替换后再延长，有 4 组保留了旧字节。重建共享 vImage 前后结果相同。
+
+#### 交给图像提供者
+
+对不可变输入，[`CGDataProviderCreateWithCFData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28data%3A%29?language=objc) 持有原数据对象。对可变输入，本层在创建时复制全部字节，后续改写和扩容都不影响提供者及其图像。创建成功后调用者可立即 `CFRelease(data)`。对这种提供者或外部字节提供者调用 [`CGDataProviderCopyData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/data?language=objc)，本层会复制提供者的全部字节，包括行填充和图像末尾的额外数据。释放图像和提供者后副本仍可读，用完调用 `CFRelease`。
+
+本层的 CFData、颜色空间、图像、提供者、消费者和绘图上下文[共用引用计数](cf_object.c)，可混用 `CFRetain`、`CFRelease` 与对应的 Core Graphics 引用管理函数。类型标识只在本运行器内比较。传入未知句柄时，本层返回空指针、零或忽略操作，不读取外部对象。此防护行为不保证与 macOS 一致。见[字节与分配器测试](../tests/compat/cfdata.c)和[位图互通测试](../tests/compat/cfdata_provider.c)。
+
+### 用 CGDataConsumer 接收字节
+
+三款应用都导入了两种创建函数和 `CGDataConsumerRelease`。本层还提供 `CGDataConsumerRetain` 和 `CGDataConsumerGetTypeID`。创建成功后，调用者持有一个引用。最后一个引用释放时，本层先移除句柄，再在登记表锁外清理资源。
+
+- [`CGDataConsumerCreate`](https://developer.apple.com/documentation/coregraphics/cgdataconsumer/init%28info%3Acbks%3A%29?language=objc) 复制回调表，保留原样传入的 `info` 指针。调用者须保证上下文有效。`info` 可以为空。[写入回调](https://developer.apple.com/documentation/coregraphics/cgdataconsumerputbytescallback) 返回实际复制的字节数，无法继续写入时返回 0。可选的[释放回调](https://developer.apple.com/documentation/coregraphics/cgdataconsumerreleaseinfocallback) 在消费者销毁时执行一次。缺少写入回调或分配失败时，本层返回空指针，调用者仍负责清理上下文。
+- [`CGDataConsumerCreateWithCFData`](https://developer.apple.com/documentation/coregraphics/cgdataconsumer/init%28data%3A%29?language=objc) 持有可变对象，每次从当前末尾追加，已有字节保留。可以从空对象开始，也可以在创建后释放调用者自己的引用。本层要求每次追加完整成功。超出固定容量、长度溢出或分配失败时，返回的写入量为 0，原长度和字节不变。调用者负责同步同一目标的读写。
+
+[内部写入函数](coregraphics_internal.h) 每次只提交一块非空数据。回调短写时返回实际字节数，交由调用方处理剩余部分。回调报告的数量超过请求时，本层返回 0，无法回滚外部回调已经产生的写入。写入期间临时持有消费者，回调内释放外部引用时，清理仍会等到回调返回。
+
+[Mach-O 用例](../tests/compat/cgconsumer.c) 检查公开接口和释放回调。[宿主写入测试](../tests/compat/cgconsumer_write.c) 和[分配失败测试](../tests/compat/cfdata_alloc.c) 直接验证内部写入路径。运行器没有向来宾导出内部写入函数。尚未实现 URL 目标或 Image I/O 编码。
+
+### 输出多页 PDF
+
+[独立 PDF 上下文](cgcontext.c) 使用 [Cairo PDF 后端](https://www.cairographics.org/manual/cairo-PDF-Surfaces.html) 绘制矢量路径并嵌入位图。调用者可以用回调接收 PDF，也可以从可变数据取得字节。以下示例用 `CGContextBeginPage` 单独指定第二页大小。返回的数据由调用者用 `CFRelease` 释放。
+
+```c
+#include <CoreGraphics/CoreGraphics.h>
+
+CFDataRef make_pdf(void)
+{
+    CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
+    if (!data)
+        return NULL;
+    CGDataConsumerRef sink = CGDataConsumerCreateWithCFData(data);
+    if (!sink) {
+        CFRelease(data);
+        return NULL;
+    }
+    CGContextRef pdf = CGPDFContextCreate(sink, NULL, NULL);
+    CGDataConsumerRelease(sink);
+    if (!pdf) {
+        CFRelease(data);
+        return NULL;
+    }
+
+    CGPDFContextBeginPage(pdf, NULL);
+    CGContextSetRGBFillColor(pdf, 1, 0, 0, 1);
+    CGContextFillRect(pdf, CGRectMake(18, 36, 72, 72));
+    CGPDFContextEndPage(pdf);
+
+    CGRect box = CGRectMake(0, 0, 200, 100);
+    CGContextBeginPage(pdf, &box);
+    CGContextSaveGState(pdf);
+    CGContextTranslateCTM(pdf, 10, 15);
+    CGContextScaleCTM(pdf, 2, 3);
+    CGContextSetAlpha(pdf, 0.5);
+    CGContextSetRGBFillColor(pdf, 0, 0, 1, 0.5);
+    CGContextFillRect(pdf, CGRectMake(0, 0, 20, 10));
+    CGContextRestoreGState(pdf);
+    CGContextFillRect(pdf, CGRectMake(60, 15, 20, 10));
+    CGContextEndPage(pdf);
+
+    CGPDFContextClose(pdf);
+    CGContextRelease(pdf);
+    if (CFDataGetLength(data) == 0) {
+        CFRelease(data);
+        return NULL;
+    }
+    return data;
+}
+```
+
+- [创建上下文](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/drawingwithquartz2d/dq_pdf/dq_pdf.html) 时传入的媒体框按值复制。空指针采用 612 × 792 点的 Letter 纸张。[单页设置](https://developer.apple.com/documentation/coregraphics/cgcontext/beginpage%28mediabox%3A%29) 只影响当前页。坐标原点在左下，Y 轴向上。页面外的绘制忽略，页内按边界裁剪。
+- 本层只支持零原点、宽高各为 1 至 14,400 点的媒体框。创建选项和 `CGPDFContextBeginPage` 的页面字典须为 `NULL`。超出范围时，创建函数返回 `NULL`，开始页函数不新建页面。未实现元数据、加密、链接、文本、曲线和可复用的 CGPath 对象。
+- 只在开始页和结束页之间绘制。未画内容的页会保留，从未开始过页的上下文不会输出文档。绘图状态可以在开始第一页前和两页之间修改。
+- 上下文持有消费者到最后一次释放。[关闭](https://developer.apple.com/documentation/coregraphics/cgcontext/closepdf%28%29) 时结束仍打开的页，完成 PDF 并向消费者提交一次。随后重复关闭或绘制都不会追加字节。未显式关闭时，最后一次释放会执行相同的收尾操作。关闭不替代释放。
+- 本层在内存中暂存完整 PDF。暂存失败时放弃整份输出，固定容量目标装不下时保留原内容。回调短写后停止，已经写出的部分由调用者处理。`CGPDFContextClose` 没有返回值，调用者应检查目标数据或自己的回调记录。调用者负责同步同一上下文的操作。
+
+[Mach-O 程序](../tests/compat/cgpdfcontext.c) 分别用可变数据和回调生成四页 PDF。[独立检查](../tests/compat/check_pdf.py) 用 Poppler 读取每页媒体框，并以每点一个像素逐页核对方向、裁剪、叠色、换页和空白页。另有短写、回调重入及[分配失败](../tests/compat/cfdata_alloc.c)测试。
+
+#### 保存状态和变换坐标
+
+示例第二页先把原点移到 (10, 15)，再缩放坐标系。原来 20 × 10 点的矩形变为 40 × 30 点，左下角仍在 (10, 15)。蓝色填充的 alpha 和全局 alpha 各为 0.5，相乘得到 0.25。恢复状态后，第二个矩形沿用第一页的不透明红色，尺寸为 20 × 10 点。
+
+- 每个上下文有自己的[绘图状态栈](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/drawingwithquartz2d/dq_overview/dq_overview.html)。`CGContextSaveGState` 保存当前变换矩阵、裁剪区域、填充色、描边色、线型、抗锯齿偏好和全局 alpha，`CGContextRestoreGState` 取回最近一次保存的状态。状态和栈在换页时保留，页面大小独立设置。空栈恢复无效。栈扩容失败时本层放弃整份 PDF，保留输出目标原有的字节。
+- 初始填充色和描边色均为不透明黑色，全局 alpha 为 1。`CGContextSetRGBFillColor` 和 `CGContextSetGrayFillColor` 分别接受 RGB 或灰度及填充色的 alpha。灰度按相同的 R、G、B 分量绘制。`CGContextSetAlpha` 单独设置全局 alpha。[两种 alpha 在绘制时相乘](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/drawingwithquartz2d/dq_color/dq_color.html)。各分量限制在 0 至 1 之间。
+- `CGContextGetCTM` 初始返回 `CGAffineTransformIdentity`。用 `CGContextTranslateCTM`、`CGContextScaleCTM` 和 `CGContextRotateCTM` 修改坐标系，旋转角度使用弧度。在默认坐标系中正角度逆时针旋转。[`CGContextConcatCTM`](https://developer.apple.com/documentation/coregraphics/cgcontext/concatenate%28_%3A%29?language=objc) 对应 `CGAffineTransformConcat(新变换, 当前矩阵)`。后端按本页高度翻转 Y 轴，这一步对调用者不可见。
+- [仿射变换](cgaffine.c) 用六个 double 表示，点 (x, y) 映射到 (a·x + c·y + tx, b·x + d·y + ty)。[`CGAffineTransformConcat(t1, t2)`](https://developer.apple.com/documentation/coregraphics/cgaffinetransformconcat%28_%3A_%3A%29) 对点先应用 t1，再应用 t2。[`CGRectApplyAffineTransform`](https://developer.apple.com/documentation/coregraphics/cgrectapplyaffinetransform%28_%3A_%3A%29) 返回包住四个变换后角点的最小轴对齐矩形。实际填充沿变换后的四边形绘制。
+- [不可逆矩阵求逆](https://developer.apple.com/documentation/coregraphics/cgaffinetransforminvert%28_%3A%29) 返回原矩阵。零缩放等退化变换仍可查询，矩形没有面积时不着色。可先保存状态，绘制后恢复。本层忽略含非有限分量的设置、组合溢出和坐标溢出的绘制。
+
+[状态测试](../tests/compat/cgstate.c) 验证矩阵按值传递和返回、嵌套保存、跨页恢复与错误输入。同一 Mach-O 的三页状态样例在独立层和本机 Darling m2 上渲染一致。尚未在原生 macOS 对照跨页状态和边界输入。
+
+### 绘制线段和多边形
+
+[线段路径](cgcontext_path.c) 适用于位图和已开始的 PDF 页面。下例用蓝色虚线描出一个浅灰矩形的边框。矩形的四个角点都在描边的中心线上，2 点宽的边框向内外各延伸 1 点。函数会替换调用者已有的路径，返回时恢复原来的画笔。
+
+```c
+#include <CoreGraphics/CoreGraphics.h>
+
+void draw_box(CGContextRef c)
+{
+    const CGFloat dash[] = {4, 2};
+    CGContextSaveGState(c);
+    CGContextSetGrayFillColor(c, 0.8, 1);
+    CGContextSetRGBStrokeColor(c, 0, 0, 1, 1);
+    CGContextSetLineWidth(c, 2);
+    CGContextSetLineDash(c, 0, dash, 2);
+    CGContextBeginPath(c);
+    CGContextAddRect(c, CGRectMake(4, 4, 24, 12));
+    CGContextDrawPath(c, kCGPathFillStroke);
+    CGContextRestoreGState(c);
+}
+```
+
+- [构造路径](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/drawingwithquartz2d/dq_paths/dq_paths.html) 时，用 `CGContextBeginPath` 清空原路径，`CGContextMoveToPoint` 开始子路径，`CGContextAddLineToPoint` 连接到下一点。也可以用 `CGContextAddLines` 从数组第一点开始新的折线。`CGContextClosePath` 把末端连回起点，`CGContextAddRect` 添加一条闭合子路径。用 `CGContextIsPathEmpty` 查询是否为空。
+- 路径独立于[绘图状态栈](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/drawingwithquartz2d/dq_overview/dq_overview.html)。添加点时应用当时的 CTM，后续改变 CTM 不会移动已有点。描边时的 CTM 决定画笔的缩放、方向及虚线间距。本层允许在第一页前或两页之间构造路径，未绘制的路径跨页保留，只有页内才能着色。
+- `CGContextFillPath` 按非零环绕规则填充，`CGContextEOFillPath` 按奇偶规则填充。填充时把开放的子路径视作闭合。`CGContextStrokePath` 只描边。`CGContextDrawPath` 支持上述三种操作及 `kCGPathFillStroke`、`kCGPathEOFillStroke` 两种先填充再描边的组合。绘制完成后清空路径。填充色和描边色可分别用 RGB 或灰度设置，各自的 alpha 与全局 alpha 相乘。
+- [矩形填充](https://developer.apple.com/documentation/coregraphics/cgcontext/fill%28_%3A%29-7a0rk?language=objc)、矩形描边和 `CGContextStrokeLineSegments` 会替换并清空当前路径。后者按点对画独立线段，点数须为偶数。`CGContextStrokeRectWithWidth` 只为这一次指定宽度。本层按本机 m2 的行为在 `CGContextClearRect` 后清空路径，在 `CGContextDrawImage` 后保留路径。
+- 默认线宽 1，平头线帽、斜接转角，斜接限制为 10。用 `CGContextSetLineCap`、`CGContextSetLineJoin`、`CGContextSetMiterLimit` 调整。使用 [`CGContextSetLineDash`](https://developer.apple.com/documentation/coregraphics/cgcontext/setlinedash%28phase%3Alengths%3A%29) 时，本层复制虚线数组，按相位偏移交替绘制实段和间隔。数量为 0 时恢复实线。忽略负数或全零的虚线数组、非正线宽和非有限参数。不可逆或超出后端数值范围的画笔变换跳过描边。
+- 位图默认抗锯齿。`CGContextSetShouldAntialias` 随状态保存和恢复，[`CGContextSetAllowsAntialiasing`](https://developer.apple.com/documentation/coregraphics/cgcontext/setallowsantialiasing%28_%3A%29) 独立作用于整个上下文。两项都开启才启用抗锯齿。PDF 保留矢量路径，边缘采样取决于阅读器。
+
+[路径测试](../tests/compat/cgpath.c) 核对两种位图布局和两页 PDF 的像素。复合路径页使用 `pdftocairo`，本机 `pdftoppm` 对手写参考 PDF 和来宾生成的 PDF 都在相同的 47 个边缘像素出现额外覆盖。另测实线图形和跨页路径与本机 Darling m2 结果一致。m2 生成的虚线 PDF 在 Poppler 中有语法错误，不能作为虚线的像素参考。未在原生 macOS 复核。
+
+### 用路径或矩形裁剪
+
+[几何裁剪](cgcontext_clip.c) 限制后续填充、描边、位图清除和图像绘制。下例只把图像画进两个窗口，左下角分别为 (2, 2) 和 (18, 2)。调用前已有的裁剪区域仍然有效。恢复状态后可以继续在原区域绘制。
+
+```c
+#include <CoreGraphics/CoreGraphics.h>
+
+void draw_windows(CGContextRef c, CGImageRef image)
+{
+    CGRect windows[] = {CGRectMake(2, 2, 12, 16), CGRectMake(18, 2, 12, 16)};
+    CGContextSaveGState(c);
+    CGContextClipToRects(c, windows, 2);
+    if (!CGRectIsEmpty(CGContextGetClipBoundingBox(c)))
+        CGContextDrawImage(c, CGRectMake(0, 0, 32, 20), image);
+    CGContextRestoreGState(c);
+}
+```
+
+- [`CGContextClipToRects`](https://developer.apple.com/documentation/coregraphics/cgcontextcliptorects) 将一组矩形的并集与原裁剪区域相交。重叠部分保留，负宽高按相反方向展开。单个矩形可用 `CGContextClipToRect`。本层把零个矩形视为空集。两种调用都清空当前路径，恢复状态也不会找回该路径。
+- [`CGContextClip`](https://developer.apple.com/documentation/coregraphics/cgcontextclip) 用非零环绕规则，[`CGContextEOClip`](https://developer.apple.com/documentation/coregraphics/cgcontexteoclip) 用奇偶规则。开放子路径按闭合处理，求交后清空当前路径。调用时没有路径则保持原裁剪。已有路径围不出面积时，裁剪结果为空。
+- 路径点在添加时应用变换，矩形在裁剪时应用变换。后续改变 CTM 不会移动已设好的裁剪区域。[`CGContextGetClipBoundingBox`](https://developer.apple.com/documentation/coregraphics/cgcontext/boundingboxofclippath?language=objc) 返回当前用户坐标系中包住交集的最小轴对齐矩形。边界考虑位图尺寸或当前 PDF 页大小。本层换页时按新纸张重新应用显式裁剪，保存过的裁剪仍能恢复。
+- 无交集时本层返回 [`CGRectNull`](https://developer.apple.com/documentation/coregraphics/cgrectnull)，可用 `CGRectIsNull` 判断。`CGRectZero` 是原点处的零尺寸矩形。[`CGRectIsEmpty`](https://developer.apple.com/documentation/coregraphics/cgrectisempty%28_%3A%29) 对两者和任何零宽或零高的矩形都返回真。不可逆变换、反算溢出或查询工作区分配失败也返回 `CGRectNull`，可在恢复状态或内存可用后重试。无效或已关闭的上下文返回 `CGRectZero`。
+- 本层忽略空指针配非零数量、地址范围溢出及含非有限坐标的无效矩形数组，原路径和裁剪保留。设置裁剪时若内存分配失败，停止绘制并拒绝快照或 PDF 提交。线段路径受 Cairo 坐标精度限制，复杂多边形的边界查询耗时随边数及交点数增加。尚未实现图像蒙版裁剪。
+
+[裁剪测试](../tests/compat/cgclip.c) 检查复合区域、斜切、反射、换页、快照重绘、抗锯齿和错误输入。[PDF 检查](../tests/compat/check_pdf.py) 核对四页全部像素。在本机 Cairo 1.18.6 上，直接连续裁剪两组复合矩形会多画一段。对采样方式相同或边界均为整数的轴对齐复合区域，本层先求交再一次提交。另在本机 Darling m2 上对照了四组基本裁剪及边界查询。尚未在原生 macOS 上复核。
+
+### 在位图上绘制并保存快照
+
+[位图上下文](cgbitmap.c) 和 PDF 共用绘图状态、坐标变换与矩形填充。位图创建后就能画，不需要开始或结束页。下面的函数创建一张上半部为红色、下半部透明的图像。上下文释放后，仍可把图像传给 `vImageBuffer_InitWithCGImage` 或画到另一个上下文，用完调用 `CGImageRelease`。
+
+```c
+#include <CoreGraphics/CoreGraphics.h>
+
+CGImageRef make_bitmap(void)
+{
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    if (!space)
+        return NULL;
+    CGBitmapInfo info = kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst;
+    CGContextRef c = CGBitmapContextCreate(NULL, 32, 16, 8, 0, space, info);
+    CGColorSpaceRelease(space);
+    if (!c)
+        return NULL;
+
+    CGContextSetRGBFillColor(c, 1, 0, 0, 1);
+    CGContextFillRect(c, CGRectMake(0, 0, 32, 16));
+    CGContextClearRect(c, CGRectMake(0, 0, 32, 8));
+    CGImageRef image = CGBitmapContextCreateImage(c);
+    CGContextRelease(c);
+    return image;
+}
+```
+
+- [创建位图](https://developer.apple.com/library/archive/documentation/GraphicsImaging/Conceptual/drawingwithquartz2d/dq_context/dq_context.html) 时传入设备 RGB 或具名 sRGB。本层支持每分量 8 位、每像素 32 位、预乘 alpha 或跳过一个字节的四通道布局。首尾位置和字节序见下表。非预乘 alpha 可用作图像源，不能创建绘图目标。两轴范围为 1 至 32,767，目标完整存储和绘制源的紧密像素各不超过 `INT_MAX` 字节。不支持的上下文创建返回 `NULL`。
+- 传入外部可写内存时，每行至少 `width * 4` 字节，整块须容纳 `bytesPerRow * height` 字节。允许非对齐地址及奇数行跨度。传入 `NULL` 时本层分配并清零，行跨度为 0 时取 `width * 4`。用 `CGBitmapContextGetBytesPerRow` 查询实际跨度。`CGBitmapContextGetData` 和 `CGBitmapContextGetColorSpace` 借出指针，使用期间必须持有上下文。
+- 普通创建借用外部内存。使用 `CGBitmapContextCreateWithData` 并指定[释放回调](https://developer.apple.com/documentation/coregraphics/cgbitmapcontextreleasedatacallback) 时，本层在末次释放时调用一次，传入原始 `releaseInfo` 和像素地址。**外部内存即使在创建失败时也会交给回调，调用者不要重复释放。** 若内存由本层分配，回调只能在返回前访问该地址，本层在返回后回收内存。分配失败且无外部内存时不会回调。这些边界依据本地 Darling 和独立用例，未在原生 macOS 上逐项核实。
+- 左下角为绘图原点，内存首行对应图像顶部。每次绘制后直接可读，下一次绘制会使用外部写入的像素。`CGContextClearRect` 按当前变换清除位图区域，忽略两种 alpha，预乘目标变透明，跳过 alpha 的目标变黑并保留 X 字节。本层在 PDF 上忽略清除。没有窗口更新队列，`CGContextFlush` 和 `CGContextSynchronize` 不改变像素或提交 PDF。调用者负责同步访问。
+- [创建图像快照](https://developer.apple.com/documentation/coregraphics/cgcontext/makeimage%28%29) 时本层立即复制所有行和行填充，后续绘制、直接写入和释放都不改变快照。复制失败可重试。保存状态或后端绘制发生内存错误时，上下文停止绘制，不能继续创建快照，已写入的像素不回滚。
+- [绘制图像](https://developer.apple.com/documentation/coregraphics/cgcontext/draw%28_%3Ain%3Abytiling%3A%29) 时，`CGContextDrawImage` 将图像映射到目标矩形，再应用当前变换。图像 alpha 乘全局 alpha，填充色不参与。源像素先复制为预乘格式，因此允许重叠，PDF 也可以推迟输出。位图按源图的 `shouldInterpolate` 选择双线性或最近邻采样，快照默认最近邻。PDF 最终采样受阅读器影响。
+
+[来宾测试](../tests/compat/cgbitmap.c) 核对原始字节、释放回调、快照到 vImage、缩放、旋转、裁剪和透明度。嵌入图像的 PDF 用 `pdftocairo` 渲染并用 Pillow 读取，逐像素检查两处图像、半透明混合和后续矩形。基础矩形和状态页面继续用 `pdftoppm` 验证。
+
+### 从 Core Graphics 位图读取像素
+
+[Core Graphics 实现](coregraphics.c) 接受未压缩的 8 位四通道 RGB 位图。可用 `CGColorSpaceCreateDeviceRGB()` 或 `CGColorSpaceCreateWithName(kCGColorSpaceSRGB)` 创建颜色空间。当前只识别框架自身的 sRGB 名称常量，未实现通用 CFString、ICC 颜色管理、灰度、掩码、PNG 或 JPEG 解码。设备 RGB 和 sRGB 的分量按相同数值处理。
+
+1. 用 `CGDataProviderCreateWithCFData` 或 [`CGDataProviderCreateWithData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28datainfo%3Adata%3Asize%3Areleasedata%3A%29) 提供只读像素。直接传入外部字节时，保持像素有效，直到提供者的最后一个引用释放。若传了回调，它会收到原始上下文、地址和长度，恰好调用一次。
+2. 用 [`CGImageCreate`](https://developer.apple.com/documentation/coregraphics/cgimage/init%28width%3Aheight%3Abitspercomponent%3Abitsperpixel%3Abytesperrow%3Aspace%3Abitmapinfo%3Aprovider%3Adecode%3Ashouldinterpolate%3Aintent%3A%29) 创建图像。每行至少有 `width * 4` 字节，末行可以省略尾部填充。创建成功后图像持有颜色空间和提供者，调用者可以释放自己的引用。图像副本也持有这两者。查询接口返回借用的对象。只有本层创建的句柄才能参与转换。
+3. 调用 [`vImageBuffer_InitWithCGImage`](https://developer.apple.com/documentation/accelerate/vimagebuffer_initwithcgimage%28_%3A_%3A_%3A_%3A_%3A%29)。传入全零的 `vImage_CGImageFormat` 时，函数填入原图格式并复制有效像素。本层为返回的 `format.colorSpace` 增加一次引用，用完须调用 `CGColorSpaceRelease`。传入完整格式时，函数按下节规则转换，不改变格式描述符。完成后用 `CGImageRelease` 释放图像。
+
+默认分配的新缓冲区独立于图像，使用后调用 `free(buffer.data)`。位图标志和颜色空间相同则沿用原行跨度。为与当前 Darling 的行跨度一致，分配时把未指定的目标颜色空间与设备 RGB 归为一类。其他情况按有效字节数选行跨度，1–16 字节用 16，17–31 字节用 32，之后向上取到 64 的倍数。只保证有效像素内容。位图标志相同时复制像素中的 X 字节，布局转换时才将 X 设为 255。
+
+使用 `kvImageNoAllocate` 时先设置 `data` 和 `rowBytes`，提供能容纳整张图的独立可写内存。成功后更新宽高，保留地址、行跨度和行填充。目标与源像素重叠会返回 `kvImageOutOfPlaceOperationRequired`。失败保留调用者的缓冲区描述符和像素。另支持 `kvImagePrintDiagnosticsToConsole`。参见[对象与回调测试](../tests/compat/cgimage.c)和[图像输入测试](../tests/compat/vimage_cgimage.c)。颜色空间所有权、行跨度和错误行为尚未逐项与原生 macOS 比对。
+
+### 8 位四通道 RGB 格式转换
+
+用 [`vImageConverter_CreateWithCGImageFormat`](https://developer.apple.com/documentation/accelerate/vimageconverter_createwithcgimageformat%28_%3A_%3A_%3A_%3A_%3A%29) 创建一次转换器，可以多次调用 [`vImageConvert_AnyToAny`](https://developer.apple.com/documentation/accelerate/vimageconvert_anytoany%28_%3A_%3A_%3A_%3A_%3A%29)。转换器保存通道位置、透明度模式和所需的背景色，持有显式颜色空间，不依赖原始描述符的寿命。所有调用完成后用 [`vImageConverter_Release`](https://developer.apple.com/documentation/accelerate/vimageconverter_release) 释放一次。
+
+[独立实现](vimage_converter.c) 两端均要求每通道 8 位、每像素 32 位、单个交错缓冲区、`version = 0` 和 `decode = NULL`。颜色空间可设为 `NULL`（默认 sRGB）、本层的显式 sRGB 或设备 RGB。遇到其他颜色空间、解码数组或 RGB888 等超出范围的格式，创建返回 `NULL` 并通过可选的错误指针报告 `kvImageUnsupportedConversion`。无效的 8 位格式组合返回 `kvImageInvalidImageFormat`。
+
+| `bitmapInfo` 中的透明度选项 | 默认或 32 位大端的内存顺序 | 32 位小端的内存顺序 |
+|---|---|---|
+| `kCGImageAlphaFirst` 或 `kCGImageAlphaPremultipliedFirst` | ARGB | BGRA |
+| `kCGImageAlphaLast` 或 `kCGImageAlphaPremultipliedLast` | RGBA | ABGR |
+| `kCGImageAlphaNoneSkipFirst` | XRGB | BGRX |
+| `kCGImageAlphaNoneSkipLast` | RGBX | XBGR |
+
+输入中的 X 按不透明处理，输出中的 X 写为 255。去掉透明度时按 RGB 顺序取三个 0 到 1 的背景分量，先量化为 8 位，再做合成。空背景按黑色处理。反预乘遇到零透明度时输出黑色，恰好半个单位时向上取整。例如 `55 × 255 ÷ 66 = 212.5`，本层返回 213，Darling 浮点路径可返回 212。未在原生 macOS 上核对舍入。
+
+以目标尺寸转换源图左上角的区域，保留行填充。支持 `kvImageDoNotTile` 和 `kvImagePrintDiagnosticsToConsole`。转换只需一遍，传入 `kvImageGetTempBufferSize` 时仅检查描述符并返回 0 或负错误码。可在行起点相同的缓冲区原地转换。本层还为部分重叠单独分配输入快照。[来宾测试](../tests/compat/vimage_converter.c) 覆盖 18 种布局的 324 个组合、缓冲区重叠、背景合成和错误路径。
+
+## 与现有 Office 运行时共用源码
+
+Darling 补丁 `0010` 保留框架声明，通过 CMake 将本仓库的 `compat/vimage.c` 编入 vImage。默认布局为 `upstream/darling` 和 `compat`，其他布局请在配置 Darling 时传入 `-DMSOFFICE_COMPAT_DIR=/absolute/path/to/compat`。构建期间需要保留该目录及其中的[内部辅助函数](vimage_internal.h)和头文件。Darling 继续使用自己的 Core Foundation、Core Graphics、转换器和 CoreVideo 路径。`compat/cf_object.c`、`compat/cfdata.c`、`compat/coregraphics.c`、`compat/cgaffine.c`、`compat/cgcontext.c`、`compat/cgcontext_path.c`、`compat/cgcontext_clip.c`、`compat/cgbitmap.c` 和 `compat/vimage_converter.c` 只编入独立运行器。两条路径的对象不能互换。
+
+补丁还移除了 `vImageLegacy.c` 中的通道置换占位函数、旧盒式卷积和双线性缩放，保留同文件中的普通卷积等其他操作。已经应用旧版补丁的源码树仍可能含有旧实现。更新时应在干净的上游基线上回放新补丁，避免同时编入两份实现。独立测试不会修改任何既有安装或 Office 前缀。

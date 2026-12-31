@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Build real Mach-O executables without an Apple SDK, Darling, Office or X11.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+make -s -C compat "$@"
+runner=build/compat/macho-run
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+sdk=tests/compat
+for tool in pdfinfo pdftoppm pdftocairo; do
+    command -v "$tool" >/dev/null || { echo "Missing $tool (Poppler utilities)" >&2; exit 1; }
+done
+python3 -c 'from PIL import Image' || { echo "Missing Python Pillow" >&2; exit 1; }
+cc=(clang -target x86_64-apple-macos10.15 -fuse-ld=lld -nostdlib -ffreestanding
+    -fstack-protector-strong -Icompat/include -I"$sdk/include" -L"$sdk")
+
+run() {
+    local name=$1 expected_rc=$2 expected_text=$3 rc=0
+    shift 3
+    timeout 10 "$runner" "$@" </dev/null > "$work/result" 2>&1 || rc=$?
+    if [[ $rc != "$expected_rc" ]] || ! grep -Fq "$expected_text" "$work/result"; then
+        cat "$work/result" >&2
+        echo "FAIL $name rc=$rc (expected $expected_rc and '$expected_text')" >&2
+        exit 1
+    fi
+    echo "PASS $name"
+}
+
+"${cc[@]}" tests/guest/hello.c -lSystem -o "$work/hello"
+"${cc[@]}" tests/m8/madvise_dontneed_test.c -lSystem -o "$work/madvise"
+"${cc[@]}" tests/m4/vimage_ops_test.c "$sdk/Accelerate.tbd" -lSystem -o "$work/vimage"
+"${cc[@]}" tests/compat/vimage_edges.c -lSystem "$sdk/Accelerate.tbd" -o "$work/edges"
+"${cc[@]}" tests/compat/vimage_converter.c -lSystem "$sdk/Accelerate.tbd" -o "$work/converter"
+"${cc[@]}" "$sdk/cgimage.c" -lSystem "$sdk/CoreGraphics.tbd" -o "$work/cgimage"
+"${cc[@]}" "$sdk/cgconsumer.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgconsumer"
+"${cc[@]}" "$sdk/cgpdfcontext.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgpdf"
+"${cc[@]}" "$sdk/cgstate.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgstate"
+"${cc[@]}" "$sdk/cgpath.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgpath"
+"${cc[@]}" "$sdk/cgclip.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgclip"
+"${cc[@]}" "$sdk/cgbitmap.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
+    "$sdk/Accelerate.tbd" -o "$work/cgbitmap"
+"${cc[@]}" "$sdk/cfdata.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfdata"
+"${cc[@]}" "$sdk/cfdata_mutable.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfdata_mutable"
+"${cc[@]}" "$sdk/cfdata_growth.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfdata_growth"
+"${cc[@]}" "$sdk/cfdata_provider.c" -lSystem "$sdk/CoreFoundation.tbd" "$sdk/CoreGraphics.tbd" \
+    "$sdk/Accelerate.tbd" -o "$work/cfdata_provider"
+"${cc[@]}" "$sdk/vimage_cgimage.c" -lSystem "$sdk/Accelerate.tbd" "$sdk/CoreGraphics.tbd" -o "$work/vimage_cgimage"
+"${cc[@]}" tests/compat/entry.c -lSystem -o "$work/entry"
+run hello 0 HELLO_MACHO_OK "$work/hello"
+run madvise 0 'PASS: madvise_dontneed_test' "$work/madvise"
+run vimage 0 'VIMAGE_OPS_TEST_OK fails=0' "$work/vimage"
+run vimage_edges 0 VIMAGE_EDGES_OK "$work/edges"
+run vimage_converter 0 VIMAGE_CONVERTER_OK "$work/converter"
+run cgimage 0 CGIMAGE_OK "$work/cgimage"
+run cgconsumer 0 CGCONSUMER_OK "$work/cgconsumer"
+run cgpdfcontext 0 CGPDFCONTEXT_OK "$work/cgpdf"
+for mode in data callback; do
+    timeout 10 "$runner" "$work/cgpdf" "$mode" </dev/null > "$work/$mode.pdf"
+done
+run cgstate 0 CGSTATE_OK "$work/cgstate"
+for mode in state invalid; do
+    timeout 10 "$runner" "$work/cgstate" "$mode" </dev/null > "$work/$mode.pdf"
+done
+run cgbitmap 0 CGBITMAP_OK "$work/cgbitmap"
+timeout 10 "$runner" "$work/cgbitmap" images </dev/null > "$work/images.pdf"
+run cgpath 0 CGPATH_OK "$work/cgpath"
+timeout 10 "$runner" "$work/cgpath" paths </dev/null > "$work/paths.pdf"
+run cgclip 0 CGCLIP_OK "$work/cgclip"
+timeout 10 "$runner" "$work/cgclip" clips </dev/null > "$work/clips.pdf"
+python3 "$sdk/check_pdf.py" "$work/data.pdf" "$work/callback.pdf" "$work/state.pdf" \
+    "$work/invalid.pdf" "$work/images.pdf" "$work/paths.pdf" "$work/clips.pdf"
+run cfdata 0 CFDATA_OK "$work/cfdata"
+run cfdata_mutable 0 CFDATA_MUTABLE_OK "$work/cfdata_mutable"
+run cfdata_growth 0 'CFDATA_GROWTH failures=0' "$work/cfdata_growth"
+run cfdata_provider 0 CFDATA_PROVIDER_OK "$work/cfdata_provider"
+run vimage_cgimage 0 VIMAGE_CGIMAGE_OK "$work/vimage_cgimage"
+run entry_rebase_weak 37 'ENTRY_OK rebased' "$work/entry" '文档 #1'
+
+# Test the private writer and allocation failures without exposing hooks to Mach-O.
+hostcc=(clang -std=c11 -Wall -Wextra -Werror -pthread -Icompat -Icompat/include
+        compat/cfdata.c compat/cf_object.c compat/coregraphics.c)
+"${hostcc[@]}" "$sdk/cgconsumer_write.c" -o "$work/cgconsumer_write"
+timeout 10 "$work/cgconsumer_write" </dev/null
+read -ra pdf_flags <<< "$("${PKG_CONFIG:-pkg-config}" --cflags --libs cairo-pdf)"
+"${hostcc[@]}" "$sdk/cfdata_alloc.c" compat/cgcontext.c compat/cgcontext_path.c compat/cgbitmap.c \
+    compat/cgcontext_clip.c compat/cgaffine.c "${pdf_flags[@]}" -lm \
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=cairo_image_surface_create,--wrap=cairo_copy_path -o "$work/cfdata_alloc"
+timeout 10 "$work/cfdata_alloc" </dev/null
+
+# An unavailable weak symbol must be null, but the same strong import must
+# prevent entry even when main would never take the branch that calls it.
+cat > "$work/missing.c" <<'C'
+extern int optional(void);
+int main(int argc, char **argv) { return argc > 1 ? optional() : 0; }
+C
+"${cc[@]}" "$work/missing.c" -lSystem -o "$work/missing"
+run missing_strong 126 'missing import: /usr/lib/libSystem.B.dylib _optional' "$work/missing"
+sed 's|/usr/lib/libSystem.B.dylib|/usr/lib/libOther.dylib|' "$sdk/libSystem.tbd" > "$work/other.tbd"
+"${cc[@]}" tests/guest/hello.c "$work/other.tbd" -o "$work/other"
+run wrong_library 126 'unsupported library: /usr/lib/libOther.dylib' "$work/other"
+printf 'static void __attribute__((constructor)) init(void) {}\nint main(void) { return 0; }\n' > "$work/init.c"
+"${cc[@]}" "$work/init.c" -lSystem -o "$work/init"
+run unsupported_init 126 'initializers' "$work/init"
+"${cc[@]}" tests/guest/hello.c -Wl,-platform_version,macos,12.0,12.0 -Wl,-fixup_chains -lSystem -o "$work/chained"
+run chained_fixups 126 'chained fixups are unsupported' "$work/chained"
+run not_macho 126 'expected a thin x86_64 Mach-O' "$runner"
+
+python3 - "$work" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+work = Path(sys.argv[1])
+original = (work / "hello").read_bytes()
+offset = 32
+for _ in range(struct.unpack_from("<I", original, 16)[0]):
+    cmd, size = struct.unpack_from("<II", original, offset)
+    data = bytearray(original)
+    if cmd == 0x80000028:  # LC_MAIN
+        struct.pack_into("<Q", data, offset + 8, len(data) + 1)
+        (work / "bad-entry").write_bytes(data)
+    if cmd == 0x19 and data[offset + 8:offset + 15] == b"__TEXT\0":
+        struct.pack_into("<I", data, offset + 60, 7)
+        (work / "rwx").write_bytes(data)
+    offset += size
+PY
+run invalid_entry 126 'LC_MAIN outside executable text' "$work/bad-entry"
+run writable_text 126 'invalid segment permissions' "$work/rwx"
+
+python3 tools/compat_imports.py "$work/vimage" "$work/edges" "$work/converter" \
+    "$work/cgimage" "$work/cgconsumer" "$work/cgpdf" "$work/cgstate" "$work/vimage_cgimage" \
+    "$work/cfdata" "$work/cfdata_provider" "$work/cgbitmap" "$work/cgpath" "$work/cgclip" \
+    "$work/cfdata_mutable" "$work/cfdata_growth" "$work/entry" "$work/missing" > "$work/imports"
+grep -q $'/Accelerate\t12\t12\t0\t0$' "$work/imports"
+grep -q $'/CoreGraphics\t113\t113\t0\t0$' "$work/imports"
+grep -q $'/CoreFoundation\t26\t26\t0\t0$' "$work/imports"
+grep -q $'libSystem.B.dylib\t[0-9]*\t[0-9]*\t1\t0$' "$work/imports"
+python3 tools/compat_imports.py --library libSystem.B.dylib "$work/entry" > "$work/symbols"
+grep -q $'\t_optional\tweak\tmissing$' "$work/symbols"
+echo 'PASS compat_imports'
+echo 'COMPAT_RESULT PASS'

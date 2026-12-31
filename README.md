@@ -1,8 +1,20 @@
 # MSOffice4Linux
 
-在 Linux 上基于 [Darling](https://github.com/darlinghq/darling) 兼容层研究、调试并运行 **Microsoft Office 2016 for Mac（16.16.27，x86_64）** 的隔离实验与补丁集合仓库。
+在 Linux 上运行 **Microsoft Office 2016 for Mac（16.16.27，x86_64）**。现有桌面启动器使用 [Darling](https://github.com/darlinghq/darling)，[独立兼容层](compat/README.md) 正按 Office 的实际导入逐步接管 macOS 接口。
 
 > **合规声明**：本仓库**不包含**任何 Microsoft 或 Apple 专有二进制、安装包、字体、文档样本、钥匙串或激活/破解工具。所有测试与展示均需使用用户**合法持有授权的 Microsoft Office 2016 副本**与合法账户。
+
+## 独立兼容层
+
+在 x86_64 Linux 上，安装 LLVM 开发文件、Clang、LLD、Make、Python 3、Pillow、pkg-config、支持 PDF 的 Cairo 开发文件和 Poppler 命令行工具后，可直接运行以下测试，无需 Darling、macOS SDK、Office 或图形会话。
+
+```bash
+tests/run_tests.sh --compat
+```
+
+新运行器能执行部分 Mach-O C 程序。它与打过补丁的 Darling 共用 [八个 vImage 接口](compat/vimage.c)，支持用 [CFMutableData](compat/cfdata.c) 编辑字节，再用数据快照创建 [Core Graphics 位图](compat/coregraphics.c) 并[转换 8 位四通道像素](compat/vimage_converter.c)。[位图上下文](compat/README.md#在位图上绘制并保存快照) 可以绘制矩形和图像、清除区域，再将快照交给 vImage。位图和 PDF 都能[填充多边形和描边](compat/README.md#绘制线段和多边形)，支持实线、虚线、线帽和转角样式。还可以[用路径或矩形裁剪](compat/README.md#用路径或矩形裁剪)绘制区域，并查询当前坐标系中的裁剪边界。[PDF 上下文](compat/README.md#输出多页-pdf) 共用绘图状态、坐标变换和透明度，通过 CGDataConsumer 把含有图像的多页 PDF 写入可变数据或交给回调。
+
+扫描本地 Word、Excel 和 PowerPoint 应用包，分别已绑定 108、106 和 106 个 CoreGraphics 强导入。每款还绑定了 12 个 Accelerate 和 25 个 CoreFoundation 强导入。**完整 Office 仍需 Darling**。详见[支持范围、导入清单和构建方法](compat/README.md)。
 
 ## 效果展示（M10-P）
 
@@ -71,6 +83,7 @@ tools/apply_patches.sh upstream/darling
 # 3. 隔离构建与安装 Darling（示例，请按环境调整构建参数）
 cmake -S upstream/darling -B build-m2 -G Ninja \
   -DCMAKE_INSTALL_PREFIX="$PWD/opt/darling-m2" \
+  -DMSOFFICE_COMPAT_DIR="$PWD/compat" \
   -DDARLING_ENABLE_ROOTLESS=ON
 cmake --build build-m2 -j"$(nproc)"
 cmake --install build-m2
@@ -117,6 +130,7 @@ tools/run_office_desktop.sh powerpoint --kill
 统一主入口为 [tests/run_tests.sh](tests/run_tests.sh)（脚本自动推导仓库根目录，无硬编码路径）：
 
 ```bash
+tests/run_tests.sh --compat          # Linux 直接运行 Mach-O C 测试和检查导入清单
 tests/run_tests.sh --fast            # 日常回归含 nib 加载、控件动作、应用重开、Apple Event 文件转换、跨进程打开文档（含模态面板和自定义事件处理器）、文档控制器回调、X11 模态窗口和三应用快速冒烟，共 75 项
 tests/run_tests.sh --full            # 追加 Mach-O 扫描、M1/M2 差异、裁剪测试，检查 slim 根卷、/dev/null、时区及 Word 与 PowerPoint 启动
 tests/run_tests.sh --soak            # 稳定性压测：Word 10× 打开 .docx + PowerPoint 10× 启动
@@ -131,6 +145,7 @@ tests/run_tests.sh --fast --rebuild  # 强制重编全部 guest 测试二进制�
 .
 ├── README.md                  # 项目总览与快速入口
 ├── LICENSE                    # MIT 许可证及上游补丁许可声明
+├── compat/                    # 独立 Mach-O 运行器、接口绑定和共享 vImage 实现
 ├── docs/screenshots/          # 精选无隐私渲染展示截图
 ├── patches/                   # 按模块重整导出的 38 个标准 Darling 补丁与 MANIFEST.md
 ├── reports/                   # M0–M10-P 报告总索引、空间审计与 PUBLISH-AUDIT.md

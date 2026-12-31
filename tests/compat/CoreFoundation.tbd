@@ -1,0 +1,16 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ _CFRetain, _CFRelease, _CFGetRetainCount, _CFGetTypeID,
+               _kCFAllocatorDefault, _kCFAllocatorSystemDefault, _kCFAllocatorMalloc,
+               _kCFAllocatorNull, _CFAllocatorGetDefault, _CFAllocatorAllocate,
+               _CFAllocatorDeallocate, _CFDataGetTypeID, _CFDataCreate,
+               _CFDataCreateCopy, _CFDataCreateWithBytesNoCopy, _CFDataGetLength,
+               _CFDataGetBytePtr, _CFDataGetBytes, _CFDataCreateMutable,
+               _CFDataCreateMutableCopy, _CFDataGetMutableBytePtr, _CFDataSetLength,
+               _CFDataIncreaseLength, _CFDataAppendBytes, _CFDataReplaceBytes,
+               _CFDataDeleteBytes ]
+...

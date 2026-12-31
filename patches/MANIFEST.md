@@ -2,7 +2,9 @@
 
 本目录包含自 Darling M0 上游基线（`9d3e7fc337a4533cb6337d222e682cbb32b81914`）起至 `M11`（含 SysV SHM/MIT-SHM、Onyx2D SSE2/BGRA8 优化、Linux 原生 WebKit2GTK 4.1 WebView 与补丁模块化重整）的全部 **38 个**补丁序列。
 所有补丁已按仓库分层导出（`darling` 主树仅含源码补丁，不含纯子模块指针提交；`cocotron` 已按 5 个顶层模块重整为零重叠补丁），并沿用对应 Darling 上游开源许可证。
-导出时已将补丁头作者字段匿名化为 `DarlingOffice Contributor <dev@local>`，未改动任何 diff 内容。
+导出时已将补丁头作者字段匿名化为 `DarlingOffice Contributor <dev@local>`。
+
+Darling 的 `0010` 从 [compat/vimage.c](../compat/vimage.c) 编译八个图像接口，移除 `vImageLegacy.c` 中的通道置换占位函数、旧盒式卷积、双线性缩放及其专用辅助代码，并更新 `Accelerate/tests/vImageTest.c` 的置换和缩放断言。下表的 Darling 目标 SHA 记录调整前的导出来源。构建时请保留 `compat/`，非默认目录布局需[指定源码路径](../compat/README.md#与现有-office-运行时共用源码)。
 
 使用 [tools/apply_patches.sh](../tools/apply_patches.sh) 可一键校验或应用：
 
@@ -36,7 +38,7 @@ tools/apply_patches.sh /path/to/darling           # 检出基线并应用全部�
 - `0007-CoreServices-implement-CSIdentity-current-user-query.patch` — [PATCH 07/11] CoreServices: implement CSIdentity current-user query
 - `0008-LaunchServices-make-database-schema-creation-transac.patch` — [PATCH 08/11] LaunchServices: make database schema creation
 - `0009-hostcerts-use-unique-temporary-files-and-keep-anchor.patch` — [PATCH 09/11] hostcerts: use unique temporary files and keep anchor
-- `0010-Update-cocotron-corefoundation-and-foundation-for-Of.patch` — [PATCH 10/11] Update cocotron, corefoundation and foundation for
+- `0010-Update-cocotron-corefoundation-and-foundation-for-Of.patch` — 共用独立 vImage 实现并添加登录钥匙串代理
 - `0011-Fix-PPT-Ribbon-tracking-shadow-surface-alpha-and-GL_.patch` — [PATCH 11/11] Fix PPT Ribbon tracking, shadow surface alpha, and
 - `0012-WebKit-add-Linux-native-WebKit2GTK-4.1-helper-and-br.patch` — [PATCH] WebKit: add Linux native WebKit2GTK 4.1 helper and bridge for WebView/WKWebView
 
