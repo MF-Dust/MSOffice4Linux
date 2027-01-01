@@ -19,8 +19,11 @@ struct CGColor {
 };
 
 #define COLOR_NAME(symbol) \
-    static const char symbol##_name[] = #symbol; \
-    const CFStringRef symbol = (CFStringRef)symbol##_name
+    static const struct __CFString symbol##_name = { \
+        .length = sizeof(#symbol) - 1, .byte_count = sizeof(#symbol) - 1, \
+        .characters = u"" #symbol, .bytes = #symbol, \
+    }; \
+    const CFStringRef symbol = &symbol##_name
 COLOR_NAME(kCGColorSpaceSRGB);
 COLOR_NAME(kCGColorSpaceGenericRGB);
 COLOR_NAME(kCGColorSpaceGenericGray);
@@ -36,7 +39,7 @@ CGColorSpaceRef const cg_device_gray = &device_gray;
 CGColorSpaceRef const cg_device_rgb = &device_rgb;
 
 static struct CGColorSpace generic_gray = {
-    .model = kCGColorSpaceModelMonochrome, .name = (CFStringRef)kCGColorSpaceGenericGray_name,
+    .model = kCGColorSpaceModelMonochrome, .name = &kCGColorSpaceGenericGray_name,
 };
 static struct CGColor black = {.space = &generic_gray, .components = {0, 1}};
 static struct CGColor white = {.space = &generic_gray, .components = {1, 1}};

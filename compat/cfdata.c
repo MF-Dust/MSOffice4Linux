@@ -9,7 +9,7 @@ const CFAllocatorRef kCFAllocatorSystemDefault = (CFAllocatorRef)&allocator_ids[
 const CFAllocatorRef kCFAllocatorMalloc = (CFAllocatorRef)&allocator_ids[1];
 const CFAllocatorRef kCFAllocatorNull = (CFAllocatorRef)&allocator_ids[2];
 
-static bool uses_malloc(CFAllocatorRef allocator)
+bool cf_allocator_uses_malloc(CFAllocatorRef allocator)
 {
     return !allocator || allocator == kCFAllocatorSystemDefault || allocator == kCFAllocatorMalloc;
 }
@@ -22,12 +22,12 @@ CFAllocatorRef CFAllocatorGetDefault(void)
 void *CFAllocatorAllocate(CFAllocatorRef allocator, CFIndex size, CFOptionFlags hint)
 {
     (void)hint;
-    return uses_malloc(allocator) && size > 0 ? malloc((size_t)size) : NULL;
+    return cf_allocator_uses_malloc(allocator) && size > 0 ? malloc((size_t)size) : NULL;
 }
 
 void CFAllocatorDeallocate(CFAllocatorRef allocator, void *ptr)
 {
-    if (uses_malloc(allocator))
+    if (cf_allocator_uses_malloc(allocator))
         free(ptr);
 }
 
@@ -91,7 +91,7 @@ static void free_external_bytes(void *obj)
 CFDataRef CFDataCreateWithBytesNoCopy(CFAllocatorRef allocator, const UInt8 *bytes, CFIndex length,
                                       CFAllocatorRef bytesDeallocator)
 {
-    if (!valid_bytes(bytes, length) || (!uses_malloc(bytesDeallocator) && bytesDeallocator != kCFAllocatorNull))
+    if (!valid_bytes(bytes, length) || (!cf_allocator_uses_malloc(bytesDeallocator) && bytesDeallocator != kCFAllocatorNull))
         return NULL;
     struct __CFData *data = CFAllocatorAllocate(allocator, sizeof(*data), 0);
     if (!data)
@@ -100,7 +100,7 @@ CFDataRef CFDataCreateWithBytesNoCopy(CFAllocatorRef allocator, const UInt8 *byt
     data->mode = IMMUTABLE;
     data->bytes = bytes ? (UInt8 *)bytes : data->storage;
     data->length = data->capacity = length;
-    cf_publish(&data->base, CF_DATA, bytes && uses_malloc(bytesDeallocator) ? free_external_bytes : NULL);
+    cf_publish(&data->base, CF_DATA, bytes && cf_allocator_uses_malloc(bytesDeallocator) ? free_external_bytes : NULL);
     return data;
 }
 

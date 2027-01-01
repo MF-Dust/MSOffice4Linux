@@ -15,7 +15,7 @@ exports:
                _CGColorGetComponents, _CGColorGetAlpha, _CGColorEqualToColor,
                _CGGradientCreateWithColorComponents, _CGGradientRetain, _CGGradientRelease,
                _CGGradientGetTypeID, _CGContextDrawLinearGradient, _CGContextDrawRadialGradient,
-               _CGDataProviderCreateWithData, _CGDataProviderCreateWithFilename,
+               _CGDataProviderCreateWithData, _CGDataProviderCreateWithFilename, _CGDataProviderCreateWithURL,
                _CGDataProviderCreateWithCFData, _CGDataProviderCreateSequential, _CGDataProviderCopyData,
                _CGDataProviderRetain, _CGDataProviderRelease,
                _CGDataConsumerCreate, _CGDataConsumerCreateWithCFData, _CGDataConsumerRetain,

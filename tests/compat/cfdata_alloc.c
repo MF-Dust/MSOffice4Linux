@@ -1,9 +1,11 @@
 // Native link-time failures. No hooks in the runner or guest ABI.
 #define _POSIX_C_SOURCE 200809L
+#include "cf_internal.h"
 #include "coregraphics_internal.h"
 #include <cairo.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -90,6 +92,444 @@ ssize_t __wrap_read(int fd, void *buffer, size_t count)
         return 1;
     }
     return n;
+}
+
+static int test_string(void)
+{
+    const UniChar input[] = {'a', 0xd83d, 0xde00, 0, 'b'};
+    fail_at = 1;
+    REQUIRE(!CFStringCreateWithCharacters(NULL, input, 5) && !fail_at);
+    CFStringRef s = CFStringCreateWithCharacters(NULL, input, 5);
+    REQUIRE(s);
+    const UInt8 utf8[] = "a😀\0b";
+    const CFStringEncoding encodings[] = {kCFStringEncodingUTF8, kCFStringEncodingUTF16, kCFStringEncodingASCII};
+    for (int i = 0; i < 3; ++i) {
+        const UInt8 *src = i == 1 ? (const UInt8 *)input : utf8;
+        CFIndex size = i == 1 ? sizeof(input) : sizeof(utf8) - 1;
+        fail_at = 1;
+        REQUIRE(!CFStringCreateWithBytes(NULL, src, size, encodings[i], 0) && !fail_at);
+        CFStringRef retry = CFStringCreateWithBytes(NULL, src, size, encodings[i], 0);
+        REQUIRE(retry && (i == 2 || CFEqual(retry, s)));
+        CFRelease(retry);
+    }
+    fail_at = 1;
+    REQUIRE(!CFStringCreateCopy(NULL, s) && !fail_at);
+    fail_at = 1;
+    REQUIRE(!CFStringCreateWithSubstring(NULL, s, CFRangeMake(1, 2)) && !fail_at);
+    REQUIRE(CFGetRetainCount(s) == 1);
+    CFStringRef face = CFStringCreateWithSubstring(NULL, s, CFRangeMake(1, 2));
+    CFStringRef copy = CFStringCreateCopy(NULL, s);
+    CFRelease(s);
+    REQUIRE(face && copy);
+    UniChar out[5];
+    char bytes[5];
+    fail_at = 1;
+    CFStringGetCharacters(copy, CFRangeMake(0, 5), out);
+    REQUIRE(!memcmp(out, input, sizeof(input)) && CFStringGetCharactersPtr(copy));
+    REQUIRE(CFStringGetCString(face, bytes, sizeof(bytes), kCFStringEncodingUTF8));
+    REQUIRE(!strcmp(bytes, "😀") && fail_at == 1);
+    UInt8 encoded[12];
+    CFIndex used;
+    for (int i = 0; i < 3; ++i) {
+        CFIndex measured;
+        CFRange all = CFRangeMake(0, 5);
+        REQUIRE(CFStringGetBytes(copy, all, encodings[i], '?', 1, NULL, 0, &measured) == 5);
+        REQUIRE(CFStringGetBytes(copy, all, encodings[i], '?', 1, encoded, sizeof(encoded), &used) == 5);
+        REQUIRE(measured == used && fail_at == 1);
+    }
+    fail_at = 0;
+    for (int i = 0; i < 3; ++i) {
+        CFIndex size;
+        REQUIRE(CFStringGetBytes(copy, CFRangeMake(0, 5), encodings[i], '?', 1,
+                                 encoded, sizeof(encoded), &size) == 5);
+        // Non-UTF-8 paths allocate the byte buffer before its CFData owner.
+        for (int n = 1; n <= (i == 0 ? 1 : 2); ++n) {
+            fail_at = n;
+            REQUIRE(!CFStringCreateExternalRepresentation(NULL, copy, encodings[i], '?') && !fail_at);
+            REQUIRE(CFGetRetainCount(copy) == 1);
+        }
+        CFDataRef data = CFStringCreateExternalRepresentation(NULL, copy, encodings[i], '?');
+        REQUIRE(data && CFDataGetLength(data) == size && !memcmp(CFDataGetBytePtr(data), encoded, size));
+        fail_at = 1;
+        REQUIRE(!CFStringCreateFromExternalRepresentation(NULL, data, encodings[i]) && !fail_at);
+        REQUIRE(CFGetRetainCount(data) == 1 && !memcmp(CFDataGetBytePtr(data), encoded, size));
+        CFStringRef decoded = CFStringCreateFromExternalRepresentation(NULL, data, encodings[i]);
+        CFRelease(data);
+        REQUIRE(decoded && (i == 2 ? CFStringGetCharacterAtIndex(decoded, 1) == '?' : CFEqual(decoded, copy)));
+        CFRelease(decoded);
+    }
+    CFRelease(copy);
+    CFRelease(face);
+    return 0;
+}
+
+static int test_pascal(void)
+{
+    const UInt8 input[] = {4, 'A', 0, 0xdb, 0xf0};
+    const UInt8 utf8[] = {8, 'A', 0, 0xe2, 0x82, 0xac, 0xef, 0xa3, 0xbf};
+    CFStringEncoding enc = CFStringGetSystemEncoding();
+    fail_at = 1;
+    REQUIRE(!CFStringCreateWithPascalString(NULL, input, enc) && !fail_at);
+    CFStringRef s = CFStringCreateWithPascalString(NULL, input, enc);
+    REQUIRE(s && CFStringGetLength(s) == 4);
+    Str255 out;
+    fail_at = 1;
+    REQUIRE(CFStringGetPascalString(s, out, sizeof(out), kCFStringEncodingUTF8));
+    REQUIRE(!memcmp(out, utf8, sizeof(utf8)) && fail_at == 1);
+    REQUIRE(!CFStringCreateWithPascalString(NULL, out, kCFStringEncodingUTF8) && !fail_at);
+    CFStringRef copy = CFStringCreateWithPascalString(NULL, out, kCFStringEncodingUTF8);
+    CFRelease(s);
+    REQUIRE(copy && CFStringGetPascalString(copy, out, sizeof(out), enc));
+    REQUIRE(!memcmp(out, input, sizeof(input)) && CFGetRetainCount(copy) == 1);
+    CFRelease(copy);
+    return 0;
+}
+
+static int test_numbers(void)
+{
+    // A short numeric prefix needs no heap buffer even with a long suffix.
+    UniChar input[512];
+    for (size_t i = 0; i < sizeof(input) / sizeof(*input); ++i)
+        input[i] = '0';
+    memcpy(input, u"12.5pt", 6 * sizeof(*input));
+    CFStringRef short_number = CFStringCreateWithCharacters(NULL, input, 512);
+    memcpy(input, u"-00000", 6 * sizeof(*input));
+    memcpy(input + 508, u"42.5", 4 * sizeof(*input));
+    CFStringRef long_number = CFStringCreateWithCharacters(NULL, input, 512);
+    REQUIRE(short_number && long_number);
+    fail_at = 1;
+    REQUIRE(CFStringGetDoubleValue(short_number) == 12.5 && fail_at == 1);
+    REQUIRE(CFStringGetIntValue(long_number) == -42 && fail_at == 1);
+    REQUIRE(CFStringGetDoubleValue(long_number) == 0 && !fail_at);
+    REQUIRE(CFGetRetainCount(long_number) == 1 && CFStringGetLength(long_number) == 512);
+    REQUIRE(CFStringGetDoubleValue(long_number) == -42.5);
+
+    // Exercise the caller's LC_NUMERIC when available, including locales
+    // with a decimal comma. The scanner must leave the thread locale alone.
+    locale_t numeric = newlocale(LC_NUMERIC_MASK, "", (locale_t)0);
+    if (numeric) {
+        CFStringRef comma = CFStringCreateWithCharacters(NULL, u"12,5", 4);
+        REQUIRE(comma);
+        locale_t previous = uselocale(numeric);
+        REQUIRE(previous);
+        REQUIRE(CFStringGetDoubleValue(short_number) == 12.5 && CFStringGetDoubleValue(comma) == 12);
+        REQUIRE(uselocale(previous) == numeric);
+        CFRelease(comma);
+        freelocale(numeric);
+    }
+    CFRelease(short_number);
+    CFRelease(long_number);
+    return 0;
+}
+
+static int test_find(void)
+{
+    // Exercise growth of both folded strings, the offset map, mark
+    // reordering and the heap prefix table. Fail each allocation in turn.
+    UniChar input[260];
+    for (size_t i = 0; i < sizeof(input) / sizeof(*input); ++i)
+        input[i] = 'a';
+    input[258] = 0x0308;
+    input[259] = 0x0323;
+    CFStringRef text = CFStringCreateWithCharacters(NULL, input, 260);
+    CFStringRef pattern = CFStringCreateWithCharacters(NULL, input + 130, 130);
+    REQUIRE(text && pattern);
+    fail_at = 1;
+    REQUIRE(CFStringHasSuffix(text, pattern) && fail_at == 1);
+    fail_at = 0;
+    for (int mode = 0; mode < 2; ++mode) {
+        CFStringCompareFlags flags = mode ? kCFCompareNonliteral | kCFCompareCaseInsensitive : 0;
+        int attempt = 1;
+        for (; attempt <= 32; ++attempt) {
+            CFRange result = {11, 12};
+            fail_at = attempt;
+            Boolean ok = CFStringFindWithOptions(text, pattern, CFRangeMake(0, 260), flags, &result);
+            int pending = fail_at;
+            fail_at = 0;
+            REQUIRE(CFGetRetainCount(text) == 1 && CFGetRetainCount(pattern) == 1);
+            if (pending) {
+                REQUIRE(ok && result.location == 130 && result.length == 130);
+                break;
+            }
+            REQUIRE(!ok && result.location == 11 && result.length == 12);
+            result = CFStringFind(text, pattern, flags);
+            REQUIRE(result.location == 130 && result.length == 130);
+        }
+        REQUIRE(attempt > 1 && attempt <= 32);
+    }
+    CFRelease(pattern);
+    CFRelease(text);
+    return 0;
+}
+
+static int test_fields(void)
+{
+    // Ten long separators exercise heap KMP prefixes, Unicode folding,
+    // substring and range allocation, and repeated array growth.
+    UniChar units[660];
+    for (size_t i = 0; i < 660; ++i)
+        units[i] = i % 66 ? 'x' : 0xe9;
+    CFStringRef text = CFStringCreateWithCharacters(NULL, units, 660);
+    CFStringRef sep = CFStringCreateWithCharacters(NULL, units, 66);
+    CFRange all = CFRangeMake(0, 660);
+    CFStringCompareFlags flags = kCFCompareCaseInsensitive | kCFCompareBackwards;
+    CFArrayRef parts = CFStringCreateArrayBySeparatingStrings(NULL, text, sep);
+    CFArrayRef hits = CFStringCreateArrayWithFindResults(NULL, text, sep, all, flags);
+    REQUIRE(text && sep && parts && hits && CFArrayGetCount(parts) == 11 && CFArrayGetCount(hits) == 10);
+    for (int mode = 0; mode < 4; ++mode) {
+        int attempt = 1;
+        for (; attempt <= 64; ++attempt) {
+            fail_at = attempt;
+            CFTypeRef result;
+            switch (mode) {
+            case 0: result = CFStringCreateArrayBySeparatingStrings(NULL, text, sep); break;
+            case 1: result = CFStringCreateArrayWithFindResults(NULL, text, sep, all, flags); break;
+            case 2: result = CFArrayCreateCopy(NULL, hits); break;
+            default: result = CFStringCreateByCombiningStrings(NULL, parts, sep); break;
+            }
+            int pending = fail_at;
+            fail_at = 0;
+            REQUIRE(!!result == !!pending);
+            REQUIRE(CFGetRetainCount(text) == 1 && CFGetRetainCount(sep) == 1);
+            REQUIRE(CFGetRetainCount(parts) == 1 && CFGetRetainCount(hits) == 1);
+            if (result) {
+                REQUIRE(CFEqual(result, mode == 0 ? parts : mode == 3 ? (CFTypeRef)text : hits));
+                CFRelease(result);
+                break;
+            }
+        }
+        REQUIRE(attempt > 1 && attempt <= 64);
+    }
+    CFRelease(hits);
+    CFRelease(parts);
+
+    // A synthetic length lets us reach the size checks without huge
+    // allocations. Neither the characters nor the allocator may be used.
+    struct __CFString *huge = calloc(1, sizeof(*huge));
+    REQUIRE(huge);
+    huge->length = PTRDIFF_MAX / 6;
+    cf_publish(&huge->object, CF_STRING, NULL);
+    const void *values[] = {text, huge, huge};
+    CFArrayRef repeated = CFArrayCreate(NULL, values, 3, NULL);
+    CFArrayRef small = CFArrayCreate(NULL, (const void *[]){text, text, text}, 3, NULL);
+    REQUIRE(small && repeated);
+    fail_at = 1;
+    REQUIRE(!CFStringCreateByCombiningStrings(NULL, repeated, sep) && fail_at == 1);
+    REQUIRE(!CFStringCreateByCombiningStrings(NULL, small, huge) && fail_at == 1);
+    fail_at = 0;
+    CFRelease(repeated);
+    CFRelease(small);
+    CFRelease(huge);
+    CFRelease(text);
+    CFRelease(sep);
+    return 0;
+}
+
+static int test_compare(void)
+{
+    UniChar x[260], y[260];
+    for (int i = 0; i < 260; ++i)
+        x[i] = y[i] = 'a';
+    x[0] = 'A';
+    x[257] = y[257] = 0x0308;
+    x[258] = y[258] = 0x0323;
+    x[259] = 'b';
+    CFStringRef a = CFStringCreateWithCharacters(NULL, x, 260);
+    CFStringRef b = CFStringCreateWithCharacters(NULL, y, 260);
+    CFStringRef num = CFStringCreateWithCharacters(NULL, u"A02a2", 5);
+    CFStringRef key = CFStringCreateWithCharacters(NULL, u"a2A10", 5);
+    REQUIRE(a && b && num && key);
+    CFStringCompareFlags flags = kCFCompareCaseInsensitive | kCFCompareNumerically;
+    fail_at = 1;
+    REQUIRE(CFStringCompare(a, b, 0) == kCFCompareLessThan);
+    REQUIRE(CFStringCompare(num, key, flags) == kCFCompareLessThan && fail_at == 1);
+    fail_at = 0;
+    CFRelease(num);
+    CFRelease(key);
+
+    // Fail each growth and mark reordering allocation in both operands.
+    // Literal order and the complete folded order deliberately differ.
+    flags = kCFCompareCaseInsensitive | kCFCompareNonliteral;
+    int attempt = 1;
+    for (; attempt <= 32; ++attempt) {
+        fail_at = attempt;
+        CFComparisonResult result = CFStringCompare(a, b, flags);
+        int pending = fail_at;
+        fail_at = 0;
+        REQUIRE(CFGetRetainCount(a) == 1 && CFGetRetainCount(b) == 1);
+        if (pending) {
+            REQUIRE(result == kCFCompareGreaterThan);
+            break;
+        }
+        REQUIRE(result == kCFCompareLessThan);
+        REQUIRE(CFStringCompare(a, b, flags) == kCFCompareGreaterThan);
+    }
+    REQUIRE(attempt > 2 && attempt <= 32);
+    CFRelease(a);
+    CFRelease(b);
+    return 0;
+}
+
+static CFComparisonResult compare_lengths(const void *left, const void *right, void *context)
+{
+    ++*(int *)context;
+    CFIndex a = CFStringGetLength(left), b = CFStringGetLength(right);
+    return (a > b) - (a < b);
+}
+
+static int test_array(void)
+{
+    CFStringRef item = CFStringCreateWithCString(NULL, "test", kCFStringEncodingASCII);
+    const void *values[] = {kCGColorBlack, item, item, item};
+    CFArrayRef source = CFArrayCreate(NULL, values, 4, &kCFTypeArrayCallBacks);
+    REQUIRE(item && source && CFGetRetainCount(item) == 4);
+    for (int n = 1; n <= 2; ++n) {
+        fail_at = n;
+        REQUIRE(!CFArrayCreate(NULL, values, 4, &kCFTypeArrayCallBacks) && !fail_at);
+        fail_at = n;
+        REQUIRE(!CFArrayCreateMutableCopy(NULL, 0, source) && !fail_at);
+        REQUIRE(CFGetRetainCount(source) == 1 && CFGetRetainCount(item) == 4);
+    }
+    CFMutableArrayRef a = CFArrayCreateMutableCopy(NULL, 0, source);
+    REQUIRE(a && CFGetRetainCount(item) == 7);
+    CFRange all = CFRangeMake(0, 4);
+    fail_at = 1;
+    CFArrayAppendArray(a, a, all);
+    REQUIRE(!fail_at && CFEqual(a, source) && CFGetRetainCount(item) == 7);
+    fail_at = 1;
+    CFArrayInsertValueAtIndex(a, 2, item);
+    REQUIRE(!fail_at && CFEqual(a, source) && CFGetRetainCount(item) == 7);
+    int comparisons = 0;
+    fail_at = 1;
+    CFArraySortValues(a, all, compare_lengths, &comparisons);
+    REQUIRE(!fail_at && !comparisons && CFEqual(a, source));
+    CFArraySortValues(a, all, compare_lengths, &comparisons);
+    REQUIRE(comparisons && CFArrayGetValueAtIndex(a, 3) == kCGColorBlack);
+    CFArrayAppendArray(a, a, all);
+    REQUIRE(CFArrayGetCount(a) == 8 && CFGetRetainCount(item) == 10);
+    CFRelease(source);
+    for (int n = 1; n <= 16; ++n) {
+        fail_at = n;
+        CFStringRef desc = CFCopyDescription(a);
+        REQUIRE(!!desc == !!fail_at && CFGetRetainCount(a) == 1 && CFGetRetainCount(item) == 7);
+        CFRelease(desc);
+        if (fail_at)
+            break;
+    }
+    REQUIRE(fail_at == 1);
+    fail_at = 0;
+    CFRelease(a);
+    REQUIRE(CFGetRetainCount(item) == 1);
+    CFRelease(item);
+    return 0;
+}
+
+static int test_url_edits(void)
+{
+    const UInt8 folder[] = "/tmp/documents";
+    const UInt8 path[] = "dir/report.xlsx";
+    CFURLRef base = CFURLCreateFromFileSystemRepresentation(NULL, folder, sizeof(folder) - 1, true);
+    REQUIRE(base);
+    CFURLRef url = CFURLCreateFromFileSystemRepresentationRelativeToBase(NULL, path, sizeof(path) - 1, false, base);
+    CFRelease(base);
+    CFStringRef part = CFStringCreateWithFileSystemRepresentation(NULL, "副本 #1%");
+    REQUIRE(url && CFURLGetBaseURL(url) == base && part);
+    // Fail each allocation in turn, then check the first successful retry.
+    enum { NAME, EXTENSION, PARENT, CHILD, APPEND, DELETE, UNCHANGED, PATH, SCHEME, BYTES, UNBASED };
+    for (int op = NAME; op <= UNBASED; ++op) {
+        int n;
+        for (n = 1; n <= 16; ++n) {
+            CFTypeRef copy = NULL;
+            fail_at = n;
+            switch (op) {
+            case NAME: copy = CFURLCopyLastPathComponent(url); break;
+            case EXTENSION: copy = CFURLCopyPathExtension(url); break;
+            case PARENT: copy = CFURLCreateCopyDeletingLastPathComponent(NULL, url); break;
+            case CHILD: copy = CFURLCreateCopyAppendingPathComponent(NULL, url, part, true); break;
+            case APPEND: copy = CFURLCreateCopyAppendingPathExtension(NULL, url, part); break;
+            case DELETE: copy = CFURLCreateCopyDeletingPathExtension(NULL, url); break;
+            case UNCHANGED: copy = CFURLCreateCopyDeletingPathExtension(NULL, base); break;
+            case PATH: copy = CFURLCopyPath(url); break;
+            case SCHEME: copy = CFURLCopyScheme(url); break;
+            case BYTES:
+            case UNBASED:
+                copy = CFURLCreateAbsoluteURLWithBytes(NULL, path, sizeof(path) - 1, kCFStringEncodingUTF8,
+                                                       op == BYTES ? base : NULL, false);
+                break;
+            }
+            REQUIRE(!!copy == !!fail_at);
+            CFRelease(copy);
+            REQUIRE(CFGetRetainCount(base) == 1 && CFGetRetainCount(url) == 1 && CFGetRetainCount(part) == 1);
+            REQUIRE(CFGetRetainCount(CFURLGetString(url)) == 1 && CFGetRetainCount(CFURLGetString(base)) == 1);
+            if (fail_at)
+                break;
+        }
+        REQUIRE(n > 1 && n <= 16 && fail_at == 1);
+        fail_at = 0;
+    }
+    CFRelease(part);
+    CFRelease(url);
+    return 0;
+}
+
+static int test_file_url(void)
+{
+    char name[] = "url-file-XXXXXX", directory[] = "url-dir-XXXXXX";
+    int fd = mkstemp(name);
+    REQUIRE(fd >= 0 && write(fd, "abc", 3) == 3 && !close(fd));
+    REQUIRE(mkdtemp(directory));
+
+    // Fail every allocation, including creation of the implicit base URL.
+    CFURLRef url = NULL;
+    for (int n = 1; n <= 16; ++n) {
+        fail_at = n;
+        url = CFURLCreateFromFileSystemRepresentation(NULL, (const UInt8 *)name, strlen(name), false);
+        if (fail_at)
+            break;
+        REQUIRE(!url);
+    }
+    REQUIRE(url && fail_at == 1);
+    fail_at = 0;
+    CFStringRef string = CFURLGetString(url);
+    CFURLRef base = CFURLGetBaseURL(url);
+    REQUIRE(base && string && CFGetRetainCount(string) == 1);
+    for (int n = 1; n <= 16; ++n) {
+        fail_at = n;
+        CFURLRef parsed = CFURLCreateWithString(NULL, string, base);
+        if (fail_at) {
+            REQUIRE(parsed);
+            CFRelease(parsed);
+            break;
+        }
+        REQUIRE(!parsed && CFGetRetainCount(base) == 1 && CFGetRetainCount(string) == 1);
+    }
+    REQUIRE(fail_at == 1 && CFGetRetainCount(base) == 1 && CFGetRetainCount(string) == 1);
+    fail_at = 0;
+
+    // Changing cwd after creation must not redirect a relative file URL.
+    REQUIRE(!chdir(directory) && !CGDataProviderCreateWithFilename(name));
+    UInt8 out[] = {42, 42};
+    fail_at = 1;
+    REQUIRE(!CFURLGetFileSystemRepresentation(url, true, out, sizeof(out)) && !fail_at && out[0] == 42);
+    CGDataProviderRef p = NULL;
+    for (int n = 1; n <= 16; ++n) {
+        fail_at = n;
+        p = CGDataProviderCreateWithURL(url);
+        REQUIRE(fcntl(fd, F_GETFD) == -1 && errno == EBADF);
+        REQUIRE(CFGetRetainCount(url) == 1 && CFGetRetainCount(base) == 1);
+        if (fail_at)
+            break;
+        REQUIRE(!p);
+    }
+    REQUIRE(p && fail_at == 1);
+    fail_at = 0;
+    CFRelease(url);
+    REQUIRE(!chdir("..") && !rmdir(directory) && !truncate(name, 0) && !unlink(name));
+    CFDataRef copy = CGDataProviderCopyData(p);
+    CGDataProviderRelease(p);
+    REQUIRE(copy && CFDataGetLength(copy) == 3 && !memcmp(CFDataGetBytePtr(copy), "abc", 3));
+    CFRelease(copy);
+    return 0;
 }
 
 static int test_file_provider(void)
@@ -634,7 +1074,9 @@ static int test_bitmap(void)
 
 int main(void)
 {
-    if (test_file_provider() || test_sequential() || test_png() || test_consumer() || test_color() || test_pdf() ||
+    if (test_string() || test_pascal() || test_numbers() || test_find() || test_fields() || test_compare() || test_array() ||
+        test_file_provider() || test_file_url() || test_url_edits() || test_sequential() ||
+        test_png() || test_consumer() || test_color() || test_pdf() ||
         test_bitmap() || test_crop() || test_path() || test_clip())
         return 1;
     const UInt8 input[] = {1, 0, 3, 4};

@@ -4,7 +4,7 @@
 
 ## 不安装 Darling 也能验证
 
-在仓库根目录执行。需要 GNU Make、C11 和 C++17 编译器、LLVM 开发文件与 `llvm-config`、`pkg-config`、libpng 和带 PDF 后端的 Cairo 开发文件。运行 `pkg-config --modversion cairo-pdf libpng` 可检查图形依赖。测试还需要 Clang、`ld64.lld`、Python 3、Pillow、Bash 及 Poppler 的 `pdfinfo`、`pdftoppm` 和 `pdftocairo`。本轮在 LLVM 23 上验证。多版本环境可设置 `LLVM_CONFIG`。
+在仓库根目录执行。需要 GNU Make、C11 和 C++17 编译器、LLVM 开发文件与 `llvm-config`、`pkg-config`、ICU、libpng 和带 PDF 后端的 Cairo 开发文件。运行 `pkg-config --modversion cairo-pdf libpng icu-uc` 可检查图形和字符串依赖。测试还需要 Clang、`ld64.lld`、Python 3、Pillow、Bash 及 Poppler 的 `pdfinfo`、`pdftoppm` 和 `pdftocairo`。本轮在 LLVM 23 上验证。多版本环境可设置 `LLVM_CONFIG`。
 
 ```bash
 tests/run_tests.sh --compat --rebuild
@@ -33,11 +33,31 @@ python3 tools/compat_imports.py --library CoreFoundation "/path/to/Microsoft Wor
 
 | 应用 | Accelerate | CoreGraphics | CoreFoundation |
 |---|---:|---:|---:|
-| Word | 12/15 | 194/288 | 25/608 |
-| Excel | 12/15 | 192/284 | 25/594 |
-| PowerPoint | 12/15 | 193/314 | 25/603 |
+| Word | 12/15 | 197/288 | 99/608 |
+| Excel | 12/15 | 195/284 | 99/594 |
+| PowerPoint | 12/15 | 196/314 | 99/603 |
 
-单看主程序，Word、Excel、PowerPoint 的 CoreGraphics 强导入分别已绑定 74/83、75/88 和 92/135。三者共同强导入的 41 个 CoreGraphics 符号均已绑定。Excel 和 PowerPoint 仍缺 `CGDataProviderCreateWithURL`。扫描整个应用包时，三者共同强导入的 283 个 CoreGraphics 符号中已绑定 191 个。三包共同导入的 27 个 `CGPath` 接口和 `CGContextAddPath` 都已绑定。Word 主程序还使用相切圆弧，PowerPoint 主程序使用椭圆添加与描边，Excel 主程序使用路径遍历。
+三款主程序的 CoreFoundation 强导入分别已绑定 62/179、52/149 和 44/144。Excel 主程序强导入 `CFStringCreateArrayWithFindResults`。在三个应用包的 556 个映像中，分别有 32、3 和 12 个强导入 `CFStringCreateArrayBySeparatingStrings`、`CFStringCreateByCombiningStrings` 和 `CFStringCreateArrayWithFindResults`。
+
+三款主程序都强导入 `CFStringCreateWithPascalString` 和 `CFStringGetSystemEncoding`。三个应用包的 556 个映像中，分别有 13 和 20 个强导入这两个接口，另有 11 个强导入 `CFStringGetPascalString`。
+
+Word 和 PowerPoint 主程序强导入 `CFStringGetIntValue`，Excel 主程序强导入 `CFStringGetDoubleValue`。三个应用包的 556 个映像中，分别有 44 和 4 个强导入这两个接口。
+
+三者均强导入 `CFStringCompare`，Word 主程序还强导入 `CFStringCompareWithOptions`。在三个应用包的 556 个映像中，分别有 106 和 35 个映像强导入这两个接口。
+
+三款主程序均强导入 `CFStringHasPrefix`、`CFStringHasSuffix` 和 `CFStringFindWithOptions`，Word 与 Excel 主程序还强导入 `CFStringFind`。扫描三个应用包的 556 个映像，分别有 51、20、41 和 41 个映像强导入这四个接口。
+
+Word 主程序强导入 `CFStringCreateExternalRepresentation` 和 `CFStringCreateFromExternalRepresentation`，Excel 主程序强导入前者。三个应用包中分别有 19 和 18 个映像强导入这两个接口。
+
+Word 和 Excel 主程序使用 `CFStringCreateWithBytes`，PowerPoint 主程序使用 `CFStringGetBytes` 和 `CFStringGetMaximumSizeForEncoding`。扫描三个应用包的 556 个映像，分别有 63、51 和 48 个映像强导入这三个接口。
+
+三款主程序都强导入 `CFStringCreateWithCharacters` 和 `CFStringGetCharacters`。Word 和 Excel 还导入了 `CFStringCreateWithSubstring`。Word 还导入了 `CFStringGetCharactersPtr`，Excel 还导入了 `CFStringGetCharacterAtIndex` 和 `CFStringCreateCopy`。
+
+三款主程序都使用追加路径和删除末级路径的接口。Word 还使用读取路径、方案、绝对 URL 和删除扩展名的接口，Excel 还使用绝对 URL，PowerPoint 还使用读取方案以及末级名称和扩展名的接口。
+
+三个应用包各自强导入的 19 个 CFArray 函数、`kCFTypeArrayCallBacks`、`CFEqual` 和 `CFCopyDescription` 均已绑定。在三包的 556 个 x86_64 映像中，分别有 124 和 121 个强导入 `CFArrayGetValueAtIndex` 和 `CFArrayGetCount`。统计按包计数，共用组件会在不同包中重复出现。
+
+单看主程序，Word、Excel、PowerPoint 的 CoreGraphics 强导入分别已绑定 75/83、76/88 和 93/135。三者共同强导入的 41 个 CoreGraphics 符号均已绑定。Excel 和 PowerPoint 主程序的 `CGDataProviderCreateWithURL` 已绑定。扫描整个应用包时，三者共同强导入的 283 个 CoreGraphics 符号中已绑定 194 个。三包共同导入的 27 个 `CGPath` 接口和 `CGContextAddPath` 都已绑定。Word 主程序还使用相切圆弧，PowerPoint 主程序使用椭圆添加与描边，Excel 主程序使用路径遍历。
 
 三者都已绑定 `CGColorCreateGenericRGB` 和 `CGColorRelease`。Excel 和 PowerPoint 用到的颜色对象、分量数组和绘图颜色空间设置函数也已绑定。三个应用包都导入的 5 个渐变接口已绑定，其中 Excel 主程序直接用到了按分量创建、释放和线性绘制。Excel 仍缺图案空间 `CGColorSpaceCreatePattern`。
 
@@ -105,7 +125,7 @@ python3 tools/compat_imports.py --library CoreFoundation "/path/to/Microsoft Wor
 
 对不可变输入，[`CGDataProviderCreateWithCFData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28data%3A%29?language=objc) 持有原数据对象。对可变输入，本层在创建时复制全部字节，后续改写和扩容都不影响提供者及其图像。创建成功后调用者可立即 `CFRelease(data)`。对这种提供者或外部字节提供者调用 [`CGDataProviderCopyData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/data?language=objc)，本层会复制提供者的全部字节，包括行填充和图像末尾的额外数据。释放图像和提供者后副本仍可读，用完调用 `CFRelease`。
 
-本层的 CFData、颜色空间、颜色、渐变、路径、图像、提供者、消费者和绘图上下文[共用引用计数](cf_object.c)，可混用 `CFRetain`、`CFRelease` 与对应的 Core Graphics 引用管理函数。类型标识只在本运行器内比较。传入未知句柄时，本层返回空指针、零或忽略操作，不读取外部对象。此防护行为不保证与 macOS 一致。见[字节与分配器测试](../tests/compat/cfdata.c)和[位图互通测试](../tests/compat/cfdata_provider.c)。
+本层的 CFArray、CFData、CFString、CFURL、颜色空间、颜色、渐变、路径、图像、提供者、消费者和绘图上下文[共用引用计数](cf_object.c)，可混用 `CFRetain`、`CFRelease` 与对应的 Core Graphics 引用管理函数。类型标识只在本运行器内比较。传入未知句柄时，本层返回空指针、零或忽略操作，不读取外部对象。此防护行为不保证与 macOS 一致。见[字节与分配器测试](../tests/compat/cfdata.c)和[位图互通测试](../tests/compat/cfdata_provider.c)。
 
 ### 通过回调顺序读取数据
 
@@ -160,6 +180,372 @@ CGImageRef load_png(const char *path)
 - 解码使用与位图绘制相同的尺寸限制，两轴各为 1 至 32,767，解码后字节数不超过 `INT_MAX`。仅支持 `decode = NULL`。截断、CRC 错误、尺寸超限和无效渲染意图会使创建失败。未实现 ICC 或伽马校正、Apple 专用 CgBI 格式和 JPEG 解码。
 
 [文件测试](../tests/compat/cgprovider_file.c) 和 [PNG 测试](../tests/compat/cgpng.c) 使用[临时生成的样本](../tests/compat/image_fixtures.py)。[宿主测试](../tests/compat/cfdata_alloc.c) 模拟读取中断、短读、长度变化和内存分配失败。另用同一份 Mach-O 在本机 Darling m2 及独立层对照普通文件、空文件、缺失路径和 7 张 PNG。文件结果、图像尺寸、行跨度、位图标志、插值、渲染意图及像素一致。尚未在原生 macOS 上复核。
+
+### 按 UTF-16 区间读取字符串
+
+[不可变字符串](cfstring.c)以 UTF-16 代码单元为单位计算长度和下标。一个 `UniChar` 占两个字节。下面的函数从“图😀.png”中取出表情符号的两个代码单元，分别为 `0xd83d` 和 `0xde00`。调用者提供两个元素的输出数组。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+Boolean read_face(UniChar out[2])
+{
+    if (!out)
+        return 0;
+    const UniChar name[] = u"图😀.png";
+    CFStringRef text = CFStringCreateWithCharacters(NULL, name, sizeof(name) / sizeof(*name) - 1);
+    if (!text)
+        return 0;
+    CFStringGetCharacters(text, CFRangeMake(1, 2), out);
+    CFRelease(text);
+    return 1;
+}
+```
+
+- [`CFStringCreateWithCharacters`](https://developer.apple.com/documentation/corefoundation/cfstringcreatewithcharacters%28_%3A_%3A_%3A%29) 复制指定数量的代码单元，无需终止符。示例减去 1 是为了排除字面量末尾的零。显式计入的零会保留。用 `CFStringCreateCopy` 复制整个字符串，或用 `CFStringCreateWithSubstring` 复制指定区间。用完调用 `CFRelease`。
+- [`CFStringGetCharacters`](https://developer.apple.com/documentation/corefoundation/cfstringgetcharacters%28_%3A_%3A_%3A%29) 只写入区间内的代码单元，不追加终止符。`CFStringGetCharacterAtIndex` 读取单个代码单元。区间可以从代理对中间开始或结束。本层遇到无效区间时不写缓冲区，创建子串返回 `NULL`。用 [`CFStringGetCharactersPtr`](https://developer.apple.com/documentation/corefoundation/cfstringgetcharactersptr%28_%3A%29) 借用指针时要持有原字符串，若返回 `NULL` 则改用区间复制。
+- `CFEqual` 比较全部代码单元，数组描述也保留嵌入的零和未配对的代理项。对可编码文本，`CFStringGetCString` 复制完整的 UTF-8、MacRoman 或 7 位 ASCII 字节并补一个零。含有未配对代理项时转换失败。MacRoman 只对纯 ASCII 内容借出缓存指针。对含零或未配对代理项的文本，本层不借出 C 字符串指针，也不允许将它用作文件路径、URL、路径分量或扩展名。
+
+[同一份 Mach-O](../tests/compat/cfstring.c) 在独立层和隔离 Darling m2 上都通过了区间、子串、复制和文件名检查。另测发现 m2 接受末尾带零的字符串作为文件系统表示，本层拒绝。对未配对代理项，两边的 UTF-8 转换都失败，m2 将输出首字节清零，本层保留原缓冲区。[边界测试](../tests/compat/cfstring_edges.c) 和[分配失败测试](../tests/compat/cfdata_alloc.c)覆盖独立层的保护行为。尚未在原生 macOS 上复核。
+
+### 从字符串读取整数和小数
+
+`CFStringGetIntValue` 和 `CFStringGetDoubleValue` 从开头跳过空白，然后读取十进制数值前缀。下例从字号文本中读出 `12` 和 `12.5`。两个接口都允许尾随单位，遇到无法解析的开头都返回零，因此不能用它们判断整串是否为合法数字。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+Boolean read_font_size(void)
+{
+    CFStringRef size = CFStringCreateWithCString(NULL, " 12.5pt", kCFStringEncodingUTF8);
+    if (!size)
+        return 0;
+    SInt32 whole = CFStringGetIntValue(size);
+    double points = CFStringGetDoubleValue(size);
+    CFRelease(size);
+    return whole == 12 && points == 12.5;
+}
+```
+
+| 输入 | 整数 | 双精度 | 原因 |
+|---|---:|---:|---|
+| `-  2` | -2 | 0 | 只有整数接口会再次跳过符号后的空白。 |
+| `25e-1` | 25 | 2.5 | 整数在第一个非数字处停止。 |
+| `-.5px` | 0 | -0.5 | 小数点前可以省略零。 |
+| `12,5` | 12 | 12 | 逗号结束数值，即使宿主使用十进制逗号。 |
+| `2147483648` | 2147483647 | 2147483648 | 整数结果限于有符号 32 位范围。 |
+
+- [实现](cfstring.c)按 UTF-16 代码单元读取，跳过开头的 U+0000–U+0020、U+007F–U+00A0、U+2000–U+200B 和 U+3000。数字开始后遇到零或孤立代理项即停止。只接受 ASCII 数字和正负号。整数溢出时返回 `INT32_MIN` 或 `INT32_MAX`。
+- 双精度转换只使用 `.` 作为小数点，支持 `e` 和 `E` 指数。不完整的指数保留前面的数值。十六进制写法只读到开头的零，`NaN` 和 `Infinity` 返回零。用 C 区域的 `strtod_l` 一次转换整个数值前缀，保留负零，溢出可得到正负无穷。非法句柄或临时缓冲区、区域对象创建失败时返回零。
+- [数字排序](#比较字符串和排序文件名)仍逐段比较数字的有效位数和各位内容，不受 32 位整数范围或浮点精度限制。
+
+[共用来宾](../tests/compat/cfstring_number.c)在独立层和隔离 Darling m2 上均通过。[边界测试](../tests/compat/cfstring_edges.c)覆盖静态名称、错误句柄、空白边界和未配对的代理项。[宿主测试](../tests/compat/cfdata_alloc.c)检查分配失败后的重试和线程区域设置。
+
+另用同一份 Mach-O 将每种 UTF-16 代码单元分别置于开头、负号后和两位数字之间，再加 2,216 组输入，共 198,824 组。独立层与本机 Darling m2 的整数结果和双精度位模式全部一致。尚未在原生 macOS 上复核。
+
+### 比较字符串和排序文件名
+
+用 [`CFStringCompare`](https://developer.apple.com/documentation/corefoundation/cfstringcompare%28_%3A_%3A_%3A%29) 比较两个完整字符串。下例对只含 CFString 的可变数组排序，结果依次为 `图1.png`、`图2.png`、`图02.png`、`图10.png`。用 `CFArrayBSearchValues` 查找时也传入同一个比较器。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+static CFComparisonResult compare_file_names(const void *left, const void *right, void *context)
+{
+    (void)context;
+    return CFStringCompare(left, right, kCFCompareNumerically | kCFCompareForcedOrdering);
+}
+
+void sort_file_names(CFMutableArrayRef names)
+{
+    CFRange all = CFRangeMake(0, CFArrayGetCount(names));
+    CFArraySortValues(names, all, compare_file_names, NULL);
+}
+```
+
+- [`CFStringCompareWithOptions`](https://developer.apple.com/documentation/corefoundation/cfstringcomparewithoptions%28_%3A_%3A_%3A_%3A%29) 只截取第一个字符串的指定 UTF-16 区间，第二个字符串始终完整参与比较。空区间等同于空串。第一个值较小、相等或较大时分别返回 `-1`、`0` 或 `1`。向后和锚定标志只用于查找。
+- [比较实现](cfstring_find.c)默认按无符号 UTF-16 代码单元逐个比较，包括嵌入的零和单独的代理项。公共前缀相同时短串在前。启用大小写、规范等价、附加标记或宽度选项时，与[子串查找](#按-utf-16-区间查找子串)共用折叠规则，按折叠后的 Unicode 码点排序。`CFEqual` 始终要求原始代码单元相同。
+- [数字比较](https://developer.apple.com/documentation/corefoundation/cfstringcompareflags/comparenumerically)将连续的 ASCII 数字作为一个非负整数，按去掉前导零后的位数和各位数字比较，长度不受机器整数位宽限制。小数点分隔两段数字，所以 `2.10` 排在 `2.3` 之后。启用宽度选项时先折叠全角数字。
+- [强制排序](https://developer.apple.com/documentation/corefoundation/cfstringcompareflags/compareforcedordering)只在整个区间按所选规则相等时生效。此时重新比较原文，保留数字比较，数值相同的数字段位数少的在前。例如 `02a` 排在 `2b` 之前，`02a` 排在 `2a` 之后。
+- 暂无区域化排序，比较接口忽略 `kCFCompareLocalized` 和未知位。非法句柄或越界区间返回 0，调用者应先检查输入。折叠失败时退回原始 UTF-16 顺序。遇到内存不足时，同一批排序中的不同调用可能采用不同的规则。
+
+[共用来宾](../tests/compat/cfstring_compare.c)在独立层和隔离 Darling m2 上均通过，覆盖区间、符号方向、折叠、排序和二分查找。[独立边界测试](../tests/compat/cfstring_edges.c)和[宿主测试](../tests/compat/cfdata_alloc.c)检查错误输入、超长数字、分配失败与重试。[文件用例](../tests/compat/cfurl.c)用查找得到的原文区间核对扩展名，再读取 PNG。
+
+另用同一份 Mach-O 对照 93 对字符串和 256 种选项组合，每组核对整串、完整区间、带外部数字的子区间和反向比较。23,808 组中 22,816 组一致，差异如下。尚未在原生 macOS 上复核。
+
+| 输入和选项 | 差异组数 | 独立层与本机 Darling m2 的差异 |
+|---|---:|---|
+| `a\0x` 与 `a\0y` 忽略大小写 | 32 | 本层比较零之后的字符，m2 判为相等。 |
+| `𐐀` 与 `𐐨` 忽略大小写，或 `ｶﾞ` 与 `ガ` 同时折叠宽度和规范等价 | 96 | 本层按 ICU 78.3 判为相等，m2 判为不等。 |
+| 忽略附加标记 | 384 | 本层保留独立标记及天城文基字符后的标记。强制排序时也区分原文末尾的标记。m2 在这些输入上判为相等。 |
+| 同时启用宽度和数字比较 | 224 | 本层把折叠后的数字合并为数字段，m2 对原始全角数字的处理不同。 |
+| 数字段超过 64 位整数范围 | 256 | 本层按实际数值大小排序。例如 `18446744073709551616` 大于 `1`，m2 返回小于。 |
+
+### 按 UTF-16 区间查找子串
+
+[`CFStringFindWithOptions`](https://developer.apple.com/documentation/corefoundation/cfstringfindwithoptions%28_%3A_%3A_%3A_%3A_%3A%29) 在指定区间内查找，返回的下标从原字符串开头算。下例识别文件名结尾的 `.png`，也接受 `.PNG`。对 `图😀.PNG`，结果是 `{3, 4}`，可直接传给 `CFStringCreateWithSubstring`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+Boolean find_png_suffix(CFStringRef name, CFRange *result)
+{
+    CFStringRef suffix = CFStringCreateWithCharacters(NULL, u".png", 4);
+    if (!suffix)
+        return 0;
+    CFStringCompareFlags options = kCFCompareCaseInsensitive | kCFCompareBackwards | kCFCompareAnchored;
+    Boolean found = CFStringFindWithOptions(name, suffix, CFRangeMake(0, CFStringGetLength(name)),
+                                            options, result);
+    CFRelease(suffix);
+    return found;
+}
+```
+
+- `CFStringHasPrefix` 和 `CFStringHasSuffix` 逐个比较 UTF-16 代码单元，区分大小写，保留嵌入的零。空模式不匹配任何字符串，包括空串。
+- `CFStringFind` 查找整个字符串，失败时返回 `{kCFNotFound, 0}`。`CFStringFindWithOptions` 的结果指针可以为 `NULL`，失败时保留原值。默认取第一个匹配，`kCFCompareBackwards` 取最后一个，包括重叠的匹配。`kCFCompareAnchored` 限定在给定区间开头，与向后查找组合时限定在区间末尾。
+- [查找实现](cfstring_find.c)用 ICU 处理非 ASCII 文本的大小写、规范分解及宽度映射。`kCFCompareCaseInsensitive` 采用默认 Unicode 大小写折叠。例如在 `Straße` 中查找 `STRASSE` 返回 `{0, 6}`，单个 `s` 不能匹配半个 `ß`。`kCFCompareNonliteral` 支持规范等价，预组的 `é` 可以匹配 `e` 加组合锐音符，结果长度为 2。发生重排的组合标记序列只能整体匹配。
+- `kCFCompareDiacriticInsensitive` 对 ASCII、拉丁、希腊和西里尔基字符忽略附加标记。模式本身以组合标记开头时保留标记。`kCFCompareWidthInsensitive` 只折叠宽窄字符。数字比较和强制排序标志不改变查找结果。本层暂不支持 `kCFCompareLocalized`。不支持的选项、非法句柄、越界区间和分配失败均按没找到处理。需要规范重排时，折叠后长度限于 `INT32_MAX`。
+
+[共用来宾](../tests/compat/cfstring_find.c)在独立层和隔离 Darling m2 上都通过了。[边界用例](../tests/compat/cfstring_edges.c)覆盖静态名称、错误输入、补充平面和原文下标。[宿主测试](../tests/compat/cfdata_alloc.c)逐次模拟分配失败并重试。[文件测试](../tests/compat/cfurl.c)从查找结果提取扩展名，再构造文件 URL 并核对 PNG 像素。
+
+另用同一份 Mach-O 对照了 31,304 组区间和选项，31,160 组结果完全一致。其余 120 组涉及 `𐐀` 与 `𐐨` 的大小写匹配，24 组涉及 `ｶﾞ` 与 `ガ` 同时启用宽度折叠和规范分解。独立层按 ICU 78.3 的转换结果匹配，本机 Darling m2 未匹配。尚未在原生 macOS 上复核。
+
+### 拆分和拼接字符串，批量查找子串
+
+下面的函数将制表符分隔的字段改用竖线连接。输入 `图像\t\t报告\t` 时返回 `图像||报告|`，中间和末尾的空字段都保留。调用者用完返回的字符串后调用 `CFRelease`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFStringRef replace_tabs(CFStringRef line)
+{
+    CFStringRef tab = CFStringCreateWithCharacters(NULL, u"\t", 1);
+    if (!tab)
+        return NULL;
+    CFArrayRef fields = CFStringCreateArrayBySeparatingStrings(NULL, line, tab);
+    CFRelease(tab);
+    if (!fields)
+        return NULL;
+    CFStringRef bar = CFStringCreateWithCharacters(NULL, u"|", 1);
+    CFStringRef output = NULL;
+    if (bar) {
+        output = CFStringCreateByCombiningStrings(NULL, fields, bar);
+        CFRelease(bar);
+    }
+    CFRelease(fields);
+    return output;
+}
+```
+
+- [拆分](https://developer.apple.com/documentation/corefoundation/cfstringcreatearraybyseparatingstrings%28_%3A_%3A_%3A%29)从左向右按完整的分隔串进行字面匹配。分隔串为空或找不到时，结果数组只含原字符串。原文和非空分隔串相同时得到两个空字段。数组持有各字段，释放输入后仍可读取。
+- [拼接](https://developer.apple.com/documentation/corefoundation/cfstringcreatebycombiningstrings%28_%3A_%3A_%3A%29)按顺序在相邻元素之间插入分隔串。空数组得到空串，单元素数组返回该字符串的一个持有引用。所有元素和分隔串都必须是字符串。按 UTF-16 长度拼接，保留嵌入零和未配对代理项。跨字段的两个代理项也可以组成一个完整字符。
+- [批量查找](https://developer.apple.com/documentation/corefoundation/cfstringcreatearraywithfindresults%28_%3A_%3A_%3A_%3A_%3A%29)返回只读数组。用 `const CFRange *hit = CFArrayGetValueAtIndex(matches, i)` 读取原文的 UTF-16 区间。指针由数组持有，释放数组前可用 `CFRange saved = *hit` 保存区间。只对数组调用 `CFRelease`。本层复制数组时也复制区间。
+- 采用[单次查找](#按-utf-16-区间查找子串)的选项与边界规则，按搜索方向返回互不重叠的区间。在 `aaaaa` 中查找 `aa`，正向得到 `{0, 2}` 和 `{2, 2}`，反向得到 `{3, 2}` 和 `{1, 2}`。锚定时只收集从指定端开始的连续匹配。找不到或模式为空时返回 `NULL`。
+- [搜索实现](cfstring_find.c)为整个区间准备一次折叠结果和下标映射。非锚定查找按方向构建一次 KMP 前缀表，后续从上次匹配结束处继续。三个创建接口遇到非法句柄、长度溢出或分配失败都返回 `NULL`，不交付部分结果。
+
+[共用来宾](../tests/compat/cfstring_fields.c)在独立层和隔离 Darling m2 上均通过。[边界测试](../tests/compat/cfstring_edges.c)覆盖只读性、错误类型、代理项和数组副本。[宿主测试](../tests/compat/cfdata_alloc.c)检查分配失败、重试与长度上限。[文件用例](../tests/compat/cfurl.c)拆分并拼回中文文件名，再通过文件 URL 打开 PNG 并核对像素。
+
+另用同一份 Mach-O 对照 18,761 组输出，18,563 组一致。1,924 组拆分的字段全部相同。拼回时有 6 组差异，分隔串含零时 m2 截断结果，部分非 ASCII 分隔串在 m2 上内容改变，本层均能还原原文。16,836 组批量查找中有 192 组差异，128 组涉及 `𐐀` 与 `𐐨` 的大小写，64 组涉及 `ｶﾞ` 与 `ガ` 的宽度与规范分解，沿用单次查找的 ICU 规则。空数组拼接结果一致。尚未在原生 macOS 上复核。
+
+### 读写 Pascal 字符串和 MacRoman
+
+Pascal 字符串的首字节是正文的字节数，后面紧跟 0 到 255 个字节，不需要终止符。[读取](https://developer.apple.com/documentation/corefoundation/cfstringcreatewithpascalstring%28_%3A_%3A_%3A%29)时复制正文，保留嵌入的零。下例将旧式 MacRoman 标签 `Café` 转为 UTF-8。输入正文有 4 个字节，输出有 5 个，加上长度字节正好占 6 个字节。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+Boolean convert_label(UInt8 out[6])
+{
+    const UInt8 label[] = {4, 'C', 'a', 'f', 0x8e};
+    CFStringRef text = CFStringCreateWithPascalString(NULL, label, kCFStringEncodingMacRoman);
+    if (!text)
+        return 0;
+    Boolean ok = CFStringGetPascalString(text, out, 6, kCFStringEncodingUTF8);
+    CFRelease(text);
+    return ok;
+}
+```
+
+- [写入容量](https://developer.apple.com/documentation/corefoundation/cfstringgetpascalstring%28_%3A_%3A_%3A_%3A%29)包含长度字节。空串也需要一个字节。通用缓冲区可声明为 `Str255 out` 并传入 `sizeof(out)`。独立层限制输入为最多 255 个 UTF-16 代码单元，输出正文最多 255 字节。即使缓冲区更大也不会让长度回绕。
+- 写入成功才使用结果。纯 ASCII 内容直接复制到兼容的单字节编码或 UTF-8，容量不足时保留缓冲区。需要转码时，失败会将可用的长度字节清零，后面可能留有已经转换的前缀。无效句柄、未知编码、输入过长或容量非正时不写入。
+- 使用[普通计数字节规则](#按字节长度转换字符串)，UTF-16 的长度按字节计算，拒绝奇数字节，不额外添加字节序标记。输入必须至少有首字节声明的正文长度。暂未实现无复制构造和 Pascal 指针借用。
+- [系统编码](https://developer.apple.com/documentation/corefoundation/cfstringgetsystemencoding%28%29)在本层固定返回 `kCFStringEncodingMacRoman`，其值为 0。本机 Darling m2 在中文、英文和 C 区域设置下均返回 0。macOS 的系统编码可能随语言偏好变化。已知源编码时应直接指定。文件路径仍使用 UTF-8。
+
+[共用来宾](../tests/compat/cfstring_pascal.c)在独立层和隔离 Darling m2 均通过，覆盖所有单字节值、所有长度、复制寿命、嵌入零、组合字符和多字节边界。[文件用例](../tests/compat/cfurl.c)把中文文件名转成 Pascal 字符串再读回，打开 PNG 并核对像素。[边界测试](../tests/compat/cfstring_edges.c)和[宿主测试](../tests/compat/cfdata_alloc.c)验证错误输入、分配失败与重试。
+
+单独对照 MacRoman 的 256 个输入字节、全部 65,536 个单独的 UTF-16 代码单元以及 6,496 组 U+0041–U+007A 与 U+0300–U+036F 的配对，成功与否、转换长度和有效字节一致。无法组合时，m2 有时还会在已报告的长度以外留下基字符，本层只写入已报告的字节。连续多个组合标记的有损转换仍有差异。
+
+另用同一份 Mach-O 对照 11,866 组系统编码、输入和输出，10,703 组一致。下表按实际输出计数，包含不同容量下的重复输入。尚未在原生 macOS 上复核。
+
+| 差异 | 组数 | 独立层与本机 Darling m2 的行为 |
+|---|---:|---|
+| 普通 UTF-16 或 UTF-16LE 输入 | 546 | 本层跳过长度字节再解码，m2 将它读入正文。 |
+| 奇数字节 UTF-16BE 输入 | 261 | 本层拒绝创建，m2 忽略末字节。 |
+| 正文超过 255 字节且缓冲区大于 256 字节 | 274 | 本层限制写入并返回假。m2 有 154 组报告成功且长度回绕，另 120 组失败时写入了更长的前缀。 |
+| 仅能放下长度字节 | 54 | 本层拒绝非空输出，m2 在这些转换中只写长度并报告成功。 |
+| `A` 加组合锐音符转 ISO Latin-1，容量至少 2 | 27 | 本层沿用按代码单元转换的规则，m2 合成为 `Á`。 |
+| 单字节 `0xa9` 作为 UTF-8 输入 | 1 | 本层拒绝无效序列，m2 读成 U+FFFD。 |
+
+### 按字节长度转换字符串
+
+[`CFStringCreateWithBytes`](https://developer.apple.com/documentation/corefoundation/cfstringcreatewithbytes%28_%3A_%3A_%3A_%3A_%3A%29) 复制指定数量的字节，允许嵌入零。[`CFStringGetBytes`](https://developer.apple.com/documentation/corefoundation/cfstringgetbytes%28_%3A_%3A_%3A_%3A_%3A_%3A_%3A_%3A%29) 按 UTF-16 区间读取，返回已转换的代码单元数，通过最后一个参数报告实际字节数，不补终止符。例如 `图😀` 占 3 个代码单元，转为 UTF-8 占 7 个字节。若缓冲区只有 6 个字节，本次只写入 `图` 的 3 个字节，返回 1。下次从下标 1 继续。
+
+下例先用空指针测长，再分配恰好够用的 CFData。调用者用完结果后调用 `CFRelease`。两次转换都要检查是否完成了整个区间，避免把不可编码文本的前缀当成完整结果。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFDataRef copy_utf8_bytes(CFStringRef text)
+{
+    if (!text)
+        return NULL;
+    CFRange all = CFRangeMake(0, CFStringGetLength(text));
+    CFIndex size;
+    if (CFStringGetBytes(text, all, kCFStringEncodingUTF8, 0, 0, NULL, 0, &size) != all.length)
+        return NULL;
+    CFMutableDataRef data = CFDataCreateMutable(NULL, size);
+    if (!data)
+        return NULL;
+    CFDataSetLength(data, size);
+    if (CFDataGetLength(data) != size ||
+        CFStringGetBytes(text, all, kCFStringEncodingUTF8, 0, 0,
+                         CFDataGetMutableBytePtr(data), size, NULL) != all.length) {
+        CFRelease(data);
+        return NULL;
+    }
+    return data;
+}
+```
+
+| 编码 | 每个 UTF-16 代码单元的字节上限 | 本层的转换规则 |
+|---|---:|---|
+| UTF-8 | 3 | 补充平面字符用两个代码单元和四个字节，输出时不会拆开。遇到孤立代理项即停止。字节构造函数去掉一个开头的 UTF-8 签名，两种输出模式均不自动加签名。 |
+| UTF-16（也叫 Unicode） | 2 | 普通模式使用 x86_64 的小端顺序。外部模式读取字节序标记，无标记时按大端读取。外部输出以 `FF FE` 开始，随后写小端代码单元。 |
+| UTF-16LE、UTF-16BE | 2 | 始终使用指定的字节序，保留输入的标记字符，输出不额外加标记。所有 UTF-16 模式都保留孤立代理项。 |
+| MacRoman | 1 | 低 128 个字节对应 ASCII，高位按 MacRoman 映射。编码时 `Ω` 和 `Ω` 都写成 `0xbd`，支持 52 种拉丁字母与组合标记的配对，如 `e` 加组合锐音符转为 `0x8e`。编码失败时指定非零替代字节会替换整个配对。 |
+| ASCII、ISO Latin-1 | 1 | 字节构造函数将每个字节直接映射到同值的代码单元。输出上限分别是 127 和 255。超出时若 `lossByte` 为 0 就停止，否则每个不能编码的代码单元写一个替代字节。 |
+
+[`CFStringGetMaximumSizeForEncoding`](https://developer.apple.com/documentation/corefoundation/cfstringgetmaximumsizeforencoding%28_%3A_%3A%29) 用表中的上限计算容量，不包括外部标记和终止符。本层对负长度、溢出和不支持的编码返回 `kCFNotFound`。空输出指针表示测长，此时忽略容量。已有缓冲区时严格遵守容量。文件路径仍按原始 UTF-8 字节处理，不剥离开头的签名，也不接受含零的字符串。C 字符串和 URL 的 ASCII 输入仍限于 7 位。
+
+[公共用例](../tests/compat/cfstring_bytes.c)在独立层和隔离 Darling m2 上均通过。[文件用例](../tests/compat/cfurl.c)将中文文件名转为外部 UTF-16 再读回，打开 PNG 并核对像素。另用同一份 Mach-O 对照 3,210 组输入，3,138 组结果一致。42 组传入非空指针和零容量时 m2 报告了测长结果，24 组外部 UTF-16 缓冲区不足两字节时 m2 仍写出了标记，本层均返回零且不写入。另 6 组奇数字节的 UTF-16 输入被 m2 截去末字节，本层拒绝创建。见[边界用例](../tests/compat/cfstring_edges.c)。尚未在原生 macOS 上复核。
+
+### 在 CFString 和 CFData 之间转换文本
+
+用 [`CFStringCreateFromExternalRepresentation`](https://developer.apple.com/documentation/corefoundation/cfstringcreatefromexternalrepresentation%28_%3A_%3A_%3A%29) 读取整份 CFData，再用 [`CFStringCreateExternalRepresentation`](https://developer.apple.com/documentation/corefoundation/cfstringcreateexternalrepresentation%28_%3A_%3A_%3A_%3A%29) 把完整字符串编码成只读 CFData。下例将外部 UTF-16 数据转为 UTF-8，保留嵌入的零，不添加终止符。调用者用完结果后调用 `CFRelease`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFDataRef utf16_to_utf8(CFDataRef input)
+{
+    CFStringRef text = CFStringCreateFromExternalRepresentation(NULL, input, kCFStringEncodingUTF16);
+    if (!text)
+        return NULL;
+    CFDataRef result = CFStringCreateExternalRepresentation(NULL, text, kCFStringEncodingUTF8, 0);
+    CFRelease(text);
+    return result;
+}
+```
+
+- 两个接口都采用[上表的外部编码规则](#按字节长度转换字符串)。普通 UTF-16 按标记识别字节序，缺少标记时按大端读。输出时即使字符串为空，也写入两个字节 `FF FE`。指定 UTF-16LE 或 UTF-16BE 时不增删标记。读取 UTF-8 时去掉一个开头的签名，写出时不自动添加。
+- 返回的对象独立持有内容，调用者可以释放源对象，也可以继续改写原来的 CFMutableData。读取期间由调用者同步可变数据的访问。零长度数据能解码为空串。含零的文本仍不能用作文件路径。
+- `lossByte` 为 0 时，只要一个字符无法编码，整个操作就返回 `NULL`。例如把 `A图` 转成 ASCII 时，传 0 会失败，传 `'?'` 得到 `A?`。需要部分转换时用 `CFStringGetBytes`。无法完整解码、编码不受支持或分配失败也会返回 `NULL`。
+
+[共用测试](../tests/compat/cfstring_external.c)在独立层和隔离 Darling m2 上均通过。[文件用例](../tests/compat/cfurl.c)将中文文件名存入 UTF-16 数据，释放源对象后再读回并核对 PNG 像素。[边界测试](../tests/compat/cfstring_edges.c)和[分配失败测试](../tests/compat/cfdata_alloc.c)覆盖只读性、错误输入与重试。
+
+另用同一份 Mach-O 对照 936 组输入，800 组结果一致。其余 136 组差异如下，尚未在原生 macOS 上复核。
+
+| 输入 | 组数 | 独立层 | 本机 Darling m2 |
+|---|---:|---|---|
+| 奇数字节的 UTF-16、LE 或 BE | 117 | 拒绝创建 | 忽略尾字节 |
+| ASCII 输出指定 `lossByte = 0xff` | 12 | 按代码单元写入指定替代字节 | 部分字符转为近似 ASCII 字符 |
+| `A` 加组合锐音符转 ISO Latin-1 | 4 | 按代码单元处理，不合成 | 合成为 `Á` |
+| 孤立代理项前有可编码文本，UTF-8 输出指定非零替代字节 | 3 | 拒绝创建 | 仅返回前缀 |
+
+### 用文件 URL 读取图像
+
+Excel 和 PowerPoint 主程序都导入了 [`CGDataProviderCreateWithURL`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28url%3A%29?language=objc)。本层把本地文件 URL 解析为绝对路径，沿用文件名接口的普通文件检查和完整读取逻辑。下例接受一个以零结尾的 UTF-8 路径，例如 `图像 #2.png`。图像用完调用 `CGImageRelease`。
+
+```c
+#include <CoreGraphics/CoreGraphics.h>
+
+CGImageRef load_png_path(const char *path)
+{
+    CFStringRef name = CFStringCreateWithFileSystemRepresentation(NULL, path);
+    if (!name)
+        return NULL;
+    CFURLRef url = CFURLCreateWithFileSystemPath(NULL, name, kCFURLPOSIXPathStyle, false);
+    CFRelease(name);
+    if (!url)
+        return NULL;
+    CGDataProviderRef source = CGDataProviderCreateWithURL(url);
+    CFRelease(url);
+    if (!source)
+        return NULL;
+    CGImageRef image = CGImageCreateWithPNGDataProvider(source, NULL, false,
+                                                       kCGRenderingIntentDefault);
+    CGDataProviderRelease(source);
+    return image;
+}
+```
+
+- [文件路径](cfurl.c)按 POSIX 字面值输入。也可以用 `CFURLCreateFromFileSystemRepresentation` 直接传字节和长度，末尾无需补零。创建时复制路径，接受末尾的零，拒绝空路径、嵌入的零和无效 UTF-8。不要求文件已经存在。目录标志决定相对路径的解析方式，标为目录的 URL 不可用作图像源。
+- 相对路径默认以创建时的工作目录为基准。两个以 `RelativeToBase` 结尾的路径构造函数允许指定基准。基准是目录时在该目录下查找，是文件时从其所在目录查找。绝对路径忽略基准。相对路径解析时按路径分量处理 `.` 和 `..`，无需访问文件系统。用 `CFURLCopyAbsoluteURL` 取得解析后的 URL。用 `CFURLGetBaseURL` 借用原 URL 持有的绝对基准。
+- `CFURLCopyFileSystemPath` 返回未拼接基准的路径。用 `CFURLGetFileSystemRepresentation` 写出以零结尾的文件系统字节，第二个参数决定是否解析基准。缓冲区容量包含结尾的零，太小时本层返回假且不写入。打开文件后提供者保存独立快照，调用者可立即释放 URL。
+- `CFURLGetString` 借出带转义的 URL 字符串。例如文件名 `a%20 #.png` 对应 `a%2520%20%23.png`。`CFURLCreateWithString` 支持 `file:///tmp/a%20b`、`file:/tmp/a%20b`、`file://localhost/tmp/a%20b` 等已转义的本地 URL，也接受带文件基准的相对引用。路径中的非 ASCII 字节须用百分号转义，解码一次，保留加号。拒绝远程主机、其他协议、查询、片段、无效转义、转义的零和斜线。未实现网络访问、书签、文件引用 URL 或 HFS、Windows 路径。
+- `CFURLCopyPath` 返回带转义的原始路径片段，保留前导斜线、目录末尾斜线和相对 URL 的写法。`CFURLCopyScheme` 对本层的本地文件 URL 返回 `file`，相对 URL 沿用其文件基准的方案。`CFURLCreateAbsoluteURLWithBytes` 接受计数的 UTF-8 或 ASCII 字节，带基准时直接返回解析后的绝对文件 URL，不带基准时保留绝对或相对输入。没有方案和基准的引用在编辑后仍不带基准，不能再用作其他相对引用的文件基准。兼容模式在当前本地文件语法中与严格模式相同，网络方案和未转义的非法字符仍不支持。
+- `CFStringGetLength` 计算 UTF-16 代码单元数，不能用作 UTF-8 缓冲区容量。用 `CFStringGetMaximumSizeOfFileSystemRepresentation` 取得包含终止符的字节数。`CFStringGetCStringPtr` 返回借用指针，持有字符串期间才有效。文件名字节不做 Unicode 规范化。尚未支持可变字符串或 NSString 桥接。
+
+[Mach-O 测试](../tests/compat/cfurl.c)覆盖中文、补充平面字符、空格、百分号、嵌套基准、错误输入和 PNG 像素。[宿主测试](../tests/compat/cfdata_alloc.c)检查切换工作目录、截断和删除文件、分配失败与重试。同一份 Mach-O 在本机 Darling m2 和独立层对照了 88 组路径、6 个文件 URL 字符串和 3 个文件读取结果，97 组输出一致。尚未在原生 macOS 上复核。
+
+### 修改文件 URL 的路径和扩展名
+
+要找到文档同目录下的图片，先[删除末级路径](https://developer.apple.com/documentation/corefoundation/cfurlcreatecopydeletinglastpathcomponent%28_%3A_%3A%29)，再[追加图片名](https://developer.apple.com/documentation/corefoundation/cfurlcreatecopyappendingpathcomponent%28_%3A_%3A_%3A_%3A%29)。直接给 `/docs/report.docx` 追加 `cover.png` 会得到 `/docs/report.docx/cover.png`。下面的函数会得到 `/docs/cover.png`。返回的 URL 可以交给 `CGDataProviderCreateWithURL`，用完调用 `CFRelease`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFURLRef sibling_url(CFURLRef document, CFStringRef name)
+{
+    CFURLRef folder = CFURLCreateCopyDeletingLastPathComponent(NULL, document);
+    if (!folder)
+        return NULL;
+    CFURLRef file = CFURLCreateCopyAppendingPathComponent(NULL, folder, name, 0);
+    CFRelease(folder);
+    return file;
+}
+```
+
+- 追加时传入未转义的 UTF-8 名称。已有 URL 的写法和转义保持不变。传入的 `%20` 表示三个文件名字符，URL 中写成 `%2520`。斜线可分隔多级路径。最后一个参数非零时追加目录标记 `/`。删除单级相对路径得到 `./`，再删除一级得到 `../`，两者都保留原基准。根路径的末级名称是 `/`，删除时按本机 Darling m2 的结果保留 `/../`。
+- [`CFURLCopyLastPathComponent`](https://developer.apple.com/documentation/corefoundation/cfurlcopylastpathcomponent%28_%3A%29) 返回解码后的末级名称。[`CFURLCopyPathExtension`](https://developer.apple.com/documentation/corefoundation/cfurlcopypathextension%28_%3A%29) 取该名称最后一个点之后的内容。没有点返回 `NULL`，末尾是点返回空字符串。本层对 `.hidden` 返回 `hidden`。返回的字符串用完后需调用 `CFRelease`，包括空字符串。
+- [追加扩展名](https://developer.apple.com/documentation/corefoundation/cfurlcreatecopyappendingpathextension%28_%3A_%3A_%3A%29)自动添加一个点，目录的扩展名放在末尾斜线之前。[删除扩展名](https://developer.apple.com/documentation/corefoundation/cfurlcreatecopydeletingpathextension%28_%3A_%3A%29)只去掉 URL 末级中最后一个字面点及其后缀。例如 `a.tar.gz` 变成 `a.tar`，`a%2Eb` 的扩展名读作 `b`，删除时保留原来的 `a%2Eb`。所有修改都返回独立持有的结果，原 URL 不变。
+- 本层拒绝含斜线的扩展名，以及删除扩展名后会变成空路径或根引用的单级相对点文件。路径构造函数允许 `a:b` 这样的相对文件名，编辑时保留文件基准。将它的原字符串传回 `CFURLCreateWithString` 会触发协议检查。需要序列化后再解析时，可先调用 `CFURLCopyAbsoluteURL`。
+
+[路径用例](../tests/compat/cfurl_components.c)在独立层与本机 Darling m2 上都通过，覆盖路径、方案、计数的 UTF-8 和 ASCII 输入，以及无基准引用的扩展名修改。非法输入由独立层另测。m2 接受了标为 ASCII 的中文 UTF-8 字节，独立层拒绝。[图像用例](../tests/compat/cfurl.c)从同目录的文件 URL 构造图片名、更换扩展名，再检查 PNG 像素。[宿主测试](../tests/compat/cfdata_alloc.c)逐次模拟内存分配失败。另用同一 Mach-O 对照 1,169 组输出，1,123 组完全相同。其余 46 组涉及上述扩展名限制、首段冒号和 `a/.` 的父目录写法。
+
+第二批专测 165 个边界输入，其中 120 个输入的全部操作结果一致。本层拒绝了 4 个带网络主机或转义斜线的输入。另有 41 个输入的结果有差异，涉及点目录、连续斜线、冒号、未转义分号以及删除后为空的路径。尚未在原生 macOS 上复核。
+
+### 用 CFArray 管理文件 URL
+
+[CFArray](cfarray.c) 可以保存来自不同目录的文件 URL。下例按输入顺序保存两个 URL。创建成功后可以释放这两个 URL 的原引用，再用 `CFArrayGetValueAtIndex` 取出借用的 URL 交给 `CGDataProviderCreateWithURL`。用完数组调用 `CFRelease`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFArrayRef image_sources(CFURLRef first, CFURLRef second)
+{
+    const void *items[] = {first, second};
+    return CFArrayCreate(NULL, items, 2, &kCFTypeArrayCallBacks);
+}
+```
+
+- [默认对象回调](https://developer.apple.com/documentation/corefoundation/kcftypearraycallbacks)按每个位置持有一次对象，替换时先持有新值，再释放旧值。回调表为 `NULL` 时只保存指针，按地址比较，调用者管理元素寿命。自定义回调表使用版本 0，创建时复制。实际存储的是 `retain` 回调返回的指针。
+- `CFArrayCreateMutable` 创建空数组。`CFArrayCreateCopy` 和 `CFArrayCreateMutableCopy` 复制元素顺序并沿用源回调，分别返回只读和可写数组。与本机 Darling m2 的实测行为一致，本层将初始容量作为提示，允许继续增长。`CFArraySetValueAtIndex` 在下标等于长度时追加。可以插入、删除、清空，或用 `CFArrayAppendArray` 追加另一数组或自身的指定区间。
+- 区间使用 `CFRangeMake(起点, 数量)`。`CFArrayGetValues` 复制借用指针。`CFArrayGetFirstIndexOfValue` 找不到时返回 `kCFNotFound`。`CFArraySortValues` 只排序给定区间，比较器收到的是元素本身。[二分查找](https://developer.apple.com/documentation/corefoundation/cfarraybsearchvalues%28_%3A_%3A_%3A_%3A_%3A%29)要求该区间已按同一比较器排序，本层返回第一个匹配位置或插入位置，下标从整个数组起点算。
+- [CFEqual](cf_type.c) 按内容比较字符串、字节、数组、颜色、颜色空间和路径。文件 URL 按原字符串与基准比较。其余已登记对象按身份比较。`CFCopyDescription` 提供调试文本，数组会调用元素描述回调。输出格式不保证与 macOS 一致。循环引用须由调用者主动断开。尚未支持 NSArray 桥接。
+- 运行回调时临时持有涉及的数组，不持登记表锁。可以读取数组，本层忽略回调中对正在操作的数组的修改。调用者负责同步可变数组的跨线程访问。空元素、越界和分配失败不会导致部分写入。回调自己产生的外部副作用无法回滚。
+
+[数组来宾](../tests/compat/cfarray.c)在独立层与隔离 Darling m2 上运行同一份 Mach-O，均通过复制、元素寿命、排序、二分查找和自定义回调检查。[边界测试](../tests/compat/cfarray_edges.c)覆盖自追加、回调重入、类型比较和非法输入。[文件测试](../tests/compat/cfurl.c)从数组取出 URL 后解码 PNG 并逐字节检查像素。[宿主测试](../tests/compat/cfdata_alloc.c)模拟创建、扩容、排序和描述生成时的内存分配失败。尚未在原生 macOS 上复核。
 
 ### 用 CGDataConsumer 接收字节
 
@@ -493,7 +879,7 @@ CGImageRef top_strip(CGContextRef bitmap)
 
 ### 从 Core Graphics 位图读取像素
 
-[Core Graphics 实现](coregraphics.c) 接受未压缩的 8 位四通道 RGB 位图。可用设备 RGB、通用 RGB 或 sRGB 创建图像。灰度颜色可用于绘图，灰度 PNG 解码时展开为 RGB。当前未实现通用 CFString、ICC 颜色管理、原生灰度像素格式和图像掩码。
+[Core Graphics 实现](coregraphics.c) 接受未压缩的 8 位四通道 RGB 位图。可用设备 RGB、通用 RGB 或 sRGB 创建图像。灰度颜色可用于绘图，灰度 PNG 解码时展开为 RGB。尚未实现 ICC 颜色管理、原生灰度像素格式和图像掩码。
 
 1. 用 `CGDataProviderCreateWithCFData` 或 [`CGDataProviderCreateWithData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28datainfo%3Adata%3Asize%3Areleasedata%3A%29) 提供只读像素。直接传入外部字节时，保持像素有效，直到提供者的最后一个引用释放。若传了回调，它会收到原始上下文、地址和长度，恰好调用一次。
 2. 用 [`CGImageCreate`](https://developer.apple.com/documentation/coregraphics/cgimage/init%28width%3Aheight%3Abitspercomponent%3Abitsperpixel%3Abytesperrow%3Aspace%3Abitmapinfo%3Aprovider%3Adecode%3Ashouldinterpolate%3Aintent%3A%29) 创建图像。每行至少有 `width * 4` 字节，末行可以省略尾部填充。创建成功后图像持有颜色空间和提供者，调用者可以释放自己的引用。图像副本也持有这两者。查询接口返回借用的对象。只有本层创建的句柄才能参与转换。
@@ -522,6 +908,6 @@ CGImageRef top_strip(CGContextRef bitmap)
 
 ## 与现有 Office 运行时共用源码
 
-Darling 补丁 `0010` 保留框架声明，通过 CMake 将本仓库的 `compat/vimage.c` 编入 vImage。默认布局为 `upstream/darling` 和 `compat`，其他布局请在配置 Darling 时传入 `-DMSOFFICE_COMPAT_DIR=/absolute/path/to/compat`。构建期间需要保留该目录及其中的[内部辅助函数](vimage_internal.h)和头文件。Darling 继续使用自己的 Core Foundation、Core Graphics、转换器和 CoreVideo 路径。`compat/cf_object.c`、`compat/cfdata.c`、`compat/coregraphics.c`、`compat/cgpng.c`、`compat/cgcolor.c`、`compat/cggradient.c`、`compat/cggeometry.c`、`compat/cgaffine.c`、`compat/cgcontext.c`、`compat/cgcontext_path.c`、`compat/cgpath.c`、`compat/cgpath_stroke.c`、`compat/cgcontext_clip.c`、`compat/cgbitmap.c` 和 `compat/vimage_converter.c` 只编入独立运行器。两条路径的对象不能互换。
+Darling 补丁 `0010` 保留框架声明，通过 CMake 将本仓库的 `compat/vimage.c` 编入 vImage。默认布局为 `upstream/darling` 和 `compat`，其他布局请在配置 Darling 时传入 `-DMSOFFICE_COMPAT_DIR=/absolute/path/to/compat`。构建期间需要保留该目录及其中的[内部辅助函数](vimage_internal.h)和头文件。Darling 继续使用自己的 Core Foundation、Core Graphics、转换器和 CoreVideo 路径。`compat/cf_object.c`、`compat/cf_type.c`、`compat/cfarray.c`、`compat/cfdata.c`、`compat/cfstring.c`、`compat/cfstring_find.c`、`compat/cfurl.c`、`compat/coregraphics.c`、`compat/cgpng.c`、`compat/cgcolor.c`、`compat/cggradient.c`、`compat/cggeometry.c`、`compat/cgaffine.c`、`compat/cgcontext.c`、`compat/cgcontext_path.c`、`compat/cgpath.c`、`compat/cgpath_stroke.c`、`compat/cgcontext_clip.c`、`compat/cgbitmap.c` 和 `compat/vimage_converter.c` 只编入独立运行器。两条路径的对象不能互换。
 
 补丁还移除了 `vImageLegacy.c` 中的通道置换占位函数、旧盒式卷积和双线性缩放，保留同文件中的普通卷积等其他操作。已经应用旧版补丁的源码树仍可能含有旧实现。更新时应在干净的上游基线上回放新补丁，避免同时编入两份实现。独立测试不会修改任何既有安装或 Office 前缀。

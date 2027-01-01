@@ -37,6 +37,19 @@ run() {
     "$sdk/Accelerate.tbd" -o "$work/cgimage_crop"
 "${cc[@]}" "$sdk/cgprovider_file.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
     "$sdk/Accelerate.tbd" -o "$work/cgprovider_file"
+"${cc[@]}" "$sdk/cfurl.c" -lSystem "$sdk/CoreFoundation.tbd" "$sdk/CoreGraphics.tbd" -o "$work/cfurl"
+"${cc[@]}" "$sdk/cfurl_components.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfurl_components"
+"${cc[@]}" -O2 "$sdk/cfarray.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfarray"
+"${cc[@]}" "$sdk/cfarray_edges.c" -lSystem "$sdk/CoreFoundation.tbd" "$sdk/CoreGraphics.tbd" -o "$work/cfarray_edges"
+"${cc[@]}" -O2 "$sdk/cfstring.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring"
+"${cc[@]}" -O2 "$sdk/cfstring_bytes.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_bytes"
+"${cc[@]}" -O2 "$sdk/cfstring_pascal.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_pascal"
+"${cc[@]}" -O2 "$sdk/cfstring_external.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_external"
+"${cc[@]}" -O2 "$sdk/cfstring_find.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_find"
+"${cc[@]}" -O2 "$sdk/cfstring_fields.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_fields"
+"${cc[@]}" -O2 "$sdk/cfstring_compare.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_compare"
+"${cc[@]}" -O2 "$sdk/cfstring_number.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_number"
+"${cc[@]}" "$sdk/cfstring_edges.c" -lSystem "$sdk/CoreFoundation.tbd" "$sdk/CoreGraphics.tbd" -o "$work/cfstring_edges"
 "${cc[@]}" "$sdk/cgprovider_sequential.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
     "$sdk/Accelerate.tbd" -o "$work/cgprovider_sequential"
 "${cc[@]}" "$sdk/cgpng.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
@@ -67,10 +80,23 @@ run vimage_edges 0 VIMAGE_EDGES_OK "$work/edges"
 run vimage_converter 0 VIMAGE_CONVERTER_OK "$work/converter"
 run cgimage 0 CGIMAGE_OK "$work/cgimage"
 run cgimage_crop 0 CGIMAGE_CROP_OK "$work/cgimage_crop"
+run cfurl_components 0 CFURL_COMPONENTS_OK "$work/cfurl_components"
+run cfarray 0 CFARRAY_OK "$work/cfarray"
+run cfarray_edges 0 CFARRAY_EDGES_OK "$work/cfarray_edges"
+run cfstring 0 CFSTRING_OK "$work/cfstring"
+run cfstring_bytes 0 CFSTRING_BYTES_OK "$work/cfstring_bytes"
+run cfstring_pascal 0 CFSTRING_PASCAL_OK "$work/cfstring_pascal"
+run cfstring_external 0 CFSTRING_EXTERNAL_OK "$work/cfstring_external"
+run cfstring_find 0 CFSTRING_FIND_OK "$work/cfstring_find"
+run cfstring_fields 0 CFSTRING_FIELDS_OK "$work/cfstring_fields"
+run cfstring_compare 0 CFSTRING_COMPARE_OK "$work/cfstring_compare"
+run cfstring_number 0 CFSTRING_NUMBER_OK "$work/cfstring_number"
+run cfstring_edges 0 CFSTRING_EDGES_OK "$work/cfstring_edges"
 python3 "$sdk/image_fixtures.py" "$work"
 (
     cd "$work"
     run cgprovider_file 0 CGPROVIDER_FILE_OK "$work/cgprovider_file" "$work/图像 #1.rgba"
+    run cfurl 0 CFURL_OK "$work/cfurl"
     run cgprovider_sequential 0 CGPROVIDER_SEQUENTIAL_OK "$work/cgprovider_sequential"
     run cgpng 0 CGPNG_OK "$work/cgpng"
 )
@@ -108,13 +134,15 @@ run entry_rebase_weak 37 'ENTRY_OK rebased' "$work/entry" '文档 #1'
 
 # Test the private writer and allocation failures without exposing hooks to Mach-O.
 hostcc=(clang -std=c11 -Wall -Wextra -Werror -pthread -Icompat -Icompat/include
-        compat/cfdata.c compat/cf_object.c compat/coregraphics.c compat/cgcolor.c compat/cggeometry.c)
+        compat/cfdata.c compat/cf_object.c compat/cfstring.c compat/cfurl.c
+        compat/coregraphics.c compat/cgcolor.c compat/cggeometry.c)
 "${hostcc[@]}" "$sdk/cgconsumer_write.c" -lm -o "$work/cgconsumer_write"
 timeout 10 "$work/cgconsumer_write" </dev/null
-read -ra graphics_flags <<< "$("${PKG_CONFIG:-pkg-config}" --cflags --libs cairo-pdf libpng)"
-"${hostcc[@]}" "$sdk/cfdata_alloc.c" compat/cgcontext.c compat/cgcontext_path.c \
+read -ra host_flags <<< "$("${PKG_CONFIG:-pkg-config}" --cflags --libs cairo-pdf libpng icu-uc)"
+"${hostcc[@]}" "$sdk/cfdata_alloc.c" compat/cfarray.c compat/cf_type.c compat/cfstring_find.c \
+    compat/cgcontext.c compat/cgcontext_path.c \
     compat/cgpath.c compat/cgpath_stroke.c compat/cgbitmap.c \
-    compat/cgcontext_clip.c compat/cgaffine.c compat/cggradient.c compat/cgpng.c "${graphics_flags[@]}" -lm \
+    compat/cgcontext_clip.c compat/cgaffine.c compat/cggradient.c compat/cgpng.c "${host_flags[@]}" -lm \
     -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=read \
     -Wl,--wrap=cairo_image_surface_create,--wrap=cairo_copy_path,--wrap=cairo_copy_path_flat \
     -o "$work/cfdata_alloc"
@@ -164,10 +192,14 @@ python3 tools/compat_imports.py "$work/vimage" "$work/edges" "$work/converter" \
     "$work/cgimage" "$work/cgimage_crop" "$work/cgconsumer" "$work/cgpdf" "$work/cgstate" "$work/vimage_cgimage" \
     "$work/cfdata" "$work/cfdata_provider" "$work/cgbitmap" "$work/cgpath" "$work/cgpath_object" "$work/cgclip" "$work/cggeometry" \
     "$work/cgcolor" "$work/cggradient" "$work/cfdata_mutable" "$work/cfdata_growth" "$work/cgprovider_file" \
-    "$work/cgprovider_sequential" "$work/cgpng" "$work/entry" "$work/missing" > "$work/imports"
+    "$work/cgprovider_sequential" "$work/cgpng" "$work/cfurl" "$work/cfurl_components" \
+    "$work/cfarray" "$work/cfarray_edges" "$work/cfstring" "$work/cfstring_bytes" "$work/cfstring_pascal" \
+    "$work/cfstring_external" "$work/cfstring_find" "$work/cfstring_fields" "$work/cfstring_compare" \
+    "$work/cfstring_number" "$work/cfstring_edges" \
+    "$work/entry" "$work/missing" > "$work/imports"
 grep -q $'/Accelerate\t12\t12\t0\t0$' "$work/imports"
-grep -q $'/CoreGraphics\t220\t220\t0\t0$' "$work/imports"
-grep -q $'/CoreFoundation\t26\t26\t0\t0$' "$work/imports"
+grep -q $'/CoreGraphics\t221\t221\t0\t0$' "$work/imports"
+grep -q $'/CoreFoundation\t102\t102\t0\t0$' "$work/imports"
 grep -q $'libSystem.B.dylib\t[0-9]*\t[0-9]*\t1\t0$' "$work/imports"
 python3 tools/compat_imports.py --library libSystem.B.dylib "$work/entry" > "$work/symbols"
 grep -q $'\t_optional\tweak\tmissing$' "$work/symbols"

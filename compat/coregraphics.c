@@ -149,6 +149,19 @@ CGDataProviderRef CGDataProviderCreateWithFilename(const char *filename)
     return provider;
 }
 
+CGDataProviderRef CGDataProviderCreateWithURL(CFURLRef url)
+{
+    if (CFURLHasDirectoryPath(url))
+        return NULL;
+    CFURLRef absolute = CFURLCopyAbsoluteURL(url);
+    CFStringRef path = CFURLCopyFileSystemPath(absolute, kCFURLPOSIXPathStyle);
+    CFRelease(absolute);
+    CGDataProviderRef provider = CGDataProviderCreateWithFilename(
+        CFStringGetCStringPtr(path, kCFStringEncodingUTF8));
+    CFRelease(path);
+    return provider;
+}
+
 CGDataProviderRef CGDataProviderCreateSequential(void *info,
                                                  const CGDataProviderSequentialCallbacks *callbacks)
 {

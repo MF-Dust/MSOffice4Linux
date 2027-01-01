@@ -34,7 +34,7 @@ void *cf_lookup(const void *key, enum cf_kind kind, bool retain)
 {
     if (!key)
         return NULL;
-    if ((kind == CG_SPACE || kind == CG_COLOR) && cg_constant_kind(key) == kind)
+    if ((kind == CG_SPACE || kind == CG_COLOR || kind == CF_STRING) && cg_constant_kind(key) == kind)
         return (void *)key;
     pthread_mutex_lock(&lock);
     struct cf_object *obj = *find_locked(key);

@@ -226,6 +226,7 @@ CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, siz
                                                CGDataProviderReleaseDataCallback releaseData);
 CGDataProviderRef CGDataProviderCreateWithCFData(CFDataRef);
 CGDataProviderRef CGDataProviderCreateWithFilename(const char *filename);
+CGDataProviderRef CGDataProviderCreateWithURL(CFURLRef);
 CGDataProviderRef CGDataProviderCreateSequential(void *info, const CGDataProviderSequentialCallbacks *);
 CFDataRef CGDataProviderCopyData(CGDataProviderRef);
 CGDataProviderRef CGDataProviderRetain(CGDataProviderRef);

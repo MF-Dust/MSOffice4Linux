@@ -25,6 +25,7 @@ def generate(work):
     bottom = bytes([9, 10, 11, 0, 0, 0, 255, 255])
     rgba = png(8, 6, [top, bottom])
     (work / "图像 #2.png").write_bytes(rgba)
+    (work / "图像 #2%20?.png").write_bytes(rgba)
     # Only passes 1, 6 and 7 contain pixels in a 2 x 2 Adam7 image.
     (work / "adam7.png").write_bytes(png(8, 6, [top[:4], top[4:], bottom], interlaced=True))
     (work / "rgb.png").write_bytes(png(8, 2, [bytes(range(6)), bytes(range(6, 12))]))
