@@ -12,7 +12,7 @@
 tests/run_tests.sh --compat
 ```
 
-新运行器能执行部分 Mach-O C 程序。它与打过补丁的 Darling 共用 [八个 vImage 接口](compat/vimage.c)，支持用 [CFMutableData](compat/cfdata.c) 编辑字节，再用数据快照创建 [Core Graphics 位图](compat/coregraphics.c) 并[转换 8 位四通道像素](compat/vimage_converter.c)。可以通过[本地文件 URL](compat/README.md#用文件-url-读取图像)、[文件名或内存](compat/README.md#从文件或内存读取-png)读取 PNG，也可以[通过回调顺序读取](compat/README.md#通过回调顺序读取数据)。解码后可以[裁出子图](compat/README.md#从图像中裁出子图)，交给 vImage 或画到位图和 PDF 上。[位图上下文](compat/README.md#在位图上绘制并保存快照) 可以绘制矩形和图像、清除区域并生成快照。
+新运行器能执行部分 Mach-O C 程序，支持加载[同目录动态库](compat/README.md#同目录动态库)及[应用包内的动态库](compat/README.md#应用包内的动态库)，解析多层依赖、调用库函数并读写共享数据，还能[按依赖顺序运行 C 构造函数](compat/README.md#初始化器与入口-abi)。它与打过补丁的 Darling 共用 [八个 vImage 接口](compat/vimage.c)，支持用 [CFMutableData](compat/cfdata.c) 编辑字节，再用数据快照创建 [Core Graphics 位图](compat/coregraphics.c) 并[转换 8 位四通道像素](compat/vimage_converter.c)。可以通过[本地文件 URL](compat/README.md#用文件-url-读取图像)、[文件名或内存](compat/README.md#从文件或内存读取-png)读取 PNG，也可以[通过回调顺序读取](compat/README.md#通过回调顺序读取数据)。解码后可以[裁出子图](compat/README.md#从图像中裁出子图)，交给 vImage 或画到位图和 PDF 上。[位图上下文](compat/README.md#在位图上绘制并保存快照) 可以绘制矩形和图像、清除区域并生成快照。
 
 位图和 PDF 都可以用 [RGB 或灰度颜色对象](compat/README.md#用颜色对象设置填充和描边)分别设置填充色和描边色，也可以在裁剪区域内[绘制线性或径向渐变](compat/README.md#绘制线性或径向渐变)。用 [CGPath](compat/README.md#复用路径和绘制曲线) 可在位图和 PDF 间复用曲线、圆弧和圆角矩形，查询边界或生成虚线和描边轮廓。[绘制多边形](compat/README.md#绘制线段和多边形)时支持实线、虚线、线帽和转角样式。可以[计算矩形的交集和外接矩形](compat/README.md#计算矩形边界与交集)，再[用路径或矩形裁剪](compat/README.md#用路径或矩形裁剪)绘制区域，并查询当前坐标系中的裁剪边界。[PDF 上下文](compat/README.md#输出多页-pdf) 共用绘图状态、坐标变换和透明度，通过 CGDataConsumer 把含有图像的多页 PDF 写入可变数据或交给回调。
 
@@ -21,6 +21,8 @@ tests/run_tests.sh --compat
 可以[用 CFDate 计算时间差](compat/README.md#用-cfdate-计算时间差)、[用 CFTimeZone 查询时区和夏令时](compat/README.md#用-cftimezone-查询时区和夏令时)、[用 CFUUID 查找字典条目](compat/README.md#用-cfuuid-查找字典条目)、[在字典中保存布尔值和数字](compat/README.md#在字典中保存布尔值和数字)，也可以[用字典保存和还原矩形](compat/README.md#用字典保存和还原矩形)，再按还原的区域裁图。
 
 三款应用包强导入的 CFBoolean、CFNumber、5 个 CFDate 函数、10 个 CFTimeZone 函数、7 个 CFUUID 函数、19 个 CFArray 函数和 18 个 CFDictionary 函数都已绑定。扫描本地 Word、Excel 和 PowerPoint 应用包，分别已绑定 198、196 和 197 个 CoreGraphics 强导入。每款还绑定了 12 个 Accelerate 和 156 个 CoreFoundation 强导入。**完整 Office 仍需 Darling**。详见[支持范围、导入清单和构建方法](compat/README.md)。
+
+[D5 启动阻塞清单](reports/d5/D5-STARTUP.md)从三个应用的主程序追踪依赖，不把整个应用包的导入都算作启动需求。按 D4 基线，三者首先受弱定义合并限制。D6 已实现[来宾映像间的弱定义合并和传统弱绑定](compat/README.md#弱定义与弱绑定)，D7 增加[包内版本化框架及相对别名解析](compat/README.md#版本化框架)。D8 支持[循环依赖和重导出](compat/README.md#循环依赖和重导出)，独立来宾库上限从 64 调整到 128，映射总额仍限 1 GiB。Word 的 65 个强路径库（含可定位弱库时为 66 个）不再超出数量限制。静态清单和自建测试不代表 Office 已能运行。
 
 ## 效果展示（M10-P）
 

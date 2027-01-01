@@ -181,9 +181,18 @@ run missing_strong 126 'missing import: /usr/lib/libSystem.B.dylib _optional' "$
 sed 's|/usr/lib/libSystem.B.dylib|/usr/lib/libOther.dylib|' "$sdk/libSystem.tbd" > "$work/other.tbd"
 "${cc[@]}" tests/guest/hello.c "$work/other.tbd" -o "$work/other"
 run wrong_library 126 'unsupported library: /usr/lib/libOther.dylib' "$work/other"
-printf 'static void __attribute__((constructor)) init(void) {}\nint main(void) { return 0; }\n' > "$work/init.c"
+# A PIE has a non-zero preferred base. Both formats must call both entries in table order.
+cat > "$work/init.c" <<'C'
+#include <stdio.h>
+static int state;
+__attribute__((constructor)) static void first(void) { state = state * 10 + 1; }
+__attribute__((constructor)) static void second(void) { state = state * 10 + 2; }
+int main(void) { printf("INIT %d\n", state); return state != 12; }
+C
 "${cc[@]}" "$work/init.c" -lSystem -o "$work/init"
-run unsupported_init 126 'initializers' "$work/init"
+run main_initializers 0 'INIT 12' "$work/init"
+"${cc[@]}" "$work/init.c" -Wl,-init_offsets -lSystem -o "$work/offsets"
+run main_init_offsets 0 'INIT 12' "$work/offsets"
 "${cc[@]}" tests/guest/hello.c -Wl,-platform_version,macos,12.0,12.0 -Wl,-fixup_chains -lSystem -o "$work/chained"
 run chained_fixups 126 'chained fixups are unsupported' "$work/chained"
 run not_macho 126 'expected a thin x86_64 Mach-O' "$runner"
@@ -229,4 +238,5 @@ grep -q $'libSystem.B.dylib\t[0-9]*\t[0-9]*\t1\t0$' "$work/imports"
 python3 tools/compat_imports.py --library libSystem.B.dylib "$work/entry" > "$work/symbols"
 grep -q $'\t_optional\tweak\tmissing$' "$work/symbols"
 echo 'PASS compat_imports'
+bash "$sdk/dylib/run.sh" "$runner"
 echo 'COMPAT_RESULT PASS'

@@ -173,6 +173,10 @@ python3 tools/m3_symbolize.py "$report" --prefix "$prefix"
 
 ---
 
+## `compat_startup.py` — 独立运行器的启动阻塞清单
+
+只读指定的 `.app` 和已保存的 `macho-run --exports` TSV，按主程序的递归依赖图报告 D4 加载器限制、系统安装名和强弱导入。不调用 Darling 或运行来宾。见[命令示例](../compat/README.md#只读检查应用启动依赖)和[三款应用分析](../reports/d5/D5-STARTUP.md)。
+
 ## `macho_scan.py` 详解 — Mach-O 静态依赖分析工具
 
 纯 Python 3 标准库实现（无第三方依赖），直接解析 Mach-O 元数据（header、load commands、

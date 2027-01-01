@@ -109,6 +109,26 @@ head -1 libs.tsv | grep -q $'^library\tcategory\tstatus\tpresent\t'
 grep -q $'^/usr/lib/libfake.dylib\tsystem\tincomplete\tyes\t' libs.tsv
 echo "TSV assertions OK"
 
+# D5 uses the native export table, never the synthetic Darling index above.
+printf '/usr/lib/libfake.dylib\t_fake_present\n/usr/lib/libbase.dylib\t_fake_missing\n' > exports.tsv
+python3 - <<'EOF'
+import plistlib
+with open('Test.app/Contents/Info.plist', 'wb') as f:
+    plistlib.dump({'CFBundleExecutable': 'test'}, f)
+EOF
+python3 -B "$ROOT/tools/compat_startup.py" Test.app --exports exports.tsv > startup.json
+python3 - <<'EOF'
+import json
+with open('startup.json') as f:
+    d = json.load(f)
+refs = {r['symbol']: r for r in d['system_imports']}
+assert refs['_fake_present']['bound'] and not refs['_fake_missing']['bound']
+assert not refs['_mid_func']['bound']
+assert d['summary']['edge_issues']['unsupported_system_library'] >= 1
+assert d['summary']['main_imports'] == d['summary']['startup_imports']
+print('D5 exact system import / unsupported install name OK')
+EOF
+
 # Weak import check on an object file (no library ordinal; N_WEAK_REF).
 cat > weak.c <<'EOF'
 extern int weak_func(int) __attribute__((weak_import));

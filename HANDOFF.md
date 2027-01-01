@@ -1,146 +1,48 @@
-# MSOffice4Linux 交接 · 独立 CFTimeZone
+# MSOffice4Linux 交接｜D8 循环依赖、重导出及资源预算已验收
 
-## 当前总目标与验收标准
+`main`，HEAD `9610832`，比本地 `origin/main` 领先 2 次提交。工作区含 D1–D8 未提交改动，12 个已跟踪修改、35 个未跟踪文件。不要用干净工作树覆盖，也不要只看 `git diff`。用户已明确选择 C，授权 D8 自建来宾的双编译器完整回归。未确认的后续操作先询问。未暂存、提交或推送。
 
-在 x86_64 Linux 上逐步替换 Darling，最终让 Word、Excel、PowerPoint 2016 for Mac 16.16.27 独立启动，并能打开、编辑、保存本地样例。本阶段已补齐三包共同强导入的 10 个 CFTimeZone 函数，独立测试 70/70，隔离 Darling 快速回归 75/75。完整 Office 仍需 Darling，独立编辑与保存尚未验证。
+## 1. 当前总目标与验收标准
 
-本次提交以 `0a0b544` 为父提交，合并字典、数字与矩形字典、UUID、日期和时区五个阶段的实现、测试和文档，共 36 个文件。本次手动续接的探针、对照、日志和备份在 `logs/compat-tz-Gv0eQ16B/`，含 `before/HANDOFF.md`。前序日志在 `logs/compat-date-djtY2fa8/`、`logs/compat-uuid-3QhJlEq4/`、`logs/compat-numbers-3vzRnvgb/` 和 `logs/compat-dict-RnsJ72ND/`。日志目录不纳入版本控制。本次临时运行时、前缀与显示授权已清理。仅在用户手动续接时继续。
+长期目标是在 x86_64 Linux 上不借助 Darling 打开、编辑、保存并重新打开 Office 2016 for Mac 的本地样例，Word 优先。当前 D8 仅针对独立加载器的循环依赖、重导出和资源预算。要求同一映像一次加载和初始化、全图绑定完成后再按确定顺序初始化，跨库转发只沿显式公开路径查找，保留身份、权限、映射和失败边界。
 
-## 已完成改动清单
+D8 已验收。GCC、Clang 两套宿主预检各 **140/140**，六组自建图回放通过。用户确认 C 后，GCC 和 Clang 全部自建运行时回归各 **211/211**，均退出 0 并报告 `COMPAT_RESULT PASS`。默认运行器现为 D8 Clang 版，D7 版已备份。
 
-- 新增 [compat/cftimezone.c](compat/cftimezone.c)：`CFTimeZoneCreateWithTimeIntervalFromGMT`、`CFTimeZoneCreateWithName` 和 `parse_gmt` 支持固定偏移、命名时区和可选缩写。`open_calendar` 只接受确认存在的区域名。`CFTimeZoneCopySystem` 和 `CFTimeZoneCopyDefault` 共享首次成功的系统查询。`query_zone` 用宿主 ICU 和对象锁查询特定时刻的偏移、夏令时分量和下一次切换。还提供 `CFTimeZoneGetTypeID` 和借用名称的 `CFTimeZoneGetName`。
-- [compat/cf_internal.h](compat/cf_internal.h) 末尾追加 `CF_TIME_ZONE`，[compat/cf_type.c](compat/cf_type.c) 按名称实现 `CFEqual`、`CFHash` 与 `CFCopyDescription`。同步 [CF 头文件](compat/include/CoreFoundation/CoreFoundation.h)、[绑定表](compat/bindings.cpp)、[构建规则](compat/Makefile) 和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。只在 Linux 宿主加入 `icu-i18n`，保留 `icu-uc`。未改动已有对象编号、布局或登记表。
-- 新增 [tests/compat/cftimezone.c](tests/compat/cftimezone.c) 的 `test_system`、`test_fixed`、`test_transitions` 和 [tests/compat/cftimezone_edges.c](tests/compat/cftimezone_edges.c) 的 `test_invalid`、`test_names`。[宿主用例](tests/compat/cfdata_alloc.c) 的 `test_time_zone` 和 `race_zone` 模拟分配失败、重试和多线程共享同一时区。[测试入口](tests/test_compat.sh) 接入两个来宾、宿主依赖和 164 个 CF 导入检查。更新 [README.md](README.md)、[独立层说明](compat/README.md#用-cftimezone-查询时区和夏令时)和本文件。未改动 Darling、补丁、原前缀、授权或激活流程。
+## 2. 已完成改动清单
 
-### 前序日期阶段
+- `compat/macho_run.cpp`：`DependencyGraph::discover` 按设备号与 inode 共享，回边仍逐边检查路径和 ID。Tarjan 强连通分量按依赖在前的顺序出栈，分量内逆首次发现顺序；首次发现序仍用于弱合并。第 129 个不同库在打开前拒绝，主程序不占库数但计入 1 GiB 页对齐映射预算。`Image::parse` 记录 `LC_REEXPORT_DYLIB` 的实际序号。`Image::lookup` 从指定库开始，先查本地定义、按序号同名或改名转发，再在表中无该项时依次查整库重导出。按映像与符号名去重，避免转发环和无关库兜底。`Image::bind` 预检指向非弱库的强转发；`bind_imports` 对普通和延迟导入使用同一查找。弱合并只收真实定义，宿主仅按已有绑定表解析。
+- `compat/macho_exports.h`、`compat/macho_exports.cpp`：`read_exports` 分离定义和转发，支持导出标志 0、4、8、12，保留非法标志、空名与重名拒绝，校验转发序号。用 LLVM 的已解析 `other()` 和 `otherName()`，不把转发当成本地零偏移定义。
+- `tests/compat/dylib/cycle.c`（新）、`tests/compat/dylib/run.sh`：`chain_cycle`、`rpath_cycle` 调整为成功。新增 27 项（12 正、15 反），覆盖四条回边及晚发现的外部依赖、反向进入、共享状态和错误回边，整库与按符号转发、重命名、自环、缺失目标、弱合并与畸形元数据，65、66、128、129 库和 1 GiB 单映像/全图边界。
+- `README.md`、`compat/README.md`：更新 D8 规则和 D5 历史基线。未改 D5 工具、报告、D7 路径解析器或系统绑定表。
 
-- 新增 [compat/cfdate.c](compat/cfdate.c)。`CFAbsoluteTimeGetCurrent` 读取 C11 实时时钟，提供 `kCFAbsoluteTimeIntervalSince1970`、`kCFAbsoluteTimeIntervalSince1904`。`CFDateCreate` 登记不可变日期，另有 `CFDateGetTypeID`、`CFDateGetAbsoluteTime`、`CFDateGetTimeIntervalSinceDate` 和 `CFDateCompare`。
-- [compat/cf_internal.h](compat/cf_internal.h) 末尾追加 `CF_DATE`，[compat/cf_type.c](compat/cf_type.c) 将日期接入 `CFEqual`、`CFHash` 与 `CFCopyDescription`。未修改登记逻辑、旧类型编号或对象布局。同步 [CF 头文件](compat/include/CoreFoundation/CoreFoundation.h)、[绑定表](compat/bindings.cpp)、[构建规则](compat/Makefile) 和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。
-- 新增[共用来宾](tests/compat/cfdate.c)的 `test_epochs`、`test_intervals`、`test_keys` 及[边界来宾](tests/compat/cfdate_edges.c)的 `test_invalid`、`test_special`。[宿主用例](tests/compat/cfdata_alloc.c)的 `__wrap_timespec_get` 和 `test_date` 检查纪元、精度、读取失败、分配失败与重试。[测试入口](tests/test_compat.sh) 接入两个来宾、宿主依赖和 154 个 CF 导入检查。更新 [README.md](README.md)、[独立层说明](compat/README.md#用-cfdate-计算时间差)和本文件。未改动 Darling、补丁、原前缀、授权和激活流程。
+## 3. 已运行验证与真实结果
 
-### 前序 UUID 阶段
+根目录 `D=logs/loader-d8-PAwfWEZ4`，D7 记录 `T=logs/loader-d7-MB2db2Fh/runtime-jgqY0FAh`，本轮正式验收 `R=$D/runtime-vnyKTeuX`。开始时已核对 D7 的 45 项文件校验、两份 184 项 PASS 记录和默认运行器。`$D/before/` 备份 D8 修改前的 7 个已有文件（含 D7 交接）；`before.sha256` 为修改前 46 项，`pre-runtime.sha256` 为 D8 除交接外的 46 项。相对 D7 除交接外，39 项未动、6 项修改、1 项新增。
 
-- 新增 [compat/cfuuid.c](compat/cfuuid.c)。`intern` 和 `remove_uuid` 按 16 字节复用仍然存活的 UUID，支持常量先创建和普通对象后转常量。`CFUUIDCreate` 使用 Linux `getrandom` 生成版本 4 随机值。提供 `CFUUIDGetTypeID`、`CFUUIDCreateFromUUIDBytes`、`CFUUIDGetUUIDBytes`、`CFUUIDGetConstantUUIDWithBytes`、`CFUUIDCreateFromString` 和 `CFUUIDCreateString`。
-- [compat/cf_internal.h](compat/cf_internal.h) 追加 `CF_UUID`，从 [compat/cfurl.c](compat/cfurl.c) 提取 `cf_hex_value` 供 URL 和 UUID 共用。[compat/cf_type.c](compat/cf_type.c) 的 `cf_hash_bytes` 同时用于内部索引和 `CFHash`，`CFCopyDescription` 返回完整大写字符串。相同值只有一个活对象，`CFEqual` 复用已有的身份判断。未修改对象登记、旧类型编号或布局。
-- 同步 [公开声明](compat/include/CoreFoundation/CoreFoundation.h)、[绑定表](compat/bindings.cpp)、[构建规则](compat/Makefile) 和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。[测试入口](tests/test_compat.sh) 接入两个来宾、宿主依赖及 146 个 CF 导入检查。
-- 新增 [tests/compat/cfuuid.c](tests/compat/cfuuid.c) 的 `test_constant`、`test_strings` 和 `test_random`，及 [tests/compat/cfuuid_edges.c](tests/compat/cfuuid_edges.c) 的 `test_invalid`、`test_units` 和 `test_lifetime`。[宿主测试](tests/compat/cfdata_alloc.c) 新增 `__wrap_getrandom`、`test_uuid`、`race_uuid`，检查中断、短读、失败重试和并发释放重建。更新 [README.md](README.md)、[独立层说明](compat/README.md#用-cfuuid-查找字典条目)和本文件。没有修改 Darling、补丁、原始前缀、授权或激活流程。
+- 独立目录 `make -s -C compat OUT="$PWD/$D/gcc" -j4 CC=gcc CXX=g++`，Clang 对应 `OUT="$PWD/$D/clang" CC=clang CXX=clang++`，均成功。GCC 16.2.1、Clang/LLVM 23.1.7。仅用这两份运行器的 `--exports` 取宿主表，各 423 行，与 D5、D7 完全一致。独立构建阶段未覆盖默认运行器；正式回归前的备份 `$R/macho-run.before` 与 `$T/macho-run.clang` 逐字节相同。
+- `$D/host.cpp` 只做解析、发现、非可执行映射、重定位、绑定、收集初始化表、读取实际槽值和释放；不调用 `seal`、构造函数或来宾入口。`$D/preflight.sh` 编译 Clang ASan/UBSan 版本，`$D/host.gcc` 为 GCC 版本。`$D/prepare.py` 从当前测试脚本生成宿主检查副本 `check.sh`，核对映像数、初始化槽数、分量顺序和部分普通/延迟绑定槽实际指向的提供者及符号。两轮均在精简环境、独立临时目录、关闭标准输入与 core dump 下运行 `bash "$D/check.sh" "$PWD/$D/host"` 或 `host.gcc`。`$D/host-{gcc,clang}.log` 逐字节相同，`Host-only checks: 140 ok, 0 failed`。初版转发夹具的弱库错误地提供了两个待测符号，已用 LLVM 核对并修正；两个畸形输入由 LLVM 在本地检查前拒绝，已更新预期。最终没有未解决的宿主失败。
+- `python3 -B "$D/topology.py"` 仅用 D5 留存 JSON 中的边、序号顺序、弱标记与映射跨度，自建统一安装名的占位映像。用独立的可达集闭包核对每个分量、跨分量顺序和分量内顺序。`$D/topology.log` 六组均为 `order=OK`：Word 强路径/含弱库 65/66 库、Excel 57/57、PowerPoint 58/59。含弱库图已定位 537、478、494 条边，Excel 缺失弱边 1 条；每图四条回边同属一个四库分量。未使用真实应用字节或系统依赖，不等于真实加载验证。
+- `python3 -B "$D/verify.py"` 的执行前核对见 `$D/cross-check.log`（脚本以默认运行器仍为 D7 为前提）。`git diff --check`、`bash -n tests/compat/dylib/run.sh`、`bash -n tests/test_compat.sh` 通过。clangd 对 4 个 C/C++ 文件零诊断。未安装 `bash-language-server`，如需 Shell LSP 可安装或调整 `pi-lsp.json`。
 
-### 前序数字和矩形字典阶段
+- 用户明确选择 C 后，复核清单并备份默认运行器及交接。关闭 core dump 和标准输入，各用独立 HOME、TMPDIR 和精简环境，依次运行 `bash tests/test_compat.sh -B -j4 CC=gcc CXX=g++` 和 `bash tests/test_compat.sh -B -j4 CC=clang CXX=clang++`。每轮强制重建，均 **211/211，退出码 0，COMPAT_RESULT PASS**。完整日志逐字节一致。D7 的 184 项名称与顺序均保留（两个环测试现要求成功），新增 27 项；140 个动态库用例名称和宿主预检一致。运行时正例核对返回值与输出，动态库反例均按预期返回 126、仅一行诊断且无提前初始化或入口输出。
+- 证据在 `$R/{gcc,clang}.{log,rc,cases,exports}`、`$R/macho-run.{before,gcc,clang}` 与 `$R/cross-check.log`。两份运行器与独立构建逐字节一致，423 行导出与 D5、D7 一致。默认 `build/compat/macho-run` 为通过验收的 D8 Clang 版本，SHA-256 `d4ac3f81874a62393b2798be46915f2172e41f4e624560d1e16ec0b8735ca510`。运行前后 46 项非交接文件清单校验通过。无遗留回归失败。
 
-- 新增 [compat/cfnumber.c](compat/cfnumber.c)，提供 CFBoolean 的两个常量和两个函数，CFNumber 的三个特殊值和七个函数。`canonical` 映射 16 种来宾类型。`CFNumberCreate`、`write_integer`、`CFNumberGetValue` 处理未对齐读写、符号、溢出和精度。`CFNumberCompare`、`cf_number_hash` 和 `cf_number_description` 支持混合类型键值。
-- [compat/cf_internal.h](compat/cf_internal.h) 在原有编号后追加 `CF_BOOLEAN`、`CF_NUMBER`。[compat/cf_object.c](compat/cf_object.c) 的 `constant_kind` 和 `cf_lookup` 按地址识别常量。[compat/cf_type.c](compat/cf_type.c) 把数字和布尔值接入 `CFEqual`、`CFHash`、`CFCopyDescription`。保留登记表锁和既有对象布局。
-- 新增 [compat/cggeometry_dict.c](compat/cggeometry_dict.c) 的 `CGRectCreateDictionaryRepresentation` 和 `CGRectMakeWithDictionaryRepresentation`。同步 [CF 头文件](compat/include/CoreFoundation/CoreFoundation.h)、[CG 头文件](compat/include/CoreGraphics/CoreGraphics.h)、[绑定表](compat/bindings.cpp)、[构建规则](compat/Makefile)、[CoreFoundation.tbd](tests/compat/CoreFoundation.tbd) 和 [CoreGraphics.tbd](tests/compat/CoreGraphics.tbd)。
-- 新增 [tests/compat/cfnumber.c](tests/compat/cfnumber.c) 的 `test_types`、`test_conversions`、`test_order` 和 `test_dictionary`，[tests/compat/cfnumber_edges.c](tests/compat/cfnumber_edges.c) 的 `test_invalid`、`test_special`、`test_keys` 和 [tests/compat/cggeometry_dict.c](tests/compat/cggeometry_dict.c) 的往返、复制与字段替换用例。
-- [tests/compat/cggeometry.c](tests/compat/cggeometry.c) 的 `test_dictionary_errors` 检查无效输入、失败保留输出和回调释放外部引用。[裁图测试](tests/compat/cgimage_crop.c) 的 `test_regions` 用还原的矩形核对真实像素。[宿主测试](tests/compat/cfdata_alloc.c) 的 `test_numeric_objects` 检查创建、描述和读写矩形时的分配失败与重试。[测试入口](tests/test_compat.sh) 加入三个来宾、宿主链接依赖与导入数检查。更新 [README.md](README.md)、[独立层说明](compat/README.md)和本文件。没有修改 Darling 源码、补丁、原始前缀、授权或激活流程。
+## 4. 未完成事项与下一步第一条指令
 
-### 前序字典阶段
+1. 先核对状态，不覆盖新变化。以下只读核对 D8 运行记录，无需重跑已通过的测试。用运行目录中的验收脚本，不要重跑要求默认运行器为 D7 的预检脚本。
 
-- 新增 [compat/cfdictionary.c](compat/cfdictionary.c)，实现 19 个字典函数和 `kCFTypeDictionaryKeyCallBacks`、`kCFCopyStringDictionaryKeyCallBacks`、`kCFTypeDictionaryValueCallBacks`。`hash_key`、`find_entry`、`insert_new`、`reserve` 和 `erase` 负责线性探测、扩容和删除。`put` 处理新增、替换和失败回滚。`enter` 和 `leave` 在调用来宾时保持对象存活。支持只读和可变副本、存在性与计数、成对导出和遍历。
-- [compat/cf_type.c](compat/cf_type.c) 新增 `CFHash`，将字典接入 `CFEqual` 和 `CFCopyDescription`。与 [compat/cfarray.c](compat/cfarray.c) 共享默认持有、释放、递归访问保护和按 UTF-16 生成描述的辅助函数。[compat/cf_internal.h](compat/cf_internal.h) 追加 `CF_DICTIONARY` 和私有声明。不改变已有类型编号、对象布局或登记表锁。
-- 更新 [CoreFoundation.h](compat/include/CoreFoundation/CoreFoundation.h)、[绑定表](compat/bindings.cpp)、[构建规则](compat/Makefile)和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。新增 [tests/compat/cfdictionary.c](tests/compat/cfdictionary.c) 的 `test_documents`、`test_raw`、`test_callbacks` 及 [tests/compat/cfdictionary_edges.c](tests/compat/cfdictionary_edges.c) 的 `test_hash`、`test_cycles`、`test_deletion`、`test_reentry`、`test_invalid`。
-- [tests/compat/cfdata_alloc.c](tests/compat/cfdata_alloc.c) 新增 `test_dictionary` 模拟字典创建、复制、描述、键复制和扩容的分配失败及重试。[tests/compat/cfurl.c](tests/compat/cfurl.c) 的 `test_files` 用复制的中文文件名查找 URL，释放字典后读取 PNG 并核对像素。[tests/test_compat.sh](tests/test_compat.sh) 新增两个来宾、宿主链接依赖和 125 个 CoreFoundation 符号的导入检查。更新 [README.md](README.md)、[独立层说明](compat/README.md#用-cfdictionary-按文件名查找-url)及本文件。没有改动 Darling、补丁、授权或激活流程。
+```bash
+git status --short --branch --untracked-files=all
+git log -1 --oneline
+D=logs/loader-d8-PAwfWEZ4
+sha256sum --quiet -c "$D/pre-runtime.sha256"
+python3 -B "$D/runtime-vnyKTeuX/verify.py"
+```
 
-### 前序工作
+2. D8 无待办。下一候选 D9 是终止器、TLS 与基础 ABI，建议先确认范围和执行权限，再从自建样本的终止顺序、只执行一次和失败边界开始。D8 的 C 不授权后续运行或真实应用测试。
 
-- [compat/cfstring_find.c](compat/cfstring_find.c) 新增 `CFStringCreateArrayBySeparatingStrings`、`CFStringCreateArrayWithFindResults`。与 `CFStringFindWithOptions` 共用 `start_search`、`next_position`、`next_match` 和 `end_search`。每个区间按需折叠一次，KMP 按扫描方向构造一次前缀表。用 `copy_range`、`release_range` 和 `equal_range` 管理结果数组里独立持有的 CFRange。
-- [compat/cfarray.c](compat/cfarray.c) 新增 `CFStringCreateByCombiningStrings`，借用数组内容交给 [compat/cfstring.c](compat/cfstring.c) 的 `cf_string_join`。先校验类型与 UTF-16 总长，合并后一次生成 UTF-8 缓存。数组内部 `put_value` 与 `cf_array_append` 现在能报告失败，`cf_array_freeze` 仅供新建、尚未交付的结果数组转为只读。[compat/cfdata.c](compat/cfdata.c) 将原有分配器判断改名为 `cf_allocator_uses_malloc` 供单元素拼接等路径共用。同步 [compat/cf_internal.h](compat/cf_internal.h)。没有改动对象布局、构建依赖、Darling 或激活流程。
-- 同步[公开声明](compat/include/CoreFoundation/CoreFoundation.h)、[绑定表](compat/bindings.cpp)和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。新增 [tests/compat/cfstring_fields.c](tests/compat/cfstring_fields.c) 的 `test_fields`、`test_limits`、`ranges` 与 `test_matches`。在[边界测试](tests/compat/cfstring_edges.c)和[分配失败测试](tests/compat/cfdata_alloc.c)增加 `test_fields`，在[文件用例](tests/compat/cfurl.c)的 `test_files` 拆分再拼回中文文件名并核对 PNG 像素。[测试入口](tests/test_compat.sh)当时新增来宾并检查 102 个 CoreFoundation 符号。更新 [README.md](README.md)、[独立层说明](compat/README.md#拆分和拼接字符串批量查找子串)及本文件。
+## 5. 关键约束与已排雷结论
 
-- [compat/cfstring.c](compat/cfstring.c) 新增 `CFStringCreateWithPascalString`、`CFStringGetPascalString` 和 `CFStringGetSystemEncoding`。构造复用普通 `CFStringCreateWithBytes`，写入为长度字节留一位并限制正文不超过 255 字节。系统编码按本机 m2 固定为 MacRoman。通过 `mac_roman`、`mac_roman_byte`、`mac_roman_pairs` 和 `mac_roman_pair` 支持计数字节、外部 CFData、C 字符串和 Pascal 字符串的 MacRoman 转换。C 字符串借用用 `has_cached_bytes` 判断。未改变对象布局、URL 规则、构建依赖或 Darling。
-- 同步[公开头文件](compat/include/CoreFoundation/CoreFoundation.h)中的 `Str255`、`StringPtr`、`ConstStr255Param`、`kCFStringEncodingMacRoman` 和三个声明、[运行时绑定](compat/bindings.cpp)与 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。新增[共用 Mach-O](tests/compat/cfstring_pascal.c)，`test_text`、`test_system` 和 `test_limits` 检查字节、区间、长度与跨接口转换。[边界用例](tests/compat/cfstring_edges.c)和[分配失败测试](tests/compat/cfdata_alloc.c)各自新增 `test_pascal`。[文件用例](tests/compat/cfurl.c)的 `test_files` 增加中文文件名读写后再核对 PNG 像素。[测试入口](tests/test_compat.sh)当时接入新来宾并检查 99 个 CoreFoundation 导入。更新 [README.md](README.md)、[独立层说明](compat/README.md#读写-pascal-字符串和-macroman)及本文件。
-- 前序数值阶段在 [compat/cfstring.c](compat/cfstring.c) 新增 `skip_number_space`、`CFStringGetIntValue` 和 `CFStringGetDoubleValue`。按 UTF-16 读取十进制前缀。整数累积前检查边界，浮点限定输入字符后用独立 C 区域的 `strtod_l` 转换。同步[公开头文件](compat/include/CoreFoundation/CoreFoundation.h)的 `SInt32` 和声明、[绑定表](compat/bindings.cpp)及 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。未改动数字段比较、字符串存储、构建依赖或 Darling。
-- 新增[共用 Mach-O](tests/compat/cfstring_number.c)的 `test_values` 和 `test_fields`，覆盖 ABI、空白、符号、后缀、嵌入零、溢出、负零、极小值、长指数输入及查找后取子串。[独立边界测试](tests/compat/cfstring_edges.c)和[宿主测试](tests/compat/cfdata_alloc.c)各自新增 `test_numbers`，检查无效句柄、静态名称、孤立代理项、分配失败重试和线程区域设置。[测试入口](tests/test_compat.sh)接入新来宾，当时检查 96 个 CoreFoundation 导入。更新 [README.md](README.md)、[独立层说明](compat/README.md#从字符串读取整数和小数)及本文件。
-- 前序比较阶段在 [compat/cfstring_find.c](compat/cfstring_find.c) 新增 `CFStringCompare`、`CFStringCompareWithOptions`、`compare_units` 和 `read_digits`。比较和查找共用 `needs_folding` 和 `fold_text`。比较不需要原文下标映射。字面顺序按 UTF-16 代码单元，Unicode 折叠后按码点。相等时才执行强制排序。同步[公开头文件](compat/include/CoreFoundation/CoreFoundation.h)、[绑定表](compat/bindings.cpp)和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。未改动 `CFEqual`、字符串存储、构建依赖或 Darling。
-- 新增[共用来宾](tests/compat/cfstring_compare.c)，`test_pairs`、`test_ranges` 和 `test_sort` 验证按值返回、嵌入零、代理项、数字、规范等价、顺序、区间和 CFArray 回调。[边界测试](tests/compat/cfstring_edges.c)的 `test_compare`、`test_invalid` 覆盖静态名称、非法句柄和区间、全角数字、超长数字等。[宿主测试](tests/compat/cfdata_alloc.c)的 `test_compare` 逐次模拟扩容及规范重排分配失败后重试。[文件测试](tests/compat/cfurl.c)的 `test_files` 再用比较接口核对查找得到的扩展名区间。[测试入口](tests/test_compat.sh)当时加入新来宾和 94 个 CoreFoundation 导入检查。更新 [README.md](README.md)、[独立层说明](compat/README.md)与本文件。
-- 前序查找阶段新增 [compat/cfstring_find.c](compat/cfstring_find.c)，提供 `CFStringHasPrefix`、`CFStringHasSuffix`、`CFStringFind` 和 `CFStringFindWithOptions`。`search` 对锚定查找直接比较，对普通查找使用 KMP。字面查找及纯 ASCII 输入直接使用代码单元。`fold_text`、`append`、`reorder`、`match_bounds` 负责非 ASCII 比较、原文区间映射及折叠边界。新增宿主依赖 ICU 的 `icu-uc`。已同步[公开头文件](compat/include/CoreFoundation/CoreFoundation.h)的 `CFStringCompareFlags`、[绑定表](compat/bindings.cpp)、[构建规则](compat/Makefile)和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。原有字符串存储、`CFEqual` 和 Darling 代码没有因查找功能改变。
-- 新增[共用 Mach-O](tests/compat/cfstring_find.c)，`check`、`test_ranges`、`test_units` 和 `test_options` 验证区间、空模式、重叠、嵌入零、代理项、折叠及失败时保留输出。[边界用例](tests/compat/cfstring_edges.c)的 `test_find`、`test_invalid` 验证非法输入、常量、补充平面、组合标记和日文宽度。[宿主测试](tests/compat/cfdata_alloc.c)的 `test_find` 逐次模拟分配失败后重试。[文件用例](tests/compat/cfurl.c)的 `test_files` 从读回的文件名中查找并提取扩展名，再构造 URL 并核对 PNG 像素。[测试入口](tests/test_compat.sh)当时加入新来宾、宿主依赖及 92 个 CoreFoundation 导入检查。更新 [README.md](README.md)、[独立层说明](compat/README.md)和本文件。
-- 外部表示阶段在 [compat/cfstring.c](compat/cfstring.c) 新增 `CFStringCreateExternalRepresentation` 和 `CFStringCreateFromExternalRepresentation`。UTF-8 按缓存的实际长度复制。其他编码用 `CFStringGetBytes` 完整测长和写入，交给只读 CFData 接管。反向转换先检查对象类型，再调用 `CFStringCreateWithBytes` 读外部表示。复用[数据对象](compat/cfdata.c)，未改其实现。更新[公开头文件](compat/include/CoreFoundation/CoreFoundation.h)、[绑定表](compat/bindings.cpp) 和 [CoreFoundation.tbd](tests/compat/CoreFoundation.tbd)。
-- 新增[共用 Mach-O](tests/compat/cfstring_external.c)，`round_trip`、`test_encodings`、`test_decode` 和 `test_loss` 核对空输入、嵌入零、标记、指定大小端、代理对、不可编码输入、替代字节和结果寿命。[边界用例](tests/compat/cfstring_edges.c) 的 `test_non_path_text` 和 `test_external` 检查非法对象、只读性、未知编码、奇数字节、孤立代理项和路径限制。[宿主测试](tests/compat/cfdata_alloc.c) 的 `test_string` 逐次模拟对象和字节缓冲区分配失败，再重试。[文件用例](tests/compat/cfurl.c) 的 `test_files` 将中文文件名存入外部 UTF-16 数据，释放原字符串后再读回、解码 PNG 并核对像素。[测试入口](tests/test_compat.sh) 当时检查 88 个 CoreFoundation 导入。更新 [README.md](README.md)、[独立层说明](compat/README.md) 和本文件。
-- 保留计数字节接口 `CFStringCreateWithBytes`、`CFStringGetBytes`、`CFStringGetMaximumSizeForEncoding` 和[公共字节测试](tests/compat/cfstring_bytes.c)，支持 UTF-8、UTF-16、UTF-16LE、UTF-16BE、ASCII 和 ISO Latin-1。计数文本和文件名对零及 UTF-8 签名的处理不同。
-- 保留之前的不可变 UTF-16 区间接口和[公共用例](tests/compat/cfstring.c)。[内部接口](compat/cf_internal.h) 定义 `__CFString`，由[颜色常量](compat/cgcolor.c)和堆对象共用。[对象登记](compat/cf_object.c)按地址识别静态名称。[类型比较](compat/cf_type.c)的 `CFEqual` 比较全部代码单元，[数组](compat/cfarray.c)按 UTF-16 生成描述。
-- 保留之前的 19 个 CFArray 函数、默认回调、`CFEqual` 与 `CFCopyDescription`、[公共数组用例](tests/compat/cfarray.c)、[数组边界用例](tests/compat/cfarray_edges.c) 及[构建规则](compat/Makefile)。[文件 URL](compat/cfurl.c) 和[路径用例](tests/compat/cfurl_components.c) 支持本地文件定位、基准、转义、路径和扩展名修改。[图像提供者](compat/coregraphics.c) 的 `CGDataProviderCreateWithURL` 已接入 [CoreGraphics.h](compat/include/CoreGraphics/CoreGraphics.h)、[CoreGraphics.tbd](tests/compat/CoreGraphics.tbd) 和 [image_fixtures.py](tests/compat/image_fixtures.py) 样本。提交时注意一并包含新增实现和测试文件。
-
-## 已运行验证与真实结果
-
-- 接手时 `tests/run_tests.sh --compat` 为 68/68，旧运行器执行合成探针返回 126，报 `missing import: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation _CFTimeZoneGetNextDaylightSavingTimeTransition`。实现后默认测试 70/70。GCC/G++、Clang/Clang++ 分别以 `CFLAGS`、`CXXFLAGS` 为 `-O2 -g -Werror` 运行 `tests/run_tests.sh --compat --rebuild`，均为 70/70，`COMPAT_RESULT PASS`。两次导出相同，新增 10 个，共 423 个：CF 164、CG 223、Accelerate 12、libSystem 24。CF、CG 与各自 .tbd 相符。
-- 用 `python3 tools/compat_imports.py --library CoreFoundation` 和 `--library CoreGraphics` 重扫 Word、Excel、PowerPoint。整包 CF 强导入已绑定 156/608、156/594、156/603，主程序 87/179、75/149、66/144。整包 CG 仍为 198/288、196/284、197/314，主程序 75/83、76/88、93/135。三款主程序都增加了 `CFTimeZoneCopySystem`。三包的 10 个时区函数已齐，通知常量 `kCFTimeZoneSystemTimeZoneDidChangeNotification` 仍未绑定。
-- 在 `logs/compat-tz-Gv0eQ16B/` 的同一份 Mach-O 对照中，`monthly.c` 比较 1970–2036 年 8 个区域每月 15 日 12:00 UTC，共 6,432 组，独立层与隔离 m2 的总偏移、夏令时标记与分量、下一次切换均一致，偏移和夏令时也与 Python zoneinfo 一致。48 个缩写、`range.c` 的 3,050 个 GMT 数字名和 11 种 TZ 配置的系统及默认名称与查询一致。`probe.c`、`matrix.c` 和 `range.c` 的其余差异见下方约束。不比较缓存引起的持有计数差别。未在原生 macOS 验证。`check.py` 中的系统对照需临时前缀输出，已在清理前保存结果到 `check.log`。
-- 本次 `san.sh` 在 Clang -O2 ASan/UBSan 下通过 48 个宿主程序与 10 个 PDF 检查。`race.c` 在 TSan 与 ASan/UBSan 下均通过 8 线程 80,000 轮系统及默认时区复制和同一对象的跨切换点查询。`analyze.sh` 对 42 个文件执行 GCC 严格语法检查和 Clang 静态分析，无报告。两份 `bash tests/test_macho_scan*.sh` 分别运行均 ALL OK。`check_examples.sh` 编译运行 28 段示例，结果 `README_EXAMPLES_OK`。`git diff --check` 通过。无遗留失败。
-- 隔离 m2 空前缀及 Office 前缀副本运行同一份来宾，两个探针输出分别一致。隔离 AppKit、`cftimezone`、`cfdate`、`cfuuid`、`cfnumber` 和 `cfdictionary` 均通过。仅在副本调整显示、授权路径、来宾脚本、样例复制与锁路径，禁用截图。隔离版 `tests/run_tests.sh --fast --rebuild` 为 75/75，`M5_FAST_RESULT PASS failures=0`，三款应用均 `window=1 crash=0`。检查二进制、结果、归属、进程、挂载、显示和授权后已清理本次三份临时运行时及前缀，见 `cleanup.log`。未安装或重建 Darling。
-
-### 前序日期验证
-
-- 接手时 `tests/run_tests.sh --compat` 为 66/66，旧运行器执行合成探针退出 126：`missing import: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation _kCFAbsoluteTimeIntervalSince1904`。实现后默认独立测试 68/68。GCC/G++ 和 Clang/Clang++ 分别以 `CFLAGS`、`CXXFLAGS` 为 `-O2 -g -Werror` 运行 `tests/run_tests.sh --compat --rebuild`，各 68/68，`COMPAT_RESULT PASS`。两份导出一致，新增 8 个，共 413 个：CF 154、CG 223、Accelerate 12、libSystem 24。CF、CG 均与各自 .tbd 相符。
-- `verify_imports.sh` 调用 `python3 tools/compat_imports.py --library CoreFoundation` 和 `--library CoreGraphics` 逐个扫描 Word、Excel、PowerPoint 应用包及主程序。三包 CF 强导入已绑定 146/608、146/594、146/603，主程序 86/179、74/149、65/144。CG 整包 198/288、196/284、197/314，主程序 75/83、76/88、93/135。三包已补齐上述 8 个符号，仍缺日期格式化和公历转换等接口。
-- 独立层与隔离 Darling m2 使用同一份 Mach-O 对照。`probe.c` 覆盖 24 个合成时间点与 576 个有序对，当前时间只检查范围。`matrix.c` 用两种符号、全部 2048 个双精度指数和 5 种尾数，共 20,480 组。初次有 4 个极大正值的哈希不同，加入无符号上半区处理后，GCC、Clang 和带检测器的宿主输出均与 m2 逐行一致。另用 `clock.py` 在 4 种 TZ 设置下各取 5,000 次当前时间，与前后两次宿主时钟读数核对通过（舍入容差 200 ns）。未在原生 macOS 验证。
-- `san.sh` 用 Clang -O2 ASan/UBSan 通过 46 个宿主程序和 10 个 PDF 检查。首次准备样本时目录不存在，创建 `fixtures2/` 再运行 `image_fixtures.py` 后通过。`analyze.sh` 对 39 个文件执行 GCC 严格语法检查和 Clang 静态分析，无报告。两份 `tests/test_macho_scan*.sh` 都为 ALL OK。`examples-run/check_examples.sh` 编译运行 27 段 C 示例，结果 `README_EXAMPLES_OK`。`git diff --check` 通过。无遗留失败。
-- 隔离 m2 的两个空前缀与 Office 前缀副本结果相符。隔离 AppKit、`cfdate`、`cfuuid`、`cfnumber`、`cfdictionary` 均通过。仅在副本中调整显示、授权路径、来宾脚本、样例复制与锁路径，禁用截图。隔离版 `tests/run_tests.sh --fast --rebuild` 为 75/75，`M5_FAST_RESULT PASS failures=0`，三款应用均 `window=1 crash=0`。检查二进制、结果、归属、进程、挂载、显示和授权后，已清理本次三份临时运行时与前缀，见 `cleanup.log`。未安装或重建 Darling。
-
-### 前序 UUID 验证
-
-- 接手时 `tests/run_tests.sh --compat` 为 64/64，新增合成探针在旧运行器退出 126，报 `missing import: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation _CFUUIDCreateString`。实现后默认独立测试 66/66。GCC/G++、Clang/Clang++ 均设置 `CFLAGS` 和 `CXXFLAGS` 为 `-O2 -g -Werror` 运行 `tests/run_tests.sh --compat --rebuild`，各 66/66，`COMPAT_RESULT PASS`。两套导出一致，新增 7 个，共 405 个：CF 146、CG 223、Accelerate 12、libSystem 24。CF、CG 与各自 .tbd 一致。
-- `python3 tools/compat_imports.py --library CoreFoundation` 与 `--library CoreGraphics` 重扫 556 个映像和三款主程序。Word、Excel、PowerPoint 的 CF 整包强导入绑定为 138/608、138/594、138/603，主程序为 84/179、74/149、64/144。CG 整包为 198/288、196/284、197/314，主程序为 75/83、76/88、93/135。三包均不再缺少 CFUUID 强导入。
-- 独立层与隔离 Darling m2 使用相同的 Mach-O 通过 `cfuuid`、`cfnumber`、`cfdictionary`。本次日志目录内的 `matrix.c` 覆盖 9,657 个字符串输入，包含前缀、截断、逐位置字符替换和非 ASCII 单元，结果逐行一致。`probe.c` 输出 37 行，只有先创建普通 UUID 后取常量的引用计数不同，详见下方。两个全新空前缀与隔离 Office 前缀的 m2 探针结果一致。未在原生 macOS 验证。
-- `san.sh` 在 Clang -O2 ASan/UBSan 下通过 44 个宿主程序和 10 个 PDF 检查。`race.c` 分别在 TSan 和 ASan/UBSan 下通过 8 线程 200,000 轮并发创建、查找与释放。初次 GCC 严格检查指出 `pthread_create` 第一、四参数别名（`-Werror=restrict`），已改用只读字节作为线程参数并重跑，`analyze.sh` 对 36 个文件的 GCC 严格语法和 Clang 静态分析通过。两份 `bash tests/test_macho_scan*.sh` 分别运行均 ALL OK。`examples-run/check_examples.sh` 编译运行 26 段 C 示例得到 `README_EXAMPLES_OK`。`git diff --check` 通过。无遗留失败。
-- 隔离 AppKit 通过。只在副本调整显示、授权路径、来宾脚本、样例复制、锁文件路径和禁用截图。隔离版 `tests/run_tests.sh --fast --rebuild` 为 75/75，`M5_FAST_RESULT PASS failures=0`，三款应用均 `window=1 crash=0`。核对归属、二进制、结果、进程、挂载、显示和授权后，已清理三份临时运行时及前缀，详见 `cleanup.log`。未安装或重建 Darling。
-
-### 前序数字与矩形字典验证
-
-- 接手时 `tests/run_tests.sh --compat` 为 61/61。新增探针由旧运行器执行时返回 126，报 `missing import: /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation _kCFNumberNaN`。修改后默认独立测试 64/64。GCC/G++ 和 Clang/Clang++ 分别设置 `CFLAGS`、`CXXFLAGS` 为 `-O2 -g -Werror` 并运行 `tests/run_tests.sh --compat --rebuild`，均为 64/64，`COMPAT_RESULT PASS`。当前没有遗留的失败测试。
-- `python3 tools/compat_imports.py --library CoreFoundation` 与 `--library CoreGraphics` 分别重扫三包及主程序。Word、Excel、PowerPoint 整包的 CF 绑定为 131/608、131/594、131/603，主程序为 83/179、73/149、62/144。整包的 CG 为 198/288、196/284、197/314，主程序为 75/83、76/88、93/135。每个包新增 CF 强导入绑定 10 个、CG 1 个。两套编译器的导出清单相同，共 398 个，CF 139、CG 223、Accelerate 12、libSystem 24。CF 和 CG 均与 .tbd 一致。
-- 独立层和全新 reflink 隔离 Darling m2 用同一份 Mach-O 通过 `cfnumber`、`cggeometry_dict` 和 `cfdictionary`。本次隔离目录中的 `matrix.c` 核对 131,216 组输入的 16 种目标类型，包括所有 16 位整数位模式，2,099,456 次转换的返回值与缓冲区字节一致。`probe.c` 中 6,889 个有序对的相等判断及等值哈希一致，其中 128 对排序不同，详见下方约束。`extra.c` 的 49 组中有两组错误矩形的输出不同。`check_probe.sh` 可在原目录重放独立层并检查上述差异。未在原生 macOS 验证。
-- 本次 `san.sh` 以 Clang -O2 ASan/UBSan 通过 42 个宿主程序和 10 项 PDF 检查，另在相同检测下通过三个探针和 `dict_model.c` 的六种回调共 300,000 次字典操作。`model.py` 用 Python 独立核对 226,244 对数值的比较、相等和等值哈希。`analyze.sh` 对 33 个文件执行 GCC 严格语法检查和 Clang 静态分析，无报告。两份 `bash tests/test_macho_scan*.sh` 分别运行均 ALL OK。`check_examples.sh` 编译并运行 25 段 C 示例，得到 `README_EXAMPLES_OK`。`git diff --check` 通过。
-- `history.sh` 编译本次独立层的共享库，复用前序合成输入和对照数据，运行 `check_text.py`、`check_numbers.py`、`check_compare.py`、`check_search.py`、`check_pascal.py`、`check_fields.py` 全部通过。包括完整 Unicode 标量、198,824 组文本数值、23,808 组比较、495,000 对有序输入、150,000 组查找、全部单独的 UTF-16 单元与单字节 MacRoman、100,000 组拆分及拼接和 200,000 组区间数组及副本。
-- 隔离 AppKit 通过。仅在副本调整显示、授权路径、来宾脚本、样例复制、锁文件路径和禁用截图。隔离版 `tests/run_tests.sh --fast --rebuild` 为 75/75，`M5_FAST_RESULT PASS failures=0`，三款应用均 `window=1 crash=0`。核对六份来宾二进制、归属、进程、挂载、显示和授权后已清理副本。未安装或重建 Darling。
-
-## 未完成事项与下一步第一条指令
-
-1. 手动续接先执行 `git status --short --untracked-files=all`、`git log -1 --oneline` 和 `tests/run_tests.sh --compat`，确认工作区与 70 项基线。完整读取 [独立层说明](compat/README.md)、[公开声明](compat/include/CoreFoundation/CoreFoundation.h)、[内部接口](compat/cf_internal.h)、[对象登记](compat/cf_object.c)、[值比较与哈希](compat/cf_type.c)、[日期实现](compat/cfdate.c)、[时区实现](compat/cftimezone.c)、[共用来宾](tests/compat/cftimezone.c)、[边界来宾](tests/compat/cftimezone_edges.c)和[测试入口](tests/test_compat.sh)。
-2. 本阶段已验收。若用户未指定模块，建议重扫后继续三包共同强导入的 `CFAbsoluteTimeGetGregorianDate`、`CFGregorianDateGetAbsoluteTime` 和 `CFAbsoluteTimeAddGregorianUnits`。先用同一份 Mach-O 在隔离 m2 验证 x86_64 结构体按值传递与返回、空时区、负秒、闰年、月底加减、夏令时缺失与重复的本地时间，再实现。不得修改进程 TZ。CFCalendar 和日期格式化仍未实现。
-3. 后续仍需通用动态库加载、Objective-C、Foundation 和 AppKit。Core Graphics 仍缺 `CGContextReplacePathWithStrokedPath`。暂不更改书签、授权和激活流程。导入绑定、独立来宾和 Darling 窗口测试不能证明完整 Office 已能独立编辑和保存。
-
-## 关键约束与已排雷结论
-
-- 时区的 Create 与 Copy 返回持有引用，GetName 借用。系统与默认时区缓存一个持有引用，普通对象不做全局驻留。首次成功查询优先看 TZ，未设置用 ICU，无法识别再看 /etc/localtime 链接，最后 GMT。尚未实现默认时区设置、变更通知、任意时区数据或 NSTimeZone 桥接。不要在时区对象查询时改进程 TZ。宿主完整链接需加入 `compat/cftimezone.c` 和 `pkg-config --cflags --libs cairo-pdf libpng icu-i18n icu-uc`。只链接 icu-i18n 会缺 ICU 通用库符号；`u_charsToUChars` 需包含 `unicode/putil.h`。
-- 数字偏移输入为距 GMT 的秒数，东正西负，先限制 ±18 小时再按分钟四舍五入，半分钟远离零。按名称的 GMT±HH 或 GMT±HHMM 仅接受至 14:59。`ucal_open` 会把不存在的名称替换成 GMT，先核对真实 ID，并区分 ICU 的旧 Java 别名与 CF 缩写。m2 先用假再用真查 EST、CET、HST、MST 会复用第一次结果，反过来先用真查 PST 等也会影响后续查询。本层始终以当前 tryAbbrev 为准，不能依赖跨对象地址或 m2 的引用计数。
-- `CFTimeZoneGetSecondsFromGMT` 已含夏令时分量，不能再加一次。先向下取整秒，再加纪元差转成 ICU 毫秒，避免切换前最后一个 double 被舍入到切换后。下一次切换严格晚于输入，含非夏令时的标准偏移调整；没有时返回 0。不要把全年夏令时差写死为一小时。ICU 78.3 与本机 m2 的历史数据、2038 年后预测及负夏令时标记存在差别，例如都柏林冬季 m2 报 −3600 秒，ICU 报 0，总偏移相同。纽约 2040 年 7 月本层报 −14400 秒，m2 报 −18000 且不再给出下次切换。
-
-- CFAbsoluteTime 与 CFTimeInterval 都是 double 秒，绝对时间纪元为 2001-01-01 00:00:00 UTC。Unix 时间减 978307200 秒，1904 年起算的时间减 3061152000 秒。先从整秒部分减去偏移，再加纳秒部分，避免丢掉纪元附近的精度。实时时钟可倒退，读取失败返回 0。不要引入本地时区或把时钟当成单调计时器。
-- `CFDateGetTimeIntervalSinceDate(a, b)` 返回 a 减 b。正负零按日期相等，读回仍保留符号。NaN 与其他日期比较返回 0，但不同 NaN 日期不相等，不能用比较结果直接实现 `CFEqual`。哈希按秒向零取整；负数先有界转 int64_t，再转无符号。非负值允许到 2^64 之前。非有限值和越界值使用仅最高位为 1 的哈希，避免未定义转换。完整宿主测试链接加上 `compat/cfdate.c`，`cfdata_alloc` 加 `-Wl,--wrap=timespec_get`。
-
-- UUID 普通对象在独立弱索引中，不因索引长期存活。最后一次释放先从 [cf_object.c](compat/cf_object.c) 的登记表移除，放开登记表锁后才调用 `remove_uuid`。持 UUID 锁查到字节相同的对象仍须通过 `cf_lookup` 确认有效；不能重新持有正在析构的对象。删除按指针而非值，以免误删同时新建的同值对象。不可持登记表锁调用析构函数。
-- `CFUUIDGetConstantUUIDWithBytes` 返回借用对象，勿释放。首次请求常量时永久持有一次，若先有两个普通创建引用，本层计数由 2 变 3，m2 仍为 2。本层保证普通引用释放后常量有效。每次 `Create` 返回的引用照常释放。16 字节按原顺序传递，不做 GUID 混合端序转换。
-- `CFUUIDCreateFromString` 不能用于严格校验。空串失败，其他输入只看前 100 个 UTF-16 单元，跳过前导非十六进制单元，从首个数字或 A-F/a-f 开始，在固定的分隔位置跳过一个单元，非法或缺失的一对补零。多个错误字符串可能得到同一键。不要使用或记录真实设备、用户或授权标识。完整宿主链接加入 `compat/cfuuid.c`，`cfdata_alloc` 追加 `-Wl,--wrap=getrandom`。
-
-- CFBoolean 和 CFNumber 类型不同。布尔常量、NaN、正负无穷和默认分配器的 −1 至 12 共享整数都在堆登记表外按地址识别。创建返回的引用照常释放。主机链接 `compat/cf_object.c` 需要 `compat/cfnumber.c`。数字使用 x86_64 的扩展精度，要求 `LDBL_MANT_DIG >= 64`，不要统一转 double 再比较。尚无 NSNumber 桥接。
-- `CFNumberGetValue` 对有效类型即使返回假也写最佳近似，允许空输出测试精度。输入为整数时 8、16 位也允许无符号范围内的正数，浮点输入不适用。窄整数结果按小端低字节复制。浮点转整数要先判定范围，避免 C 越界强转。负零 < NaN < 正零，整数零等于正零。负整数与 −0.5 或 NaN 排序时，本层保持数值顺序，不能照搬 m2 的反序。比较相等的键必须同哈希。
-- 矩形字典用 `X`、`Y`、`Width`、`Height` 四个字符串键，读写保留负尺寸。四个分量均能精确转换为 CGFloat 后才交付。最后一项是布尔值或不能无损转换的整数时，m2 可能部分写入，本层保留整个输出。读取期间要持有字典，防止首个哈希回调释放外部引用。
-
-- 字典创建时重复键保留第一对，Add 只插入，Replace 只替换，Set 两者都可。按本机 m2 替换时先持有新值和新键，再释放旧值和旧键，键的地址可能变化。原始指针模式可保存 NULL 键或值。空槽由内部哈希 0 标识，不能用键或值判断。查无结果时 `CFDictionaryGetValueIfPresent` 不改输出。不能假定枚举顺序。
-- 默认键按 `CFEqual` 和 `CFHash` 匹配，内容相同的不同对象必须有相同哈希。自定义键只提供相等回调时全部放入同一冲突链。字典内的键须保持相等性和哈希稳定。删除时跨表尾也要按探测距离回填，不能截断其他键的查找路径。分配或持有失败时回滚已取得的引用，不能释放尚未接管的原始指针。回调中允许读取，忽略对活动字典的嵌套修改。循环引用需主动断开。尚无 NSDictionary 桥接。
-- 数组、字典共享 [cf_type.c](compat/cf_type.c) 的循环检测和默认对象回调。完整宿主测试须链接 `compat/cfdictionary.c`。哈希取值无需复现 Darwin 的数值，但必须遵守相等即同哈希。保持既有对象类型编号，静态常量在登记表外按地址识别。
-
-- 拆分按完整、非重叠的字面分隔串，保留首尾和连续产生的空字段。空分隔串返回包含原文的单元素数组。拼接空数组返回空字符串，单元素返回持有引用。不能用 C 字符串拼接，也不能直接拼各字段 UTF-8 缓存，跨字段可能组成新的代理对。长度检查要覆盖分隔串乘法、逐项求和和对象实际存储上限。
-- 批量查找按方向选取不重叠的结果并按扫描顺序返回。锚定收集从该端起的连续匹配。无匹配、空模式、错误或分配失败返回 NULL。元素是借用的 `const CFRange *`，归数组所有，只释放数组。不能用 `kCFTypeArrayCallBacks` 管理这些指针。拆分必须区分查找准备失败和合法的无匹配，不能把失败当成整串返回。
-- Pascal 首字节只计正文的字节数，容量含首字节，无终止符。按普通计数文本处理 UTF-8 签名和 UTF-16 字节序。拒绝奇数字节 UTF-16、超过 255 个输入代码单元或超过 255 个输出字节的请求。纯 ASCII 直接复制遇到容量不足保留原缓冲区，转码失败把可写的长度字节清零，可能留有部分正文。不要照搬 m2 在容量为 1 时只写长度便报成功、长度回绕或普通 UTF-16 读入长度字节的行为。无复制构造和借用 Pascal 指针未实现。
-- `kCFStringEncodingMacRoman` 是 0，判断未知编码要检查宽度。MacRoman 单字节解码后可能需要 3 个 UTF-8 字节，不能直接套用 Latin-1 的 2 字节缓存上限。U+2126 与 U+03A9 都编码成 0xbd，不要对整串先做 NFC，否则 U+037E 等会被额外转换。特别注意区间末端不能读取范围外的组合标记。将测试和数值映射放在隔离目录，临时脚本不可直接复用旧清理路径。
-- 数值前缀跳过 U+0000–U+0020、U+007F–U+00A0、U+2000–U+200B 和 U+3000。只有整数在符号后再次跳过空白。整数溢出按符号返回 `INT32_MIN` 或 `INT32_MAX`，不能对 `INT32_MIN` 取负。双精度限定十进制字符后用固定 C 区域一次舍入，保留负零，不接受十六进制、NaN 和 Infinity 文本。直接调用宿主 `strtod` 会引入其他语法及区域设置。两者都允许尾随单位，零也可能表示失败。不能用这两个接口代替数字段排序。
-- 比较区间仅限制第一个参数，第二个始终用整串。不能用小端 `memcmp` 的符号表示 UTF-16 排序。比较忽略向后、锚定、区域化和未知位。非法句柄或区间返回 0。折叠失败按字面排序，内存不足时不同调用的规则可能不一致。数字比较按有效位数和数字顺序，不累积机器整数。强制排序只在主比较完全相等时按原文区分，等值数字段短的在前。原文 `CFEqual` 保持字面相等。
-- 查找按 UTF-16 下标，空模式不匹配。失败时 `CFStringFind` 返回 `{kCFNotFound, 0}`，`CFStringFindWithOptions` 不改输出，允许空结果指针。锚定只看搜索区间的首端或末端。折叠会改变长度，结果必须映射回原文。不能从 ß 展开的 ss 中间开始或结束匹配。查找拒绝未知选项和 `kCFCompareLocalized`，忽略数字及强制排序标志。规范分解路径的折叠长度限制为 `INT32_MAX`。
-- 编译独立层及完整宿主程序须加入 `compat/cfstring_find.c` 和 `pkg-config --cflags --libs cairo-pdf libpng icu-uc`。ICU 只链接到 Linux 宿主。原 m2 不使用新比较和查找实现。查找阶段的对照结果按区间与选项组合计数，包含每组重复报告的整串结果。
-- 外部表示要求完整转换。空对象和非法句柄都可能从长度查询得到 0，需先校验句柄和编码。空的可变 CFData 可能没有字节指针，也能解码为空字符串。传给 `CFDataCreateWithBytesNoCopy` 的缓冲区只有创建成功后才转交所有权。外部 UTF-8 转换不能用 `strlen`，也不能把未配对代理项之前的前缀当成完整结果。独立层对 ASCII 的 0xff 按普通替代字节处理，不做字符近似或文件名的 Unicode 规范化。
-- `CFStringGetBytes` 的返回值是已转换的 UTF-16 代码单元数，最后一个参数是实际字节数。空指针测长也可能只转换前缀，必须检查返回值是否等于区间长度。空串的外部 UTF-16 仍有两字节标记。普通 UTF-16 使用小端，外部无标记时按大端读取，指定 LE 或 BE 时不处理标记。UTF-8 字节构造去掉一个开头的签名，输出不自动添加。计数 ASCII 输入按同值扩展高位字节，输出为 7 位。C 字符串和 URL 的 ASCII 输入仍限于 7 位。见[字节转换说明](compat/README.md#按字节长度转换字符串)。
-- 普通文本按 UTF-16 计数，允许嵌入零及未配对代理项。内部 `cf_string_create_utf8` 只接收不含零的 UTF-8，URL 字节与解码路径依赖此约束。`CFStringGetCString` 按字节计数复制并补零，`CFStringGetCStringPtr` 对含零或未配对代理项的文本返回 NULL，文件路径和 URL 编辑均依赖该保护。静态颜色名称由 `cg_constant_kind` 按地址识别，不能将句柄强转为 C 字符串。宿主字符串对照链接独立层全部 C 文件并加入 Cairo、libpng、ICU、pthread 和 libm，缺图形上下文时可能遇到 `undefined symbol: CGContextIsPathEmpty`。
-- CFArray 的初始容量按 m2 为提示，允许超过，设置下标等于长度时追加。不同于固定容量的 CFMutableData。元素为非空指针。回调表版本为 0，创建时复制。自追加先扩容再获取源指针，复制保留回调，替换先持有再释放。回调前在登记表中临时持有数组，不能持锁调用来宾。可变数组由调用者同步。循环引用需主动断开。尚无 NSArray 桥接，调试描述不保证与 macOS 文本一致。
-- 宿主完整测试编入 `compat/cfarray.c` 和 `compat/cf_type.c`，后者的比较逻辑依赖颜色、路径及对象实现。隔离目录要放在项目下，例如 `mktemp -d logs/compat-next-XXXXXXXX`。本机 `/tmp` 为 tmpfs，项目在 btrfs，跨文件系统 reflink 会报 `Invalid cross-device link`。历史脚本只供参考，若重新跑要新建目录、核对所有路径和清理保护。切勿直接重用旧清理脚本。
-- 末级名称和扩展名查询用解码路径。删除扩展名要按转义字符串的字面点切割，不能把 `%2E` 改成点。给文件 URL 追加名称也要保留原文件名。删除普通单级相对路径得到 `./`，根 URL 的父目录按本机 m2 为 `/../`。保留 `file:/`、`file://localhost/`、百分号大小写及相对基准。用文件路径构造的 `a:b` 不能把原字符串直接当相对 URL 重新解析。扩展名不接受斜线。相对路径删除扩展名若会产生空路径或根引用，返回 NULL。不要按长度硬编码 m2 在 `a/.` 的冗余点目录拼写。
-- [文件表示](https://developer.apple.com/documentation/corefoundation/cfurlgetfilesystemrepresentation%28_%3A_%3A_%3A_%3A%29)的容量包含终止符。[URL 提供者](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28url%3A%29?language=objc)读取失败返回 NULL。相对文件路径创建时固定工作目录。路径输入的百分号是字面值，URL 字符串只解码一次，路径和转义字符串分开存储。目录基准保留末级，文件基准去掉末级。不要用 realpath 要求目标预先存在。未支持网络、书签、任意字节路径、可变字符串、NSString 桥接或文件名的 Unicode 规范化。
-- 宿主测试链接 coregraphics.c 时加入 cfstring.c 和 cfurl.c。cfurl、cgprovider_file、cgprovider_sequential、cgpng 与 cfdata_alloc 的测试要在最新 image_fixtures.py 创建的独立目录运行。cfurl 来宾使用的文件名含有字面百分号和问号。测试样本在 `logs/compat-next-HsLarjwT/fixtures2`。
-- [点包含](https://developer.apple.com/documentation/coregraphics/cgpathcontainspoint)先变换查询点。[相切圆弧](https://developer.apple.com/documentation/coregraphics/cgpathaddarctopoint)在用户空间求切点，追加时转换控制点和终点。[闭合](https://developer.apple.com/documentation/coregraphics/cgmutablepath/closesubpath%28%29?language=objc)后按起点续画。不能持登记表锁调用来宾。保留曲线原始快照和直线裁剪合并逻辑。分配失败测试链接需要 `--wrap=cairo_copy_path_flat` 和已有的读取、内存、Cairo 包装。
-- [Apple 顺序回调](https://developer.apple.com/documentation/coregraphics/cgdataprovidersequentialcallbacks) 的版本为 0。创建只保存回调和 info，getBytes 必需。读完整流不调用 skipForward。有 rewind 时每轮读取前后都回绕。无 rewind 时连续复制从当前位置继续，图像已缓存的单向流从缓存复制。回调可释放自己的外部引用，读取期间须保持相关对象有效。不要持有登记表锁调用来宾。回调报告的长度不能超过请求。输入必须有限，单向流在出错后不能自动退回。
-- [Apple 文件接口](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28filename%3A%29?language=objc) 支持绝对及相对路径，打开失败返回 NULL。本层选择只读普通文件并在创建时完整复制，测试只用自建临时文件。空文件仍可复制为空 CFData。文件和 PNG 的宿主测试在样本目录运行，cfdata_alloc 链接要加 `--wrap=read`。构建环境要有 `pkg-config --modversion cairo-pdf libpng icu-uc`。
-- [PNG 解码](https://developer.apple.com/documentation/coregraphics/cgimage/init%28pngdataprovidersource%3Adecode%3Ashouldinterpolate%3Aintent%3A%29?language=objc) 当前仅支持 decode 为 NULL。输出独立像素提供者，源提供者可立即释放。libpng 报错可从最后一个 CRC 跳回，清理状态须由 setjmp 所在函数的调用方持有。交错图的全部行完成后再预乘。未实现 ICC 或伽马校正、CgBI、JPEG、原生灰度像素、CMYK、图案和图像蒙版。
-- 裁图先向外取整再求交，坐标自首行首像素起算，子图保留原图。普通提供者复制全部字节，裁图提供者只暴露紧密的有效像素。画笔先持有新引用再释放旧引用，常量按地址识别。保留 merge_regions，曲线边界交给展平后的 add_path_edges。
-- 只执行可信 Mach-O，保护授权和激活流程。Darling 只共享 compat/vimage.c 及依赖头。勿将独立 CF、CG、libpng 解码器、Cairo 或转换器编入 Darling。勿在带旧补丁的检出叠加编译或顶层安装。guest-cc.sh 的 -o 在源文件前。
-- 保护原 m2、slim、前缀、钥匙串和 Group Containers。运行时、前缀、测试构建、样例、日志和报告均隔离。仅用 cp -a --reflink=always 临时副本，排除前缀顶层旧 PID 与 socket。修改副本中库前停容器。来宾脚本落盘，加超时及 </dev/null。清理前检查本次目录、归属、进程、挂载、授权和显示，仅对本次副本的 prefix.workdir/private/work 恢复 0700。已停容器的临时前缀仍可能留下 PID 和 socket 文件。勿沿符号链接清理。
-- 确认显示锁、文件及抽象 socket 空闲，禁用临时入口结束其他 Xvfb 的逻辑。用 zh_CN.UTF-8 和关闭 TCP 的独立 Xvfb。仅为本次独立显示生成临时 FamilyWild 记录，私有 Xauthority 放项目隔离目录，并按同一绝对路径复制到前缀内。显式把 DISPLAY 与 XAUTHORITY 传给来宾脚本和应用。先跑 appkit_window_test，再跑隔离版 fast，结束后清除授权文件。勿输出认证内容。
+- `macho-run` 不是沙箱。只允许在可信且期间不变的自建目录中测试。未运行 Office、Darling、X11、`--fast` 或 `--full`，未读取实际安装包或用户文档，未动安装、前缀或全局配置。不重新扫描 D5。未提交、推送。
+- 宿主预检验证依赖顺序与绑定后的地址；后续自建运行时回归已覆盖构造函数副作用、精确输出、共享值变化和入口 ABI。环内逆发现序是本实现规则，不是 macOS 一致性证明。LLD 不支持直接给依赖库导出的符号起别名，改名测试只替换自建库的导出表元数据。
+- 无 TLS、终止器、Objective-C、Foundation、AppKit 或其他新增系统接口支持。D8 的库数与映射预算覆盖 D5 统计量，不能推断 Office 可运行。D9 生命周期与 ABI 尚未开始。

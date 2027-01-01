@@ -88,6 +88,7 @@ LC_DYLD_INFO_ONLY = 0x22 | LC_REQ_DYLD
 LC_DYLD_EXPORTS_TRIE = 0x33 | LC_REQ_DYLD
 LC_DYLD_CHAINED_FIXUPS = 0x34 | LC_REQ_DYLD
 LC_SEGMENT_64 = 0x19
+LC_MAIN = 0x28 | LC_REQ_DYLD
 
 MH_TWOLEVEL = 0x80
 MH_WEAK_DEFINES = 0x8000
@@ -618,11 +619,15 @@ def _empty_slice(path: str, rel_path: str, arch: str = "?", error: str | None = 
         "platform": None,
         "min_os": None,
         "sdk": None,
+        "load_commands": [],
+        "entryoff": None,
+        "weak_bind_size": 0,
         "dylibs": [],
         "rpaths": [],
         "imports": [],
         "exports": [],
         "has_export_trie": False,
+        "export_flags": [],
         "export_trie_source": None,
         "chained_fixups": {"present": False},
         "objc": {},
@@ -692,10 +697,16 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
             errors.append("truncated load commands")
             break
         cmd, cmdsize = struct.unpack(endian + "II", data[off:off + 8])
-        if cmdsize < 8 or off + cmdsize > len(data):
+        if cmdsize < 8 or off + cmdsize > end_cmds:
             errors.append(f"bad load command size {cmdsize} for cmd {cmd:#x}")
             break
-        if cmd in DYLIB_LOAD_CMDS:
+        info["load_commands"].append(cmd)
+        if cmd == LC_MAIN:
+            if cmdsize >= 24:
+                info["entryoff"] = struct.unpack_from(endian + "Q", data, off + 8)[0]
+            else:
+                errors.append("truncated LC_MAIN")
+        elif cmd in DYLIB_LOAD_CMDS:
             if cmdsize >= 24:
                 name_off = struct.unpack(endian + "I", data[off + 8:off + 12])[0]
                 name = _read_cstr(data, off + name_off, off + cmdsize)
@@ -722,6 +733,7 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
         elif cmd in (LC_DYLD_INFO, LC_DYLD_INFO_ONLY):
             if cmdsize >= 48:
                 vals = struct.unpack(endian + "10I", data[off + 8:off + 48])
+                info["weak_bind_size"] = vals[5]
                 export_off, export_size = vals[8], vals[9]
                 export_source = "LC_DYLD_INFO_ONLY" if cmd == LC_DYLD_INFO_ONLY else "LC_DYLD_INFO"
         elif cmd == LC_DYLD_EXPORTS_TRIE:
@@ -931,6 +943,7 @@ def parse_slice(data: bytes, path: str, rel_path: str = "") -> dict:
 
     exports = []
     if trie_exports:
+        info["export_flags"] = sorted({e["flags"] for e in trie_exports if e["flags"]})
         for e in trie_exports:
             entry = {
                 "symbol": e["symbol"],
@@ -1232,7 +1245,7 @@ def _is_macho_file(path: str) -> bool:
         return False
 
 
-def collect_macho_files(target: str, arch_filter: set[str] | None):
+def collect_macho_files(target: str, arch_filter: set[str] | None, *, links=None):
     files = []
     errors = []
     stats = {"macho_files_seen": 0, "parse_failures": 0}
@@ -1240,8 +1253,19 @@ def collect_macho_files(target: str, arch_filter: set[str] | None):
         candidates = [(target, os.path.basename(target))]
     else:
         candidates = []
-        for root, dirs, names in os.walk(target):
+
+        def walk_error(exc):
+            errors.append({"path": os.path.relpath(exc.filename, target), "error": str(exc)})
+            stats["parse_failures"] += 1
+
+        for root, dirs, names in os.walk(target, onerror=walk_error):
             dirs.sort()
+            if links is not None:
+                # Record link text for in-memory lookup only. Never open its target.
+                for n in dirs + names:
+                    p = os.path.join(root, n)
+                    if os.path.islink(p):
+                        links[os.path.relpath(p, target)] = os.readlink(p)
             for n in sorted(names):
                 p = os.path.join(root, n)
                 if os.path.islink(p) or not os.path.isfile(p):
@@ -2005,8 +2029,9 @@ def analyze(target: str, arch_filter: set[str] | None, darling_root: str | None)
     out_files = []
     for s in slices:
         fs = dict(s)
-        fs.pop("fat_offset", None)
-        fs.pop("fat_size", None)
+        # Keep the schema v2 output independent of the native startup checks.
+        for key in ("fat_offset", "fat_size", "load_commands", "entryoff", "weak_bind_size", "export_flags"):
+            fs.pop(key, None)
         out_files.append(fs)
 
     report = {

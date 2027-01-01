@@ -11,11 +11,147 @@ tests/run_tests.sh --compat --rebuild
 build/compat/macho-run --exports
 ```
 
-[独立测试](../tests/test_compat.sh) 在临时目录用 Clang 和 LLD 编译原有的 [hello](../tests/guest/hello.c)、[vImage](../tests/m4/vimage_ops_test.c) 和 [内存提示](../tests/m8/madvise_dontneed_test.c) 程序，再用新运行器执行。测试目录中的头文件和 `.tbd` 只声明编译和链接所需的接口。运行时的函数和数据地址均由 [bindings.cpp](bindings.cpp) 提供。
+[独立测试](../tests/test_compat.sh) 在临时目录用 Clang 和 LLD 编译原有的 [hello](../tests/guest/hello.c)、[vImage](../tests/m4/vimage_ops_test.c) 和 [内存提示](../tests/m8/madvise_dontneed_test.c) 程序，再用新运行器执行。测试目录中的头文件和 `.tbd` 只声明编译和链接所需的接口。内置接口的运行时地址由 [bindings.cpp](bindings.cpp) 提供；自建来宾动态库的符号只在本次运行中可见，不加入 `--exports`。
 
 只构建运行器用 `make -C compat`。若已有旧测试构建产物，也可直接复用，例如 `build/compat/macho-run tests/build/vimage_ops_test`。来宾返回值直接传给调用者，加载失败返回 126。
 
 **只运行可信的测试程序。** 来宾机器码在当前 Linux 进程内执行，继承当前用户权限和环境。运行器不提供沙箱，也不验证签名。
+
+## 同目录动态库
+
+主程序可以通过 `@loader_path/<文件名>.dylib` 加载同目录的自建 x86_64 动态库。下面用 [tiny_main.c](../tests/compat/dylib/tiny_main.c) 和 [tiny_math.c](../tests/compat/dylib/tiny_math.c) 复现：库通过重定位后的指针读取 `delta`，第一次 `plus(35)` 返回 42；主程序把 `delta` 从 7 改成 9，第二次调用返回 44。成功时只打印 `D1_OK 44`，退出码为 0。
+
+```bash
+make -C compat
+(
+    set -eu
+    w=$(mktemp -d)
+    trap 'rm -rf -- "$w"' EXIT
+    cc=(clang -target x86_64-apple-macos10.15 -fuse-ld=lld -nostdlib -ffreestanding
+        -Icompat/include -Itests/compat/include -Ltests/compat)
+    "${cc[@]}" -dynamiclib -Wl,-install_name,@loader_path/libTiny.dylib \
+        tests/compat/dylib/tiny_math.c -lSystem -o "$w/libTiny.dylib"
+    "${cc[@]}" tests/compat/dylib/tiny_main.c "$w/libTiny.dylib" -lSystem -o "$w/guest"
+    timeout 10 build/compat/macho-run "$w/guest" </dev/null
+)
+```
+
+动态库也可以按相同规则依赖其他同目录库。例如[菱形依赖测试](../tests/compat/dylib/diamond_main.c)中，主程序只链接 A、B，两者都链接 C。A 和 B 得到的 C 变量地址相同；A 把值从 11 改为 29 后，B 读到 29，主程序输出 `DIAMOND_OK 11 29`。
+
+加载器先查完整个依赖图，再映射、重定位、绑定并恢复各段权限。缺少强依赖时报告缺失的安装名和引用方，例如 `missing library: @loader_path/libLeaf.dylib required by @loader_path/libMid.dylib`。缺失强依赖会在任何初始化器或入口执行前返回 126。库间有环本身不是错误。
+
+[动态库回归](../tests/compat/dylib/run.sh) 已纳入 `--compat`，也可单独运行 `bash tests/compat/dylib/run.sh "$PWD/build/compat/macho-run"`。其中 `dylib_chain_call` 检查跨两层库的函数调用，`dylib_diamond` 检查共享状态，反例还检查失败时没有运行入口或初始化器。
+
+## 应用包内的动态库
+
+运行器接收**主程序文件**，不解析 Info.plist。若其真实路径为 `名称.app/Contents/MacOS/程序`，还允许加载同一应用包 `Contents/Frameworks` 中的普通 `.dylib` 和[版本化框架](#版本化框架)。下面用 [菱形依赖夹具](../tests/compat/dylib/diamond_main.c) 构造一个不依赖 macOS SDK 的示例。主程序只链接 Alpha 和 Beta；两者都通过主程序声明的搜索路径找到 Shared。预期输出 `DIAMOND_OK 11 29`。
+
+```bash
+make -C compat
+(
+    set -euo pipefail
+    w=$(mktemp -d)
+    trap 'rm -rf -- "$w"' EXIT
+    bin="$w/Demo.app/Contents/MacOS"
+    fw="$w/Demo.app/Contents/Frameworks"
+    fx=tests/compat/dylib
+    mkdir -p "$bin" "$fw"
+    cc=(clang -target x86_64-apple-macos10.15 -fuse-ld=lld -nostdlib -ffreestanding
+        -Icompat/include -Itests/compat/include -Ltests/compat)
+    "${cc[@]}" -dynamiclib -Wl,-install_name,@rpath/libShared.dylib \
+        "$fx/diamond_c.c" -lSystem -o "$fw/libShared.dylib"
+    for pair in 'a Alpha' 'b Beta'; do
+        read -r src name <<< "$pair"
+        "${cc[@]}" -dynamiclib -Wl,-install_name,"@rpath/lib$name.dylib" \
+            "$fx/diamond_$src.c" "$fw/libShared.dylib" -lSystem -o "$fw/lib$name.dylib"
+    done
+    "${cc[@]}" "$fx/diamond_main.c" "$fw/libAlpha.dylib" "$fw/libBeta.dylib" \
+        -Wl,-rpath,@executable_path/../Frameworks -lSystem -o "$bin/Demo"
+    timeout 10 build/compat/macho-run "$bin/Demo" </dev/null
+)
+```
+
+| 路径 | 基准和查找顺序 |
+|---|---|
+| `@loader_path/名称.dylib` | 声明这项依赖的映像所在目录。 |
+| `@executable_path/名称.dylib` | 主程序的真实目录；通过软链接启动时不使用链接所在目录。 |
+| `@rpath/名称.dylib` | 按本映像的 `LC_RPATH` 声明顺序查找，再逐层向主程序查找。各条路径在声明方展开，不传给兄弟分支。无声明时不查默认目录。 |
+
+`LC_RPATH` 只接受 `@loader_path` 或 `@executable_path` 为基准。基准是上述应用包的 `MacOS` 目录时，可以紧接固定的 `/../Frameworks`，直接引用库时也适用。除下列框架布局外，不接受其他子目录、任意上溯、嵌套的 `@rpath` 或自定义绝对路径。只有候选文件或目录不存在时才试下一项；遇到无效候选立即失败，即使是弱依赖也一样。
+
+## 版本化框架
+
+D7 在包内的 `Frameworks` 目录查找 `Kit.framework/Versions/A/Kit`，框架名和主二进制名必须一致。版本是一个非空目录名，不能为 `.` 或 `..`。也可加载版本目录下 `Resources` 或 `Libraries` 中的单个 `.dylib`。例：主程序声明 `LC_RPATH @loader_path/../Frameworks`，框架继承该路径，通过 `@rpath/Kit.framework/Resources/Shared.dylib` 引用资源目录里的库。
+
+- 框架根下的 `Kit`、`Resources`、`Libraries` 仅接受指向 `Versions/<版本>/同名项` 的相对链接；其中 `Versions/Current` 可再指向一个真实版本目录，例如 `A`。逐段检查，不跟随其他链接。绝对、越界、改名、循环和悬空链接均报错。
+- `@loader_path` 使用解开别名后的物理目录。版本目录允许直接进入 `Libraries`、`Resources` 或 `Frameworks`，也可用固定的 `../../..`、`../../../` 或 `../../../../Frameworks` 返回所属框架的搜索目录。版本内的 `Resources` 还允许 `../..` 指向 `Versions`；`Frameworks` 内的库可用 `../Frameworks` 指向自身目录。
+- [自建测试](../tests/compat/dylib/run.sh)用多个别名引用同一个框架，检查只初始化一次、共享数据地址一致、同目录依赖和搜索顺序正确；错误路径须在任何构造函数或入口执行前被拒绝。
+
+## 循环依赖和重导出
+
+D8 仍按声明顺序深度优先发现依赖。每条边（包括回边）都经过路径与库 ID 检查，同一物理文件只占一次预算、映射一次、初始化一次。加载器用 Tarjan 算法把相互可达的库分成强连通分量：
+
+- 先初始化整个分量依赖的外部库，再按分量内**首次发现的逆序**执行各库的初始化器。无环图的顺序不变。例如 A 先依赖 B、再依赖 E，B 又依赖 A，从 A 进入时顺序是 E、B、A，而不是 B、E、A。
+- 环内各方的函数与数据地址在第一个构造函数前均已绑定，但不能假定对方的构造函数已执行。这是本加载器的确定性规则，不保证与所有版本的 dyld 一致。
+- 查找从导入项指定的库开始。先查本库的导出表；按符号重导出（`EXPORT_SYMBOL_FLAGS_REEXPORT`，可带弱定义位）指向该库的一个有效依赖序号，目标名为空表示同名，否则使用目标名。只有表中没有该符号时，才按声明顺序查找 `LC_REEXPORT_DYLIB` 公开的库。普通依赖不会因此变成公共接口。
+- 跨库查找按“映像、当前符号名”去重，允许改名后回到原库；遇到回边可继续尝试其他公开分支。转发项不是本地定义，弱合并由实际提供定义的映像决定。无效序号、无法解析的强转发（指向非弱库）和缺失强导入均在初始化前失败。弱导入没有可用目标时置空。
+
+[动态库回归](../tests/compat/dylib/run.sh)包括[相互调用及共享状态](../tests/compat/dylib/cycle.c)、晚发现的环外依赖、按名与整库转发、改名环及资源边界。128 库上限覆盖 D5 中 Word 的 65 个强路径库和另一个可定位弱库；第 129 个不同库仍拒绝。含主程序的总映射按每个映像的首尾虚拟地址跨度向上取整到页后累加，上限仍是 1 GiB，不是整个进程的内存限制。
+
+## 弱定义与弱绑定
+
+D6 支持主程序与已加载来宾库之间的弱函数和弱数据导出。参与合并的必须是普通定义（标志为 0 或仅有 `EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION`）。同名定义有强选强，否则选第一个弱定义；同级按主程序优先、依赖声明顺序深度优先首次发现的顺序选择，不按构造顺序。宿主绑定表不参与合并，普通强导入仍按指定库解析，不跨库兜底。
+
+传统 dyld 弱绑定表中的强定义声明不写内存。其余条目只支持可写段中的指针，需对应本映像的弱定义，或与普通/延迟绑定的符号和加数一致。两个表共用的槽只修复一次；缺失的弱导入保持空指针，缺失的强导入即使在其他库有同名定义也会失败。不支持解析器桩或链式修复。
+
+[同一份 C 夹具](../tests/compat/dylib/coalesce.c)用于生成两个库和主程序。[动态库回归](../tests/compat/dylib/run.sh)检查两种链接顺序、强定义替换、构造函数访问的共享数据、函数与数据指针相等，以及遇到错误时所有初始化器和入口都保持静默。
+
+## 初始化器与入口 ABI
+
+主程序和来宾库都可以使用 C 构造函数。无环时先执行被依赖的库，再执行引用方；有环时按[分量顺序](#循环依赖和重导出)执行。同一文件只初始化一次。每个映像按表序调用，最后执行主程序的初始化器和 `LC_MAIN`。缺失的弱库没有初始化步骤。
+
+- 支持 `S_MOD_INIT_FUNC_POINTERS`（重定位后的 64 位指针）和 `S_INIT_FUNC_OFFSETS`（相对本映像 Mach 头的 32 位无符号偏移）。两者可以出现在同一依赖图中。测试需要支持 `-init_offsets` 的 `ld64.lld`，不启用链式修复。
+- 在执行第一个构造函数前，加载器必须完成全图的重定位、普通及延迟导入绑定、弱绑定、权限恢复和初始化表检查。表必须对齐、可读且完整落在段的文件数据中；每个目标必须位于本映像可执行的 `__text` 内。加载失败返回 126，不会先执行部分构造函数。检查地址范围不能证明目标是有效函数，也不会捕获来宾代码自身的崩溃。
+- x86_64 构造函数和入口收到同一组 `argc, argv, envp, apple`，也可使用无参构造函数。保留来宾原始 `argv[0]`（包括相对启动路径），`envp` 是继承的环境，`apple` 仅有 `{argv[0], NULL}`，不提供完整 dyld 私有 ABI。入口返回值原样传出。
+
+下面用[同一份测试源码](../tests/compat/dylib/init_order.c)构建四个映像。C 用偏移表将共享值依次设为 1、12，A 和 B 用指针表各递增一次。预期依次输出六行 `C1`、`C2`、`A 13`、`B 14`、`ROOT`、`MAIN`。
+
+```bash
+make -C compat
+(
+    set -euo pipefail
+    w=$(mktemp -d)
+    trap 'rm -rf -- "$w"' EXIT
+    bin="$w/Demo.app/Contents/MacOS"
+    fw="$w/Demo.app/Contents/Frameworks"
+    mkdir -p "$bin" "$fw"
+    cc=(clang -target x86_64-apple-macos10.15 -fuse-ld=lld -nostdlib -ffreestanding
+        -Itests/compat/include -Ltests/compat tests/compat/dylib/init_order.c)
+    "${cc[@]}" -DSHARED -dynamiclib -Wl,-init_offsets,-install_name,@rpath/libC.dylib \
+        -lSystem -o "$fw/libC.dylib"
+    for branch in A B; do
+        "${cc[@]}" "-DBRANCH=\"$branch\"" -dynamiclib -Wl,-install_name,"@rpath/lib$branch.dylib" \
+            "$fw/libC.dylib" -lSystem -o "$fw/lib$branch.dylib"
+    done
+    "${cc[@]}" "$fw/libA.dylib" "$fw/libB.dylib" -Wl,-rpath,@executable_path/../Frameworks \
+        -lSystem -o "$bin/Demo"
+    timeout 10 build/compat/macho-run "$bin/Demo" </dev/null
+)
+```
+
+## 只读检查应用启动依赖
+
+[启动清单工具](../tools/compat_startup.py) 从顶层 Info.plist 的 `CFBundleExecutable` 出发，比较主程序、强路径、含可定位弱库的启动候选及全包四种范围。仅使用指定包和预先保存的宿主导出表，不运行任何来宾。
+
+```bash
+make -C compat
+out=$(mktemp -d)
+build/compat/macho-run --exports > "$out/exports.tsv"
+python3 -B tools/compat_startup.py "/path/to/Example.app" --exports "$out/exports.tsv" > "$out/app.json"
+python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"])' "$out/app.json"
+```
+
+静态清单的加载器限制沿用 D4 基线，其中的弱定义、弱绑定、框架路径、链接、搜索路径、循环和重导出等标记不代表 D6–D8 仍会拒绝这些特性。它不改变加载器规则，不能证明程序已能启动。详见 [D5 三款应用实测清单、字段和限制](../reports/d5/D5-STARTUP.md) 与 [系统库明细](../reports/d5/D5-SYSTEM-LIBRARIES.tsv)。合成测试：`python3 -B tests/test_compat_startup.py`、`bash tests/test_macho_scan.sh`、`bash tests/test_macho_scan_m1.sh`。
 
 ## 按导入清单扩展
 
@@ -80,7 +216,9 @@ Word 和 Excel 主程序使用 `CFStringCreateWithBytes`，PowerPoint 主程序�
 ## 当前边界
 
 - [加载器](macho_run.cpp) 使用 LLVM Object 读取单架构、双级命名空间的 PIE 可执行文件，支持 `LC_MAIN` 和传统 dyld 指针重定位。加载时解析普通和延迟导入，缺失的弱符号置空。映射完成后按段恢复权限，拒绝同时可写和可执行的段。
-- 目前没有通用 dylib 加载、Objective-C 运行时、AppKit、线程局部存储、初始化器、弱定义合并和链式修复支持。缺少强依赖会停止加载，不会自动切换到 Darling。
+- [路径解析器](macho_path.cpp) 只查主程序真实目录和符合上述布局的 `Contents/Frameworks` 及其框架。不跟随普通 `.dylib` 或 `Frameworks` 目录的软链接，不查工作目录或环境变量。只在可信、运行期间不变的目录使用。整个依赖图最多 128 个不同的来宾库，含主程序的映射合计不超过 1 GiB。
+- 库须为二级命名空间的 `MH_DYLIB`，`LC_ID_DYLIB` 默认必须与请求的安装名完全相同。仅当两者只差版本别名，且在已选目录内解析到同一物理路径时才允许不同。两个版本是同一文件的硬链接也不能互换 ID。每条依赖先按引用方解析，再按设备号和 inode 去重。同名的不同文件独立映射；指向同一文件的硬链接共享数据及首次加载时解析的依赖。按各映像的依赖序号和符号名查找导出，只有[明确重导出](#循环依赖和重导出)才沿依赖继续查找。缺失弱库保留序号，但强符号仍须解析；已存在的无效库、缺少强依赖或强符号都会在进入 `main` 前以 126 退出。
+- 尚无运行时 `dlopen`、Objective-C 运行时、AppKit、线程局部存储、终止器、`LC_ROUTINES_64` 或链式修复支持。加载失败不会自动切换到 Darling。
 - libSystem 仅提供绑定表列出的 C 接口，包括 Clang 在优化大块清零时使用的 `__bzero` 以及 `bzero`。标准流须作为不透明指针使用。`mmap` 只支持私有匿名非执行映射。`MADV_DONTNEED` 按页转成 Linux `MADV_COLD`，保留页内已有数据。
 - vImage 仅接受当前实现识别的选项。膨胀沿用先前的零填充边界。重叠读写会按需保存输入快照。独立测试覆盖行填充、局部重叠、原地膨胀和溢出检查，尚未在原生 macOS 上对照全部像素结果。
 - [`vImagePermuteChannels_ARGB8888`](https://developer.apple.com/documentation/accelerate/vimagepermutechannels_argb8888%28_%3A_%3A_%3A_%3A%29) 按目标通道顺序读取源通道索引。例如 `{1, 2, 3, 0}` 将 ARGB 转为 RGBA，可原地操作。当前实现要求 0 到 3 各出现一次，重复或越界时返回 `kvImageInvalidParameter`，不写入目标。错误码尚未在原生 macOS 上复核。

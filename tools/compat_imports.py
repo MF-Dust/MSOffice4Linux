@@ -12,6 +12,15 @@ import subprocess
 from macho_scan import collect_macho_files, is_system_library
 
 
+def add_system_imports(imports, images):
+    for image in images:
+        for item in image["imports"]:
+            name, symbol = item["library"], item["symbol"]
+            if is_system_library(name):
+                # A strong reference anywhere takes precedence over a weak one.
+                imports[name][symbol] = imports[name].get(symbol, False) or not item["weak"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("inputs", nargs="+", type=Path, help="Mach-O files or .app bundles")
@@ -32,12 +41,7 @@ def main():
             parser.error(f"{path}: {len(errors)} scan error(s), first: {errors[0]['error']}")
         if not slices:
             parser.error(f"{path}: no x86_64 Mach-O found")
-        for image in slices:
-            for item in image["imports"]:
-                name, symbol = item["library"], item["symbol"]
-                if is_system_library(name):
-                    # A strong reference anywhere takes precedence over a weak one.
-                    imports[name][symbol] = imports[name].get(symbol, False) or not item["weak"]
+        add_system_imports(imports, slices)
 
     if args.library:
         imports = {name: refs for name, refs in imports.items()

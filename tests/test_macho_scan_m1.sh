@@ -118,6 +118,25 @@ assert imp['_sub_fn']['status'] == 'ok' and imp['_helper_fn']['status'] == 'ok',
 print('rpath/loader/executable/inheritance/closure OK')
 EOF
 
+# D5: the runner rejects versioned framework paths, but their dependencies
+# still belong in the inventory. Do not count an unrelated helper as startup.
+python3 -B "$ROOT/tests/test_compat_startup.py"
+cp "$APP/Contents/MacOS/RPathTest" "$APP/Contents/MacOS/Other"
+printf '/usr/lib/libSystem.B.dylib\t_puts\n' > exports.tsv
+python3 -B "$ROOT/tools/compat_startup.py" "$APP" --exports exports.tsv > startup.json
+python3 - <<'EOF'
+import json
+with open('startup.json') as f:
+    d = json.load(f)
+assert d['excluded'] == ['Contents/MacOS/Other']
+assert d['summary']['startup_images'] == d['summary']['required_images'] == 5
+assert d['summary']['edge_issues']['framework_path'] == 1
+assert all(e['target'] for e in d['edges'])
+assert next(i for i in d['images'] if i['path'] == d['main'])['entryoff'] > 0
+assert d['version'] == '1.2.3' and d['exports'] == 1
+print('D5 framework / excluded helper / entry point OK')
+EOF
+
 # --- chained fixups + weak import + two-level namespace ---
 cat > cf.c <<'EOF'
 extern int ext_fn(int);
