@@ -1,0 +1,15 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [
+      _OBJC_CLASS_$_NSArray, _OBJC_CLASS_$_NSAutoreleasePool, _OBJC_CLASS_$_NSData, _OBJC_CLASS_$_NSDictionary,
+      _OBJC_CLASS_$_NSMutableArray, _OBJC_CLASS_$_NSMutableDictionary, _OBJC_CLASS_$_NSNumber, _OBJC_CLASS_$_NSObject,
+      _OBJC_CLASS_$_NSString, _OBJC_CLASS_$_NSURL, _OBJC_METACLASS_$_NSArray, _OBJC_METACLASS_$_NSAutoreleasePool,
+      _OBJC_METACLASS_$_NSData, _OBJC_METACLASS_$_NSDictionary, _OBJC_METACLASS_$_NSMutableArray,
+      _OBJC_METACLASS_$_NSMutableDictionary, _OBJC_METACLASS_$_NSNumber, _OBJC_METACLASS_$_NSObject, _OBJC_METACLASS_$_NSString,
+      _OBJC_METACLASS_$_NSURL, _guest_foundation_get_cf_object, _guest_foundation_wrap_cf_object
+    ]
+...

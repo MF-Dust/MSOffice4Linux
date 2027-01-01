@@ -33,7 +33,8 @@ OBJS = $(OUT)/macho_run.o $(OUT)/loader.o $(OUT)/preflight.o $(OUT)/lifecycle.o 
        $(OUT)/cgcontext_clip.o $(OUT)/cggradient.o $(OUT)/cgpng.o $(OUT)/cf_object.o $(OUT)/cf_type.o \
        $(OUT)/cfarray.o $(OUT)/cfdictionary.o $(OUT)/cfnumber.o $(OUT)/cfuuid.o $(OUT)/cfdate.o \
        $(OUT)/cftimezone.o $(OUT)/cfdata.o $(OUT)/cfstring.o $(OUT)/cfstring_find.o $(OUT)/cfurl.o \
-       $(OUT)/threading.o $(OUT)/blocks_runtime/runtime.o $(OUT)/blocks_runtime/data.o $(OUT)/unwind_macho.o
+       $(OUT)/threading.o $(OUT)/blocks_runtime/runtime.o $(OUT)/blocks_runtime/data.o $(OUT)/objc_rt.o \
+       $(OUT)/cf_extra.o $(OUT)/cf_runloop_min.o $(OUT)/unwind_macho.o $(OUT)/foundation_min.o
 CT_CFLAGS := $(shell $(PKG_CONFIG) --cflags fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
 CT_LIBS := $(shell $(PKG_CONFIG) --libs fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
 

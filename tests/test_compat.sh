@@ -257,4 +257,8 @@ bash "$sdk/commonlib/run.sh" "$runner"
 bash "$sdk/cxx/run.sh" "$runner"
 bash "$sdk/unwind/run.sh" "$runner"
 bash "$sdk/thread/run.sh" "$runner"
+bash "$sdk/objc/run.sh" "$runner"
+bash "$sdk/foundation/run.sh" "$runner"
+bash "$sdk/cfextra/run.sh" "$runner"
+bash "$sdk/cfrunloop/run.sh" "$runner"
 echo 'COMPAT_RESULT PASS'

@@ -1,0 +1,73 @@
+--- a/compat/loader.cpp
++++ b/compat/loader.cpp
+@@ -2,6 +2,7 @@
+ // runs inside this file. Execution is driven by macho_run.cpp (or host tests).
+ #include "loader.h"
+ #include "bindings.h"
++#include "objc_rt.h"
+ #include <algorithm>
+ #include "lifecycle.h"
+ #include "tls.h"
+@@ -928,6 +929,50 @@
+             fail_code("invalid_tls_layout", LoadStage::TablesTls, tls_err.empty() ? "invalid TLS layout" : tls_err);
+     }
+ 
++    // D14 ObjC hook: collect & register ObjC classes/categories after all images are
++    // mapped, rebased and bound, while pages are still writable (before seal), and
++    // before any guest code (+load or __mod_init_func initializers) executes.
++    if (allow_execution) {
++        std::vector<guest_objc::ImageSections> objc_images;
++        for (auto *image : graph_->images) {
++            guest_objc::ImageSections spec;
++            spec.image_key = image->memory;
++            spec.image_begin = reinterpret_cast<uintptr_t>(image->memory);
++            spec.image_end = reinterpret_cast<uintptr_t>(image->memory) + (image->end - image->base);
++            uint64_t mapped_size = image->end - image->base;
++            for (const auto &sec : image->sections) {
++                if (!(sec.initprot & PROT_READ) || sec.addr < image->base)
++                    continue;
++                uint64_t rel = sec.addr - image->base;
++                if (rel > mapped_size || sec.size > mapped_size - rel || (sec.size % 8) != 0)
++                    continue;
++                const void *addr = image->memory + rel;
++                if (sec.sectname == "__objc_classlist") {
++                    spec.classlist = addr;
++                    spec.class_count = sec.size / 8;
++                } else if (sec.sectname == "__objc_catlist") {
++                    spec.catlist = addr;
++                    spec.cat_count = sec.size / 8;
++                } else if (sec.sectname == "__objc_nlcatlist") {
++                    spec.nlcatlist = addr;
++                    spec.nlcat_count = sec.size / 8;
++                } else if (sec.sectname == "__objc_selrefs" && (sec.initprot & PROT_WRITE)) {
++                    spec.selrefs = addr;
++                    spec.selref_count = sec.size / 8;
++                    spec.selrefs_writable = true;
++                }
++            }
++            if (spec.class_count || spec.cat_count)
++                objc_images.push_back(spec);
++        }
++        if (!objc_images.empty()) {
++            std::string objc_err;
++            if (!guest_objc::register_images(objc_images, objc_err))
++                fail_code("invalid_objc_metadata", LoadStage::MetadataRuntime,
++                          objc_err.empty() ? "Objective-C metadata registration failed" : objc_err);
++        }
++    }
++
+     for (auto *image : graph_->images)
+         image->seal(allow_execution);
+     validated_ = true;
+@@ -940,6 +985,11 @@
+     for (size_t i = 0; i < init_order().size(); ++i) {
+         Image *image = init_order()[i];
+         guest_lifecycle::enter_image(image->memory);
++        // D14 ObjC hook: per-image +load methods run after dependent images are
++        // initialized and before this image's C __mod_init_func initializers,
++        // matching dyld notifySingle(dyld_image_state_dependents_initialized)
++        // (sNotifyObjCInit) before doInitialization/doModInitFunctions.
++        guest_objc::run_load_methods_for_image(image->memory);
+         for (auto init : image_inits_[i])
+             init(argc, argv, envp, apple);
+         guest_lifecycle::leave_image();

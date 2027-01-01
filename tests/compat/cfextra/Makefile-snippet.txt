@@ -1,0 +1,19 @@
+# cf_extra Makefile merge snippet for compat/Makefile (integrator applies).
+# The root Makefile already links libxml-2.0 and ICU on the macho-run link line,
+# and already compiles C++ rules with -fexceptions.
+#
+# 1. Add cf_extra.o to OBJS BEFORE the `$(OUT)/macho-run: $(OBJS)` rule so its
+#    prerequisites and .d include pick it up (or use the explicit target line):
+OBJS += $(OUT)/cf_extra.o
+#
+# 2. Give cf_extra.o libxml2 and ICU compile flags (ICU_CFLAGS already defined
+#    in compat/Makefile; libxml-2.0 headers live under /usr/include/libxml2):
+$(OUT)/cf_extra.o: CPPFLAGS += $(shell $(PKG_CONFIG) --cflags libxml-2.0) $(ICU_CFLAGS)
+#
+#    (Alternative order-independent form if appended at end of Makefile:
+#       $(OUT)/macho-run: $(OUT)/cf_extra.o )
+#
+# 3. In compat/bindings.cpp add `#include "cf_extra.h"` at the top and paste the
+#    BIND(...) lines from tests/compat/cfextra/bindings.txt into `bindings[]`.
+#    Optionally add the new symbols to tests/compat/CoreFoundation.tbd and run
+#    tests/compat/cfextra/run.sh (run.sh builds a merged temporary .tbd itself).

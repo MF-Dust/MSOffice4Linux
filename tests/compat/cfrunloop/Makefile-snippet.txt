@@ -1,0 +1,17 @@
+# Exact integration fragment for compat/Makefile (NOT applied by agent R; integrator merges).
+# Note: recipe lines below start with a real TAB byte, matching GNU Make syntax.
+
+# 1) Add $(OUT)/cf_runloop_min.o to OBJS (or append this line):
+OBJS += $(OUT)/cf_runloop_min.o
+
+# 2) Explicit compile rule with -pthread (existing %.cpp pattern rule lacks -pthread):
+$(OUT)/cf_runloop_min.o: cf_runloop_min.cpp cf_runloop_min.h | $(OUT)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARN) $(LLVM_CXXFLAGS) -fexceptions -pthread -MMD -MP -c $< -o $@
+
+# 3) compat/bindings.cpp merge (integrator-owned; also add #include "cf_runloop_min.h" near other includes):
+#    Inside `const Binding bindings[] = { ... };`, paste every line of
+#    tests/compat/cfrunloop/bindings.txt verbatim. Each line already uses the full
+#    CoreFoundation install name string and leading-underscore Mach-O symbol name:
+#      BIND("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", "_CFRunLoopGetCurrent", &CFRunLoopGetCurrent),
+#    The linker already includes -pthread on the macho-run link line and links
+#    blocks_runtime/runtime.o & data.o, which provide _Block_copy/_Block_release.

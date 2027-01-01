@@ -1,0 +1,7 @@
+# Makefile change for merging D14 into compat/Makefile:
+# Add $(OUT)/objc_rt.o to OBJS on the line containing $(OUT)/macho_exports.o, e.g.:
+#     OBJS = $(OUT)/macho_run.o $(OUT)/loader.o ... $(OUT)/macho_exports.o $(OUT)/objc_rt.o \
+# Because objc_rt.cpp and objc_rt.h live directly in compat/, the existing pattern rule
+#   $(OUT)/%.o: %.cpp | $(OUT)
+# compiles compat/objc_rt.cpp with WARN = -Wall -Wextra and LLVM_CXXFLAGS automatically.
+# Standalone compile check: no extra libs or flags are needed beyond the existing rule.

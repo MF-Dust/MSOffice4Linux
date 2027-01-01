@@ -1,0 +1,15 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libobjc.A.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [
+      __objc_empty_cache, _class_copyMethodList, _class_getClassMethod, _class_getInstanceMethod, _class_getInstanceSize, _class_getInstanceVariable, _class_getMethodImplementation, _class_getName,
+      _class_getSuperclass, _class_isMetaClass, _class_respondsToSelector, _guest_objc_alloc_instance, _guest_objc_alloc_total, _guest_objc_free_instance, _guest_objc_free_total, _ivar_getName,
+      _ivar_getOffset, _method_getImplementation, _method_getName, _method_getTypeEncoding, _objc_alloc, _objc_alloc_init, _objc_autorelease, _objc_autoreleasePoolPop,
+      _objc_autoreleasePoolPush, _objc_autoreleaseReturnValue, _objc_getClass, _objc_getMetaClass, _objc_getRequiredClass, _objc_lookUpClass, _objc_msgSend, _objc_msgSendSuper,
+      _objc_msgSendSuper2, _objc_msgSendSuper2_stret, _objc_msgSendSuper_stret, _objc_msgSend_fpret, _objc_msgSend_stret, _objc_release, _objc_retain, _object_getClass,
+      _object_getClassName, _object_getIvar, _object_setIvar, _sel_getName, _sel_getUid, _sel_isEqual, _sel_registerName
+    ]
+...

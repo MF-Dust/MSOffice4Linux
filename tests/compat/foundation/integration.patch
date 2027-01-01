@@ -1,0 +1,52 @@
+--- a/compat/Makefile
++++ b/compat/Makefile
+@@ -33,7 +33,7 @@
+        $(OUT)/cfnumber.o $(OUT)/cfuuid.o $(OUT)/cfdate.o $(OUT)/cftimezone.o \
+ $(OUT)/cfdata.o $(OUT)/cfstring.o $(OUT)/cfstring_find.o $(OUT)/cfurl.o
+ OBJS += $(OUT)/threading.o $(OUT)/blocks_runtime/runtime.o $(OUT)/blocks_runtime/data.o \
+-        $(OUT)/cg_extra.o $(OUT)/cg_jpeg.o $(OUT)/objc_rt.o $(OUT)/coretext_min.o
++        $(OUT)/cg_extra.o $(OUT)/cg_jpeg.o $(OUT)/objc_rt.o $(OUT)/foundation_min.o $(OUT)/coretext_min.o
+ CT_CFLAGS := $(shell $(PKG_CONFIG) --cflags fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
+ CT_LIBS := $(shell $(PKG_CONFIG) --libs fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
+ 
+--- a/compat/bindings.cpp
++++ b/compat/bindings.cpp
+@@ -10,6 +10,7 @@
+ #include "blocks_runtime/Block_private.h"
+ #include "cg_extra.h"
+ #include "objc_rt.h"
++#include "foundation_min.h"
+ #include "coretext_min.h"
+ #include "tls.h"
+ #include "include/Accelerate/Accelerate.h"
+@@ -98,6 +99,30 @@
+ #define CORE_FOUNDATION(fn) BIND(core_foundation, "_" #fn, &fn)
+ #define GRAPHICS(fn) BIND(graphics, "_" #fn, &fn)
+ const Binding bindings[] = {
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSObject", guest_fd_cls_NSObject),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSString", guest_fd_cls_NSString),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSArray", guest_fd_cls_NSArray),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSMutableArray", guest_fd_cls_NSMutableArray),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSDictionary", guest_fd_cls_NSDictionary),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSMutableDictionary", guest_fd_cls_NSMutableDictionary),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSNumber", guest_fd_cls_NSNumber),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSData", guest_fd_cls_NSData),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSURL", guest_fd_cls_NSURL),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_CLASS_$_NSAutoreleasePool", guest_fd_cls_NSAutoreleasePool),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSObject", guest_fd_meta_NSObject),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSString", guest_fd_meta_NSString),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSArray", guest_fd_meta_NSArray),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSMutableArray", guest_fd_meta_NSMutableArray),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSDictionary", guest_fd_meta_NSDictionary),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSMutableDictionary", guest_fd_meta_NSMutableDictionary),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSNumber", guest_fd_meta_NSNumber),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSData", guest_fd_meta_NSData),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSURL", guest_fd_meta_NSURL),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_OBJC_METACLASS_$_NSAutoreleasePool", guest_fd_meta_NSAutoreleasePool),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_guest_foundation_get_cf_object", &guest_foundation_get_cf_object),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_guest_foundation_wrap_cf_object", &guest_foundation_wrap_cf_object),
++    BIND("/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", "_guest_foundation_register_classes", &guest_foundation_register_classes),
++    BIND("/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation", "___CFConstantStringClassReference", guest_fd_cls_NSConstantString),
+     BIND(system_lib, "dyld_stub_binder", &unexpected_lazy_bind),
+     {system_lib, "___stack_chk_guard", guest_stack_guard()},
+     BIND(system_lib, "___stack_chk_fail", &std::abort),

@@ -1,0 +1,38 @@
+# D15/D17 foundation_min integration into compat/Makefile and compat/bindings.cpp.
+# Either apply tests/compat/foundation/integration.patch (diff -u against current
+# compat/Makefile + compat/bindings.cpp), or run apply_integration.py on a copy,
+# or make the two small edits manually:
+#
+# 1) compat/Makefile: add $(OUT)/foundation_min.o IMMEDIATELY AFTER $(OUT)/objc_rt.o
+#    in OBJS:
+#      ... $(OUT)/objc_rt.o $(OUT)/foundation_min.o ...
+#    The existing rule $(OUT)/%.o: %.cpp compiles foundation_min.cpp with
+#    $(CXX) -Wall -Wextra and links it into macho-run; no extra link libraries needed
+#    (only libc/libstdc++/pthread and existing CF/objc_rt symbols are used).
+#    Placement AFTER objc_rt.o is deliberate: foundation_min.cpp's auto-registrar
+#    (FdAutoRegister, default-priority C++ static constructor in .init_array) must run
+#    after objc_rt.cpp's global unordered_map/mutex constructors. A plain
+#    __attribute__((constructor)) uses .ctors and was measured to run before
+#    objc_rt.cpp's global constructors (SIGFPE in g_seen_image_keys).
+#
+# 2) compat/bindings.cpp: add #include "foundation_min.h" alongside #include "objc_rt.h",
+#    and paste all 24 BIND(...) lines from tests/compat/foundation/bindings.txt into
+#    const Binding bindings[] = { ... };.
+#      - 23 on "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation"
+#        (10 classes x _OBJC_CLASS_$_ and _OBJC_METACLASS_$_ = 20, plus 3 C bridge helpers
+#         guest_foundation_get_cf_object / wrap_cf_object / register_classes).
+#      - 1 on "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation":
+#        ___CFConstantStringClassReference -> guest_fd_cls_NSConstantString (the
+#        __NSCFConstantString class_t address, because loader write_bind stores the
+#        BIND address itself into __cfstring.isa, which must equal Class*).
+#
+# 3) No changes to compat/loader.cpp or compat/objc_rt.cpp are needed:
+#    J's loader.cpp ObjC hook already registers guest classes in map_rebase_bind(true).
+#    Our classes are registered before main() during host .init_array processing for
+#    normal execution and --exports (and registration is harmless for --preflight).
+#    Note: guest_objc::register_images copies all host method metadata into host heap
+#    strings/vectors before guest images exist (im.image_begin=0, image_end=0 so no
+#    host range is added to g_image_ranges).
+#
+# Verify after integration:
+#   <runner> --exports | awk -F'\t' '{print $1"\t"$2}' | sort | uniq -d   # expect 0 lines

@@ -173,6 +173,9 @@ CFStringRef CFCopyDescription(CFTypeRef object)
         [CF_ALLOCATOR] = "CFAllocator", [CG_SPACE] = "CGColorSpace", [CG_PROVIDER] = "CGDataProvider",
         [CG_IMAGE] = "CGImage", [CG_CONSUMER] = "CGDataConsumer", [CG_CONTEXT] = "CGContext",
         [CG_COLOR] = "CGColor", [CG_GRADIENT] = "CGGradient", [CG_PATH] = "CGPath",
+        [CF_ATTR_STRING] = "CFAttributedString", [CT_FONT] = "CTFont", [CT_FONT_DESC] = "CTFontDescriptor",
+        [CT_LINE] = "CTLine", [CT_RUN] = "CTRun", [CT_FRAMESETTER] = "CTFramesetter", [CT_FRAME] = "CTFrame",
+        [CT_PARA_STYLE] = "CTParagraphStyle", [CG_LAYER] = "CGLayer",
     };
     CFTypeID kind = CFGetTypeID(object);
     switch (kind) {
