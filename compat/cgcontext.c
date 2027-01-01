@@ -257,12 +257,16 @@ void CGContextSaveGState(CGContextRef context)
     context->saved[context->depth++] = context->state;
 }
 
+extern void cg_extra_restore_operator(CGContextRef) __attribute__((weak));
+
 void CGContextRestoreGState(CGContextRef context)
 {
     if (cg_active(context) && context->depth) {
         cg_restore_clips(context, context->saved[context->depth-1].clip_count);
         release_state(&context->state);
         context->state = context->saved[--context->depth];
+        if (cg_extra_restore_operator)
+            cg_extra_restore_operator(context);
     }
 }
 

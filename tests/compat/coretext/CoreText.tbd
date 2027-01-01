@@ -1,0 +1,22 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [
+               _CTGetCoreTextVersion, _CTFontGetTypeID, _CTFontCreateWithName, _CTFontGetSize, _CTFontGetMatrix, _CTFontGetAscent,
+               _CTFontGetDescent, _CTFontGetLeading, _CTFontGetUnitsPerEm, _CTFontGetGlyphCount, _CTFontGetBoundingBox, _CTFontGetUnderlinePosition,
+               _CTFontGetUnderlineThickness, _CTFontGetXHeight, _CTFontGetCapHeight, _CTFontCopyFamilyName, _CTFontCopyPostScriptName, _CTFontCopyFullName,
+               _CTFontCopyDisplayName, _CTFontGetGlyphsForCharacters, _CTFontGetAdvancesForGlyphs, _CTFontGetBoundingRectsForGlyphs, _CTRunGetTypeID, _CTRunGetGlyphCount,
+               _CTRunGetAttributes, _CTRunGetStatus, _CTRunGetGlyphsPtr, _CTRunGetGlyphs, _CTRunGetPositionsPtr, _CTRunGetPositions,
+               _CTRunGetAdvancesPtr, _CTRunGetAdvances, _CTRunGetStringIndicesPtr, _CTRunGetStringIndices, _CTRunGetStringRange, _CTRunGetTypographicBounds,
+               _CTRunGetTextMatrix, _CTRunDraw, _CTLineGetTypeID, _CTLineCreateWithAttributedString, _CTLineGetGlyphCount, _CTLineGetGlyphRuns,
+               _CTLineGetStringRange, _CTLineDraw, _CTLineGetTypographicBounds, _CTLineGetBoundsWithOptions, _CTLineGetImageBounds, _CTLineGetStringIndexForPosition,
+               _CTLineGetOffsetForStringIndex, _CTParagraphStyleGetTypeID, _CTParagraphStyleCreate, _CTParagraphStyleGetValueForSpecifier, _CTParagraphStyleCreateCopy, _CTFramesetterGetTypeID,
+               _CTFramesetterCreateWithAttributedString, _CTFramesetterCreateFrame, _CTFramesetterSuggestFrameSizeWithConstraints, _CTFrameGetTypeID, _CTFrameGetStringRange, _CTFrameGetVisibleStringRange,
+               _CTFrameGetPath, _CTFrameGetFrameAttributes, _CTFrameGetLines, _CTFrameGetLineOrigins, _CTFrameDraw, _kCTFontAttributeName,
+               _kCTForegroundColorAttributeName, _kCTForegroundColorFromContextAttributeName, _kCTBackgroundColorAttributeName, _kCTParagraphStyleAttributeName, _kCTKernAttributeName, _kCTTrackingAttributeName,
+               _kCTUnderlineStyleAttributeName, _kCTLigatureAttributeName, _kCTLanguageAttributeName
+               ]
+...

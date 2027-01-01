@@ -1,0 +1,23 @@
+// D19 CoreGraphics supplemental bindings (install name = graphics).
+// Merge into compat/bindings.cpp:
+//   1) Add #include "cg_extra.h" with the other local includes near the top.
+//   2) Paste the BIND(graphics, ...) lines below inside `const Binding bindings[]`.
+//   3) Link cg_extra.o (C++ module) and cg_jpeg.o (C module) into macho-run and
+//      pass -ljpeg on the link line (see Makefile-snippet.txt).
+// Note: _CGImageIsMask stays bound to existing coregraphics.c; it reaches our
+// masks through a weak hook cg_extra_is_mask. No ImageIO symbols are needed.
+BIND(graphics, "_CGImageCreateWithJPEGDataProvider", &CGImageCreateWithJPEGDataProvider),
+BIND(graphics, "_CGImageMaskCreate", &CGImageMaskCreate),
+BIND(graphics, "_CGImageCreateWithMask", &CGImageCreateWithMask),
+BIND(graphics, "_CGImageCreateWithMaskingColors", &CGImageCreateWithMaskingColors),
+BIND(graphics, "_CGLayerCreateWithContext", &CGLayerCreateWithContext),
+BIND(graphics, "_CGLayerGetContext", &CGLayerGetContext),
+BIND(graphics, "_CGLayerRelease", &CGLayerRelease),
+BIND(graphics, "_CGContextDrawLayerAtPoint", &CGContextDrawLayerAtPoint),
+BIND(graphics, "_CGContextDrawLayerInRect", &CGContextDrawLayerInRect),
+BIND(graphics, "_CGContextSetBlendMode", &CGContextSetBlendMode),
+BIND(graphics, "_CGContextReplacePathWithStrokedPath", &CGContextReplacePathWithStrokedPath),
+BIND(graphics, "_CGContextBeginTransparencyLayer", &CGContextBeginTransparencyLayer),
+BIND(graphics, "_CGContextBeginTransparencyLayerWithRect", &CGContextBeginTransparencyLayerWithRect),
+BIND(graphics, "_CGContextEndTransparencyLayer", &CGContextEndTransparencyLayer),
+BIND(graphics, "_CGPDFContextCreateWithURL", &CGPDFContextCreateWithURL),

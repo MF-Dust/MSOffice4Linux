@@ -1,0 +1,73 @@
+D20 CoreText prototype — integration instructions for compat/Makefile and compat/bindings.cpp
+=============================================================================================
+
+Files added to compat/ (tracked module sources):
+  compat/coretext_min.h
+  compat/coretext_min.cpp
+(No new files under compat/include/ and no changes required to cf_internal.h/cf_type.c:
+ both already contain CF_ATTR_STRING, CT_FONT, CT_LINE, CT_RUN, CT_FRAMESETTER, CT_FRAME,
+ CT_PARA_STYLE in enum cf_kind.)
+
+1. compat/Makefile
+------------------
+Add coretext_min.o to OBJS (backslash-continued line):
+       $(OUT)/coretext_min.o
+
+Define CoreText pkg-config flags near the other *_CFLAGS / *_LIBS blocks:
+CT_CFLAGS := $(shell pkg-config --cflags fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
+CT_LIBS := $(shell pkg-config --libs fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
+
+Add a target-specific CPPFLAGS rule (alongside the existing cgpng/cfstring_find rules):
+$(OUT)/coretext_min.o: CPPFLAGS += $(CT_CFLAGS) -I.
+
+Replace the link rule's library list so CT_LIBS appears AFTER $(LLVM_LIBS) and after the
+existing Cairo/PNG/ICU libraries (before -lm -pthread):
+$(OUT)/macho-run: $(OBJS)
+	$(CXX) $(LDFLAGS) -o $@ $^ $(LLVM_LIBS) $(PDF_LIBS) $(PNG_LIBS) $(ICU_LIBS) $(CT_LIBS) -lm -pthread
+
+Warnings: coretext_min.cpp compiles cleanly with `-Wall -Wextra -Werror` on both GCC and
+Clang with pkg-config versions fontconfig 2.19.0, freetype2 26.7.20 (26.7.x), harfbuzz
+15.2.0, ICU 78.3, cairo-ft 1.18.6 — no -Wno-deprecated-declarations suppression is needed.
+ICU note: coretext_min.o already inherits ICU via compat's ICU_CFLAGS or via $(CT_CFLAGS)
+(which includes icu-i18n / icu-uc flags).
+
+2. compat/bindings.cpp
+----------------------
+Add after the other local includes at top of compat/bindings.cpp:
+  #include "coretext_min.h"
+
+Paste every BIND(...) line from tests/compat/coretext/bindings.txt verbatim inside
+`const Binding bindings[] = { ... };` (just before the closing `};`).
+Do NOT add separate macros for the CoreText install name: bindings.txt already uses the
+full literal install names:
+  CoreText:       "/System/Library/Frameworks/CoreText.framework/Versions/A/CoreText"
+  CFAttributed... "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"
+
+Static-initializer safety of `_kCT...` symbol bindings:
+  bindings.txt uses `BIND(..., "_kCTFontAttributeName", &kCTFontAttributeName)` — BIND
+  stores the ADDRESS of the host global CFStringRef pointer variable (8 bytes), not its
+  value at static initialization time. `coretext_min.cpp` runs an ELF constructor
+  (`__attribute__((constructor))`) before main() and before any guest code runs, filling
+  those globals with real CFStringCreateWithCString objects registered in cf_object.c.
+  Guest code therefore reads valid, hashable, CFEqual-comparable CFString objects from
+  `&kCT...` (and `CFGetTypeID(kCT...)` == CF_STRING, `CFGetRetainCount` == LONG_MAX/heap).
+  Because BIND stores addresses of static storage, `bindings[]` static initialization
+  never captures a NULL value.
+
+3. Linking Mach-O guests
+------------------------
+Compile guest tests with include paths:
+  -Itests/compat/coretext/include -Icompat/include -Itests/compat/include
+Link ONLY:
+  tests/compat/coretext/CoreText.tbd \
+  tests/compat/coretext/CoreFoundationExtra.tbd \
+  tests/compat/CoreGraphics.tbd -lSystem
+Do NOT pass tests/compat/CoreFoundation.tbd together with CoreFoundationExtra.tbd
+(CoreFoundationExtra.tbd is a superset copy of CoreFoundation.tbd + CFAttributedString
+symbols and has the exact same CoreFoundation install-name).
+
+Run guest tests against a private runner build (never overwrite build/compat/macho-run):
+  bash tests/compat/coretext/run.sh /path/to/private/macho-run
+
+Run host ASan + LSan + UBSan stress checks (1000 iterations + 4 threads):
+  bash tests/compat/coretext/host_asan.sh all

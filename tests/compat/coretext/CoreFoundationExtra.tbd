@@ -1,0 +1,32 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [
+               _CFRetain, _CFRelease, _CFGetRetainCount, _CFGetTypeID, _CFEqual, _CFCopyDescription, _kCFBooleanTrue, _kCFBooleanFalse,
+               _CFBooleanGetTypeID, _CFBooleanGetValue, _kCFNumberNaN, _kCFNumberPositiveInfinity, _kCFNumberNegativeInfinity, _CFNumberGetTypeID, _CFNumberCreate, _CFNumberGetType,
+               _CFNumberGetByteSize, _CFNumberIsFloatType, _CFNumberGetValue, _CFNumberCompare, _CFUUIDGetTypeID, _CFUUIDCreate, _CFUUIDCreateFromUUIDBytes, _CFUUIDGetConstantUUIDWithBytes,
+               _CFUUIDGetUUIDBytes, _CFUUIDCreateFromString, _CFUUIDCreateString, _kCFAbsoluteTimeIntervalSince1970, _kCFAbsoluteTimeIntervalSince1904, _CFAbsoluteTimeGetCurrent, _CFDateGetTypeID, _CFDateCreate,
+               _CFDateGetAbsoluteTime, _CFDateGetTimeIntervalSinceDate, _CFDateCompare, _CFTimeZoneGetTypeID, _CFTimeZoneCopySystem, _CFTimeZoneCopyDefault, _CFTimeZoneCreateWithTimeIntervalFromGMT, _CFTimeZoneCreateWithName,
+               _CFTimeZoneGetName, _CFTimeZoneGetSecondsFromGMT, _CFTimeZoneIsDaylightSavingTime, _CFTimeZoneGetDaylightSavingTimeOffset, _CFTimeZoneGetNextDaylightSavingTimeTransition, _kCFTypeArrayCallBacks, _CFArrayGetTypeID, _CFArrayCreate,
+               _CFArrayCreateCopy, _CFArrayCreateMutable, _CFArrayCreateMutableCopy, _CFArrayGetCount, _CFArrayGetValueAtIndex, _CFArrayGetValues, _CFArrayGetFirstIndexOfValue, _CFArrayContainsValue,
+               _CFArrayApplyFunction, _CFArrayBSearchValues, _CFArrayAppendValue, _CFArrayAppendArray, _CFArrayInsertValueAtIndex, _CFArraySetValueAtIndex, _CFArrayRemoveValueAtIndex, _CFArrayRemoveAllValues,
+               _CFArraySortValues, _CFHash, _kCFTypeDictionaryKeyCallBacks, _kCFTypeDictionaryValueCallBacks, _kCFCopyStringDictionaryKeyCallBacks, _CFDictionaryGetTypeID, _CFDictionaryCreate, _CFDictionaryCreateCopy,
+               _CFDictionaryCreateMutable, _CFDictionaryCreateMutableCopy, _CFDictionaryGetCount, _CFDictionaryGetCountOfKey, _CFDictionaryGetCountOfValue, _CFDictionaryContainsKey, _CFDictionaryContainsValue, _CFDictionaryGetValue,
+               _CFDictionaryGetValueIfPresent, _CFDictionaryGetKeysAndValues, _CFDictionaryApplyFunction, _CFDictionaryAddValue, _CFDictionaryReplaceValue, _CFDictionarySetValue, _CFDictionaryRemoveValue, _CFDictionaryRemoveAllValues,
+               _kCFAllocatorDefault, _kCFAllocatorSystemDefault, _kCFAllocatorMalloc, _kCFAllocatorNull, _CFAllocatorGetDefault, _CFAllocatorAllocate, _CFAllocatorDeallocate, _CFDataGetTypeID,
+               _CFDataCreate, _CFDataCreateCopy, _CFDataCreateWithBytesNoCopy, _CFDataGetLength, _CFDataGetBytePtr, _CFDataGetBytes, _CFDataCreateMutable, _CFDataCreateMutableCopy,
+               _CFDataGetMutableBytePtr, _CFDataSetLength, _CFDataIncreaseLength, _CFDataAppendBytes, _CFDataReplaceBytes, _CFDataDeleteBytes, _CFStringGetTypeID, _CFStringCreateWithCharacters,
+               _CFStringCreateCopy, _CFStringCreateWithSubstring, _CFStringCreateWithBytes, _CFStringCreateExternalRepresentation, _CFStringCreateFromExternalRepresentation, _CFStringGetSystemEncoding, _CFStringCreateWithPascalString, _CFStringCreateWithCString,
+               _CFStringCreateWithFileSystemRepresentation, _CFStringGetLength, _CFStringGetCharacterAtIndex, _CFStringGetCharacters, _CFStringGetCharactersPtr, _CFStringGetIntValue, _CFStringGetDoubleValue, _CFStringCompare,
+               _CFStringCompareWithOptions, _CFStringHasPrefix, _CFStringHasSuffix, _CFStringFindWithOptions, _CFStringFind, _CFStringCreateArrayWithFindResults, _CFStringCreateArrayBySeparatingStrings, _CFStringCreateByCombiningStrings,
+               _CFStringGetBytes, _CFStringGetMaximumSizeForEncoding, _CFStringGetPascalString, _CFStringGetCStringPtr, _CFStringGetCString, _CFStringGetMaximumSizeOfFileSystemRepresentation, _CFStringGetFileSystemRepresentation, _CFURLGetTypeID,
+               _CFURLCreateFromFileSystemRepresentation, _CFURLCreateFromFileSystemRepresentationRelativeToBase, _CFURLCreateWithFileSystemPath, _CFURLCreateWithFileSystemPathRelativeToBase, _CFURLCreateWithString, _CFURLCreateAbsoluteURLWithBytes, _CFURLGetBaseURL, _CFURLGetString,
+               _CFURLCopyScheme, _CFURLCopyPath, _CFURLHasDirectoryPath, _CFURLCopyLastPathComponent, _CFURLCopyPathExtension, _CFURLCreateCopyAppendingPathComponent, _CFURLCreateCopyDeletingLastPathComponent, _CFURLCreateCopyAppendingPathExtension,
+               _CFURLCreateCopyDeletingPathExtension, _CFURLCopyAbsoluteURL, _CFURLCopyFileSystemPath, _CFURLGetFileSystemRepresentation, _CFAttributedStringGetTypeID, _CFAttributedStringCreate, _CFAttributedStringCreateWithSubstring, _CFAttributedStringCreateCopy,
+               _CFAttributedStringGetString, _CFAttributedStringGetLength, _CFAttributedStringGetAttributes, _CFAttributedStringGetAttribute, _CFAttributedStringGetAttributesAndLongestEffectiveRange, _CFAttributedStringGetAttributeAndLongestEffectiveRange, _CFAttributedStringCreateMutable, _CFAttributedStringCreateMutableCopy,
+               _CFAttributedStringReplaceString, _CFAttributedStringSetAttributes, _CFAttributedStringSetAttribute, _CFAttributedStringAddAttribute, _CFAttributedStringRemoveAttribute
+               ]
+...

@@ -575,10 +575,11 @@ CGColorRenderingIntent CGImageGetRenderingIntent(CGImageRef image)
 }
 
 // Creation currently excludes masks and non-default decode arrays.
+extern bool cg_extra_is_mask(CGImageRef) __attribute__((weak));
+
 bool CGImageIsMask(CGImageRef image)
 {
-    (void)image;
-    return false;
+    return cg_extra_is_mask ? cg_extra_is_mask(image) : false;
 }
 
 const CGFloat *CGImageGetDecode(CGImageRef image)

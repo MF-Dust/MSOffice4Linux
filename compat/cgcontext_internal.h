@@ -39,6 +39,7 @@ struct graphics_state {
     struct line_dash *dash;
     size_t clip_count;
     bool antialias;
+    int blend_mode; // 0 = kCGBlendModeNormal; used by cg_extra module
 };
 
 struct CGContext {

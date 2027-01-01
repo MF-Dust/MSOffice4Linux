@@ -1,0 +1,21 @@
+# D19 cg_extra Makefile merge snippet for compat/Makefile.
+# Use with make: cg_extra.cpp uses the generic %.o: %.cpp rule; cg_jpeg.c uses
+# the generic %.o: %.c rule. Two OBJS entries, PDF_CFLAGS for cg_extra.o and
+# -ljpeg on the link line are all that need merging.
+#
+# 1. Append the two objects to OBJS (or use OBJS += below, independent of how
+#    other modules were added to the initial OBJS assignment):
+OBJS += $(OUT)/cg_extra.o $(OUT)/cg_jpeg.o
+#
+# 2. On the $(OUT)/macho-run link rule, add -ljpeg to the library list, e.g.:
+#   $(CXX) $(LDFLAGS) -o $@ $^ $(LLVM_LIBS) $(PDF_LIBS) $(PNG_LIBS) $(ICU_LIBS) -ljpeg -lm -pthread
+#
+# 3. cg_extra.cpp includes cgcontext_internal.h (<cairo.h>), so add its Cairo
+#    cflags (PDF_CFLAGS comes from pkg-config cairo-pdf):
+$(OUT)/cg_extra.o: CPPFLAGS += $(PDF_CFLAGS)
+#
+# 4. In compat/bindings.cpp add `#include "cg_extra.h"` and paste bindings.txt.
+#    Weak hooks cg_extra_is_mask / cg_extra_restore_operator live in cg_extra.o
+#    and are picked up automatically from coregraphics.c / cgcontext.c.
+#    No changes to public compat/include/CoreGraphics/CoreGraphics.h are needed
+#    for these host exports.
