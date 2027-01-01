@@ -212,8 +212,15 @@ static int test_files(void)
     CFStringRef leaf = CFStringCreateWithPascalString(NULL, pascal, kCFStringEncodingUTF8);
     REQUIRE(leaf && CFEqual(leaf, text));
     CFURLRef from_pascal = CFURLCreateWithFileSystemPath(NULL, leaf, kCFURLPOSIXPathStyle, false);
+    CFMutableDictionaryRef files = CFDictionaryCreateMutable(NULL, 0, &kCFCopyStringDictionaryKeyCallBacks,
+                                                             &kCFTypeDictionaryValueCallBacks);
+    REQUIRE(files && from_pascal);
+    CFDictionarySetValue(files, leaf, from_pascal);
     CFRelease(leaf);
     REQUIRE(!test_image(from_pascal));
+    CFURLRef indexed = CFRetain(CFDictionaryGetValue(files, text));
+    CFRelease(files);
+    REQUIRE(!test_image(indexed));
     CFURLRef from_units = CFURLCreateWithFileSystemPath(NULL, text, kCFURLPOSIXPathStyle, false);
     CFRelease(text);
     REQUIRE(!test_image(from_units));

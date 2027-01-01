@@ -127,6 +127,51 @@ static int test_special(void)
     return 0;
 }
 
+static CFDictionaryRef external;
+
+static CFHashCode release_on_lookup(const void *key)
+{
+    if (external) {
+        CFRelease(external);
+        external = NULL;
+    }
+    return CFHash(key);
+}
+
+static int test_dictionary_errors(void)
+{
+    CGRect original = CGRectMake(7, 8, 9, 10), out = original;
+    CFDictionaryRef dict = CGRectCreateDictionaryRepresentation(CGRectMake(1, 2, 3, 4));
+    REQUIRE(dict && !CGRectMakeWithDictionaryRepresentation(dict, NULL));
+    REQUIRE(!CGRectMakeWithDictionaryRepresentation(dict, (CGRect *)(UINTPTR_MAX - 1)));
+    REQUIRE(!CGRectMakeWithDictionaryRepresentation(NULL, &out) && CGRectEqualToRect(out, original));
+    REQUIRE(!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef)kCFBooleanTrue, &out));
+    REQUIRE(CGRectEqualToRect(out, original));
+    CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(NULL, 0, dict);
+    const void *keys[4], *values[4];
+    CFDictionaryGetKeysAndValues(dict, keys, values);
+    CFDictionaryKeyCallBacks callbacks = kCFTypeDictionaryKeyCallBacks;
+    callbacks.hash = release_on_lookup;
+    external = CFDictionaryCreate(NULL, keys, values, 4, &callbacks, &kCFTypeDictionaryValueCallBacks);
+    CFRelease(dict);
+    CFStringRef key = CFStringCreateWithCharacters(NULL, u"Height", 6);
+    CFNumberRef lossy = CFNumberCreate(NULL, kCFNumberSInt64Type, &(SInt64){9007199254740993LL});
+    REQUIRE(copy && key && lossy);
+    CFDictionarySetValue(copy, key, lossy);
+    CFRelease(lossy);
+    REQUIRE(!CGRectMakeWithDictionaryRepresentation(copy, &out) && CGRectEqualToRect(out, original));
+    CFDictionarySetValue(copy, key, kCFBooleanFalse);
+    REQUIRE(!CGRectMakeWithDictionaryRepresentation(copy, &out) && CGRectEqualToRect(out, original));
+    CFDictionaryRemoveValue(copy, key);
+    REQUIRE(!CGRectMakeWithDictionaryRepresentation(copy, &out) && CGRectEqualToRect(out, original));
+    CFRelease(key);
+    CFRelease(copy);
+    // Drop the last external reference on the first of four lookups.
+    REQUIRE(external && CGRectMakeWithDictionaryRepresentation(external, &out));
+    REQUIRE(!external && CGRectEqualToRect(out, CGRectMake(1, 2, 3, 4)));
+    return 0;
+}
+
 static int test_clip(void)
 {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
@@ -167,7 +212,7 @@ static int test_clip(void)
 
 int main(void)
 {
-    if (test_dimensions() || test_relations() || test_special() || test_clip())
+    if (test_dimensions() || test_relations() || test_special() || test_dictionary_errors() || test_clip())
         return 1;
     printf("CGGEOMETRY_OK\n");
     return 0;

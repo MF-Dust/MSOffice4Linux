@@ -6,9 +6,11 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #define REQUIRE(expr) do { if (!(expr)) { printf("failed line %d: %s\n", __LINE__, #expr); return 1; } } while (0)
@@ -421,6 +423,265 @@ static int test_array(void)
     CFRelease(a);
     REQUIRE(CFGetRetainCount(item) == 1);
     CFRelease(item);
+    return 0;
+}
+
+static int test_dictionary(void)
+{
+    CFStringRef value = CFStringCreateWithCharacters(NULL, u"item", 4);
+    const void *keys[] = {kCGColorBlack, kCGColorWhite, kCGColorClear};
+    const void *values[] = {value, value, value};
+    CFDictionaryRef source = CFDictionaryCreate(NULL, keys, values, 3, &kCFCopyStringDictionaryKeyCallBacks,
+                                                &kCFTypeDictionaryValueCallBacks);
+    REQUIRE(source && CFGetRetainCount(value) == 4);
+    // Fail each allocation, including partial copies of the string keys.
+    for (int op = 0; op < 4; ++op) {
+        for (int n = 1; n <= 32; ++n) {
+            fail_at = n;
+            CFTypeRef result;
+            switch (op) {
+            case 0:
+                result = CFDictionaryCreate(NULL, keys, values, 3, &kCFCopyStringDictionaryKeyCallBacks,
+                                            &kCFTypeDictionaryValueCallBacks);
+                break;
+            case 1: result = CFDictionaryCreateMutableCopy(NULL, 0, source); break;
+            case 2: result = CFDictionaryCreateCopy(NULL, source); break;
+            default: result = CFCopyDescription(source); break;
+            }
+            REQUIRE(!!result == !!fail_at);
+            if (result && op != 3)
+                REQUIRE(CFEqual(result, source));
+            CFRelease(result);
+            REQUIRE(CFGetRetainCount(value) == 4 && CFGetRetainCount(source) == 1);
+            if (fail_at)
+                break;
+        }
+        REQUIRE(fail_at == 1);
+        fail_at = 0;
+    }
+
+    CFMutableDictionaryRef d = CFDictionaryCreateMutableCopy(NULL, 0, source);
+    REQUIRE(d && CFGetRetainCount(value) == 7);
+    fail_at = 1;
+    CFDictionarySetValue(d, keys[0], kCGColorClear);
+    REQUIRE(!fail_at && CFEqual(d, source) && CFGetRetainCount(value) == 7);
+    CFDictionarySetValue(d, keys[0], kCGColorClear);
+    REQUIRE(CFDictionaryGetValue(d, keys[0]) == kCGColorClear && CFGetRetainCount(value) == 6);
+    CFRelease(source);
+    CFRelease(d);
+    REQUIRE(CFGetRetainCount(value) == 1);
+
+    // Reject every growth attempt once, then retry it with identical inputs.
+    d = CFDictionaryCreateMutable(NULL, 0, NULL, &kCFTypeDictionaryValueCallBacks);
+    REQUIRE(d);
+    int ids[64], failures = 0;
+    for (int i = 0; i < 64; ++i) {
+        fail_at = 1;
+        CFDictionaryAddValue(d, ids + i, value);
+        if (!fail_at) {
+            ++failures;
+            REQUIRE(CFDictionaryGetCount(d) == i && !CFDictionaryContainsKey(d, ids + i));
+            REQUIRE(CFGetRetainCount(value) == i + 1);
+            for (int j = 0; j < i; ++j)
+                REQUIRE(CFDictionaryGetValue(d, ids + j) == value);
+            CFDictionaryAddValue(d, ids + i, value);
+        }
+        fail_at = 0;
+        REQUIRE(CFDictionaryGetCount(d) == i + 1 && CFGetRetainCount(value) == i + 2);
+    }
+    CFRelease(d);
+    REQUIRE(failures > 1 && CFGetRetainCount(value) == 1);
+    CFRelease(value);
+    return 0;
+}
+
+static int random_calls;
+static enum { RANDOM_ERROR, RANDOM_EOF, RANDOM_SHORT } random_mode;
+
+ssize_t __wrap_getrandom(void *buffer, size_t size, unsigned int flags)
+{
+    (void)flags;
+    ++random_calls;
+    if (random_mode == RANDOM_EOF)
+        return 0;
+    if (random_mode == RANDOM_ERROR || random_calls == 1) {
+        errno = random_mode == RANDOM_ERROR ? EIO : EINTR;
+        return -1;
+    }
+    if (size > 5)
+        size = 5;
+    memset(buffer, 0xf0 + random_calls, size);
+    return (ssize_t)size;
+}
+
+// Recreate the same unpinned value while another thread drops its last reference.
+static void *race_uuid(void *arg)
+{
+    CFUUIDBytes bytes = *(const CFUUIDBytes *)arg;
+    for (int i = 0; i < 2000; ++i) {
+        CFUUIDRef a = CFUUIDCreateFromUUIDBytes(NULL, bytes);
+        CFUUIDRef b = CFUUIDCreateFromUUIDBytes(NULL, bytes);
+        if (!a || a != b || CFUUIDGetUUIDBytes(a).byte3 != bytes.byte3)
+            return NULL;
+        CFRelease(a);
+        CFRelease(b);
+    }
+    return arg;
+}
+
+static int test_uuid(void)
+{
+    random_mode = RANDOM_ERROR;
+    REQUIRE(!CFUUIDCreate(NULL));
+    random_mode = RANDOM_EOF;
+    REQUIRE(!CFUUIDCreate(NULL));
+    random_mode = RANDOM_SHORT;
+    random_calls = 0;
+    REQUIRE(!CFUUIDCreate(kCFAllocatorNull) && random_calls == 0);
+    CFUUIDRef uuid = CFUUIDCreate(NULL);
+    REQUIRE(uuid && random_calls == 5);
+    CFUUIDBytes bytes = CFUUIDGetUUIDBytes(uuid);
+    REQUIRE(bytes.byte0 == 0xf2 && bytes.byte6 == 0x43 && bytes.byte8 == 0xb3 && bytes.byte15 == 0xf5);
+    fail_at = 1;
+    CFUUIDRef copy = CFUUIDCreateFromUUIDBytes(NULL, bytes);
+    REQUIRE(copy == uuid && fail_at && CFGetRetainCount(uuid) == 2);
+    CFRelease(copy);
+    REQUIRE(!CFUUIDCreateString(NULL, uuid) && !fail_at && CFGetRetainCount(uuid) == 1);
+    CFStringRef text = CFUUIDCreateString(NULL, uuid);
+    CFRelease(uuid);
+    REQUIRE(text);
+    fail_at = 1;
+    REQUIRE(!CFUUIDCreateFromString(NULL, text) && !fail_at);
+    uuid = CFUUIDCreateFromString(NULL, text);
+    CFRelease(text);
+    REQUIRE(uuid && CFGetRetainCount(uuid) == 1);
+    CFUUIDBytes out = CFUUIDGetUUIDBytes(uuid);
+    REQUIRE(!memcmp(&bytes, &out, sizeof(bytes)));
+    CFRelease(uuid);
+    fail_at = 1;
+    REQUIRE(!CFUUIDGetConstantUUIDWithBytes(NULL, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16) && !fail_at);
+    REQUIRE(CFUUIDGetConstantUUIDWithBytes(NULL, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16));
+
+    pthread_t workers[4];
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(!pthread_create(&workers[i], NULL, race_uuid, &bytes));
+    for (int i = 0; i < 4; ++i) {
+        void *result;
+        REQUIRE(!pthread_join(workers[i], &result) && result == &bytes);
+    }
+    return 0;
+}
+
+static struct timespec wall_clock;
+
+int __wrap_timespec_get(struct timespec *ts, int base)
+{
+    if (base != TIME_UTC || wall_clock.tv_nsec < 0)
+        return 0;
+    *ts = wall_clock;
+    return TIME_UTC;
+}
+
+static int test_date(void)
+{
+    REQUIRE(CFAbsoluteTimeGetCurrent() == -978307200.0);
+    wall_clock = (struct timespec){978307199, 750000000};
+    REQUIRE(CFAbsoluteTimeGetCurrent() == -0.25);
+    wall_clock = (struct timespec){978307200, 1};
+    REQUIRE(CFAbsoluteTimeGetCurrent() == 1e-9);
+    wall_clock.tv_nsec = -1;
+    REQUIRE(CFAbsoluteTimeGetCurrent() == 0);
+    wall_clock = (struct timespec){978307201, 500000000};
+    REQUIRE(CFAbsoluteTimeGetCurrent() == 1.5);
+
+    fail_at = 1;
+    REQUIRE(!CFDateCreate(NULL, 1.5) && !fail_at);
+    CFDateRef date = CFDateCreate(NULL, CFAbsoluteTimeGetCurrent());
+    REQUIRE(date && CFDateGetAbsoluteTime(date) == 1.5);
+    fail_at = 1;
+    REQUIRE(!CFCopyDescription(date) && !fail_at && CFGetRetainCount(date) == 1);
+    CFStringRef text = CFCopyDescription(date);
+    CFRelease(date);
+    REQUIRE(text && CFStringGetLength(text) > 0);
+    CFRelease(text);
+    return 0;
+}
+
+static void *race_zone(void *arg)
+{
+    CFTimeZoneRef zone = *(CFTimeZoneRef *)arg;
+    for (int i = 0; i < 1000; ++i) {
+        CFAbsoluteTime t = i % 2 ? 731746799 : 731746800;
+        if (CFTimeZoneGetSecondsFromGMT(zone, t) != (i % 2 ? -18000 : -14400) ||
+            CFTimeZoneGetNextDaylightSavingTimeTransition(zone, t) != (i % 2 ? 731746800 : 752306400))
+            return NULL;
+    }
+    return arg;
+}
+
+static int test_time_zone(void)
+{
+    CFStringRef name = CFStringCreateWithCString(NULL, "America/New_York", kCFStringEncodingASCII);
+    REQUIRE(name);
+    for (int n = 1; n <= 2; ++n) {
+        fail_at = n;
+        REQUIRE(!CFTimeZoneCreateWithName(NULL, name, 0) && !fail_at && CFGetRetainCount(name) == 1);
+        fail_at = n;
+        REQUIRE(!CFTimeZoneCreateWithTimeIntervalFromGMT(NULL, -3600) && !fail_at);
+        fail_at = n;
+        REQUIRE(!CFTimeZoneCopySystem() && !fail_at);
+    }
+    CFTimeZoneRef system = CFTimeZoneCopySystem(), current = CFTimeZoneCopyDefault();
+    REQUIRE(system && system == current && CFGetRetainCount(system) == 3);
+    CFRelease(current);
+    CFRelease(system);
+    CFTimeZoneRef zone = CFTimeZoneCreateWithName(NULL, name, 0);
+    CFRelease(name);
+    REQUIRE(zone && CFGetRetainCount(zone) == 1);
+    pthread_t workers[4];
+    for (int i = 0; i < 4; ++i)
+        REQUIRE(!pthread_create(&workers[i], NULL, race_zone, &zone));
+    for (int i = 0; i < 4; ++i) {
+        void *result;
+        REQUIRE(!pthread_join(workers[i], &result) && result == &zone);
+    }
+    CFRelease(zone);
+    return 0;
+}
+
+static int test_numeric_objects(void)
+{
+    fail_at = 1;
+    REQUIRE(!CFNumberCreate(NULL, kCFNumberDoubleType, &(double){12.5}) && !fail_at);
+    CFNumberRef n = CFNumberCreate(NULL, kCFNumberDoubleType, &(double){12.5});
+    REQUIRE(n && CFGetRetainCount(n) == 1);
+    fail_at = 1;
+    double points;
+    REQUIRE(CFNumberGetValue(n, kCFNumberCGFloatType, &points) && points == 12.5 && fail_at);
+    REQUIRE(!CFCopyDescription(n) && !fail_at && CFGetRetainCount(n) == 1);
+    CFStringRef text = CFCopyDescription(n);
+    CFRelease(n);
+    REQUIRE(text && CFStringGetDoubleValue(text) == points);
+    CFRelease(text);
+
+    // Fail each field, then the dictionary and its slots, before retrying.
+    CGRect rect = CGRectMake(1.5, 2, 3, 4);
+    CFDictionaryRef dict = NULL;
+    for (int i = 1; i <= 16 && !dict; ++i) {
+        fail_at = i;
+        dict = CGRectCreateDictionaryRepresentation(rect);
+        REQUIRE(!!dict == !!fail_at);
+    }
+    REQUIRE(dict && fail_at == 1);
+    fail_at = 0;
+    CGRect out = CGRectZero;
+    for (int i = 1; i <= 4; ++i) {
+        fail_at = i;
+        REQUIRE(!CGRectMakeWithDictionaryRepresentation(dict, &out) && !fail_at);
+        REQUIRE(CGRectEqualToRect(out, CGRectZero) && CFGetRetainCount(dict) == 1);
+    }
+    REQUIRE(CGRectMakeWithDictionaryRepresentation(dict, &out) && CGRectEqualToRect(out, rect));
+    CFRelease(dict);
     return 0;
 }
 
@@ -1074,7 +1335,8 @@ static int test_bitmap(void)
 
 int main(void)
 {
-    if (test_string() || test_pascal() || test_numbers() || test_find() || test_fields() || test_compare() || test_array() ||
+    if (test_string() || test_pascal() || test_numbers() || test_find() || test_fields() || test_compare() ||
+        test_array() || test_dictionary() || test_numeric_objects() || test_uuid() || test_date() || test_time_zone() ||
         test_file_provider() || test_file_url() || test_url_edits() || test_sequential() ||
         test_png() || test_consumer() || test_color() || test_pdf() ||
         test_bitmap() || test_crop() || test_path() || test_clip())

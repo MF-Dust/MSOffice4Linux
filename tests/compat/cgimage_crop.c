@@ -57,7 +57,11 @@ static int test_regions(void)
 {
     CGImageRef image = source(NULL, NULL, kCGImageAlphaLast);
     REQUIRE(image);
-    REQUIRE(!check_region(image, CGRectMake(1.75, 0.25, 1.5, 1), 1, 0, 3, 2));
+    CFDictionaryRef saved = CGRectCreateDictionaryRepresentation(CGRectMake(1.75, 0.25, 1.5, 1));
+    CGRect restored;
+    REQUIRE(saved && CGRectMakeWithDictionaryRepresentation(saved, &restored));
+    CFRelease(saved);
+    REQUIRE(!check_region(image, restored, 1, 0, 3, 2));
     REQUIRE(!check_region(image, CGRectMake(-2.5, -3, 3.6, 3.2), 0, 0, 2, 1));
     REQUIRE(!check_region(image, CGRectMake(3.9, 2.9, 12, 6), 3, 2, 1, 1));
     REQUIRE(!check_region(image, CGRectMake(4, 3, -2.5, -1.5), 1, 1, 3, 2));

@@ -41,6 +41,16 @@ run() {
 "${cc[@]}" "$sdk/cfurl_components.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfurl_components"
 "${cc[@]}" -O2 "$sdk/cfarray.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfarray"
 "${cc[@]}" "$sdk/cfarray_edges.c" -lSystem "$sdk/CoreFoundation.tbd" "$sdk/CoreGraphics.tbd" -o "$work/cfarray_edges"
+"${cc[@]}" -O2 "$sdk/cfdictionary.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfdictionary"
+"${cc[@]}" "$sdk/cfdictionary_edges.c" -lSystem "$sdk/CoreFoundation.tbd" "$sdk/CoreGraphics.tbd" -o "$work/cfdictionary_edges"
+"${cc[@]}" -O2 "$sdk/cfnumber.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfnumber"
+"${cc[@]}" "$sdk/cfnumber_edges.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfnumber_edges"
+"${cc[@]}" -O2 "$sdk/cfuuid.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfuuid"
+"${cc[@]}" "$sdk/cfuuid_edges.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfuuid_edges"
+"${cc[@]}" -O2 "$sdk/cfdate.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfdate"
+"${cc[@]}" "$sdk/cfdate_edges.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfdate_edges"
+"${cc[@]}" -O2 "$sdk/cftimezone.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cftimezone"
+"${cc[@]}" "$sdk/cftimezone_edges.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cftimezone_edges"
 "${cc[@]}" -O2 "$sdk/cfstring.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring"
 "${cc[@]}" -O2 "$sdk/cfstring_bytes.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_bytes"
 "${cc[@]}" -O2 "$sdk/cfstring_pascal.c" -lSystem "$sdk/CoreFoundation.tbd" -o "$work/cfstring_pascal"
@@ -57,7 +67,8 @@ run() {
 "${cc[@]}" "$sdk/cgconsumer.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgconsumer"
 "${cc[@]}" "$sdk/cgpdfcontext.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgpdf"
 "${cc[@]}" "$sdk/cgstate.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgstate"
-"${cc[@]}" "$sdk/cggeometry.c" -lSystem "$sdk/CoreGraphics.tbd" -o "$work/cggeometry"
+"${cc[@]}" "$sdk/cggeometry.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cggeometry"
+"${cc[@]}" -O2 "$sdk/cggeometry_dict.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cggeometry_dict"
 "${cc[@]}" "$sdk/cgcolor.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgcolor"
 "${cc[@]}" "$sdk/cggradient.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cggradient"
 "${cc[@]}" "$sdk/cgpath.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgpath"
@@ -83,6 +94,16 @@ run cgimage_crop 0 CGIMAGE_CROP_OK "$work/cgimage_crop"
 run cfurl_components 0 CFURL_COMPONENTS_OK "$work/cfurl_components"
 run cfarray 0 CFARRAY_OK "$work/cfarray"
 run cfarray_edges 0 CFARRAY_EDGES_OK "$work/cfarray_edges"
+run cfdictionary 0 CFDICTIONARY_OK "$work/cfdictionary"
+run cfdictionary_edges 0 CFDICTIONARY_EDGES_OK "$work/cfdictionary_edges"
+run cfnumber 0 CFNUMBER_OK "$work/cfnumber"
+run cfnumber_edges 0 CFNUMBER_EDGES_OK "$work/cfnumber_edges"
+run cfuuid 0 CFUUID_OK "$work/cfuuid"
+run cfuuid_edges 0 CFUUID_EDGES_OK "$work/cfuuid_edges"
+run cfdate 0 CFDATE_OK "$work/cfdate"
+run cfdate_edges 0 CFDATE_EDGES_OK "$work/cfdate_edges"
+run cftimezone 0 CFTIMEZONE_OK "$work/cftimezone"
+run cftimezone_edges 0 CFTIMEZONE_EDGES_OK "$work/cftimezone_edges"
 run cfstring 0 CFSTRING_OK "$work/cfstring"
 run cfstring_bytes 0 CFSTRING_BYTES_OK "$work/cfstring_bytes"
 run cfstring_pascal 0 CFSTRING_PASCAL_OK "$work/cfstring_pascal"
@@ -107,6 +128,7 @@ for mode in data callback; do
 done
 run cgstate 0 CGSTATE_OK "$work/cgstate"
 run cggeometry 0 CGGEOMETRY_OK "$work/cggeometry"
+run cggeometry_dict 0 CGGEOMETRY_DICT_OK "$work/cggeometry_dict"
 for mode in state invalid; do
     timeout 10 "$runner" "$work/cgstate" "$mode" </dev/null > "$work/$mode.pdf"
 done
@@ -134,16 +156,16 @@ run entry_rebase_weak 37 'ENTRY_OK rebased' "$work/entry" '文档 #1'
 
 # Test the private writer and allocation failures without exposing hooks to Mach-O.
 hostcc=(clang -std=c11 -Wall -Wextra -Werror -pthread -Icompat -Icompat/include
-        compat/cfdata.c compat/cf_object.c compat/cfstring.c compat/cfurl.c
+        compat/cfdata.c compat/cf_object.c compat/cfnumber.c compat/cfstring.c compat/cfurl.c
         compat/coregraphics.c compat/cgcolor.c compat/cggeometry.c)
 "${hostcc[@]}" "$sdk/cgconsumer_write.c" -lm -o "$work/cgconsumer_write"
 timeout 10 "$work/cgconsumer_write" </dev/null
-read -ra host_flags <<< "$("${PKG_CONFIG:-pkg-config}" --cflags --libs cairo-pdf libpng icu-uc)"
-"${hostcc[@]}" "$sdk/cfdata_alloc.c" compat/cfarray.c compat/cf_type.c compat/cfstring_find.c \
-    compat/cgcontext.c compat/cgcontext_path.c \
+read -ra host_flags <<< "$("${PKG_CONFIG:-pkg-config}" --cflags --libs cairo-pdf libpng icu-i18n icu-uc)"
+"${hostcc[@]}" "$sdk/cfdata_alloc.c" compat/cfarray.c compat/cfdictionary.c compat/cf_type.c compat/cfuuid.c \
+    compat/cfdate.c compat/cftimezone.c compat/cfstring_find.c compat/cggeometry_dict.c compat/cgcontext.c compat/cgcontext_path.c \
     compat/cgpath.c compat/cgpath_stroke.c compat/cgbitmap.c \
     compat/cgcontext_clip.c compat/cgaffine.c compat/cggradient.c compat/cgpng.c "${host_flags[@]}" -lm \
-    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=read \
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=read,--wrap=getrandom,--wrap=timespec_get \
     -Wl,--wrap=cairo_image_surface_create,--wrap=cairo_copy_path,--wrap=cairo_copy_path_flat \
     -o "$work/cfdata_alloc"
 (cd "$work" && timeout 10 ./cfdata_alloc </dev/null)
@@ -193,13 +215,16 @@ python3 tools/compat_imports.py "$work/vimage" "$work/edges" "$work/converter" \
     "$work/cfdata" "$work/cfdata_provider" "$work/cgbitmap" "$work/cgpath" "$work/cgpath_object" "$work/cgclip" "$work/cggeometry" \
     "$work/cgcolor" "$work/cggradient" "$work/cfdata_mutable" "$work/cfdata_growth" "$work/cgprovider_file" \
     "$work/cgprovider_sequential" "$work/cgpng" "$work/cfurl" "$work/cfurl_components" \
-    "$work/cfarray" "$work/cfarray_edges" "$work/cfstring" "$work/cfstring_bytes" "$work/cfstring_pascal" \
+    "$work/cfarray" "$work/cfarray_edges" "$work/cfdictionary" "$work/cfdictionary_edges" \
+    "$work/cfnumber" "$work/cfnumber_edges" "$work/cfuuid" "$work/cfuuid_edges" "$work/cfdate" "$work/cfdate_edges" \
+    "$work/cftimezone" "$work/cftimezone_edges" "$work/cggeometry_dict" \
+    "$work/cfstring" "$work/cfstring_bytes" "$work/cfstring_pascal" \
     "$work/cfstring_external" "$work/cfstring_find" "$work/cfstring_fields" "$work/cfstring_compare" \
     "$work/cfstring_number" "$work/cfstring_edges" \
     "$work/entry" "$work/missing" > "$work/imports"
 grep -q $'/Accelerate\t12\t12\t0\t0$' "$work/imports"
-grep -q $'/CoreGraphics\t221\t221\t0\t0$' "$work/imports"
-grep -q $'/CoreFoundation\t102\t102\t0\t0$' "$work/imports"
+grep -q $'/CoreGraphics\t223\t223\t0\t0$' "$work/imports"
+grep -q $'/CoreFoundation\t164\t164\t0\t0$' "$work/imports"
 grep -q $'libSystem.B.dylib\t[0-9]*\t[0-9]*\t1\t0$' "$work/imports"
 python3 tools/compat_imports.py --library libSystem.B.dylib "$work/entry" > "$work/symbols"
 grep -q $'\t_optional\tweak\tmissing$' "$work/symbols"

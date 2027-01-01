@@ -4,7 +4,7 @@
 
 ## 不安装 Darling 也能验证
 
-在仓库根目录执行。需要 GNU Make、C11 和 C++17 编译器、LLVM 开发文件与 `llvm-config`、`pkg-config`、ICU、libpng 和带 PDF 后端的 Cairo 开发文件。运行 `pkg-config --modversion cairo-pdf libpng icu-uc` 可检查图形和字符串依赖。测试还需要 Clang、`ld64.lld`、Python 3、Pillow、Bash 及 Poppler 的 `pdfinfo`、`pdftoppm` 和 `pdftocairo`。本轮在 LLVM 23 上验证。多版本环境可设置 `LLVM_CONFIG`。
+在仓库根目录执行。需要 GNU Make、C11 和 C++17 编译器、LLVM 开发文件与 `llvm-config`、`pkg-config`、ICU、libpng 和带 PDF 后端的 Cairo 开发文件。运行 `pkg-config --modversion cairo-pdf libpng icu-i18n icu-uc` 可检查图形、时区和字符串依赖。测试还需要 Clang、`ld64.lld`、Python 3、Pillow、Bash 及 Poppler 的 `pdfinfo`、`pdftoppm` 和 `pdftocairo`。本轮在 LLVM 23 上验证。多版本环境可设置 `LLVM_CONFIG`。
 
 ```bash
 tests/run_tests.sh --compat --rebuild
@@ -33,11 +33,21 @@ python3 tools/compat_imports.py --library CoreFoundation "/path/to/Microsoft Wor
 
 | 应用 | Accelerate | CoreGraphics | CoreFoundation |
 |---|---:|---:|---:|
-| Word | 12/15 | 197/288 | 99/608 |
-| Excel | 12/15 | 195/284 | 99/594 |
-| PowerPoint | 12/15 | 196/314 | 99/603 |
+| Word | 12/15 | 198/288 | 156/608 |
+| Excel | 12/15 | 196/284 | 156/594 |
+| PowerPoint | 12/15 | 197/314 | 156/603 |
 
-三款主程序的 CoreFoundation 强导入分别已绑定 62/179、52/149 和 44/144。Excel 主程序强导入 `CFStringCreateArrayWithFindResults`。在三个应用包的 556 个映像中，分别有 32、3 和 12 个强导入 `CFStringCreateArrayBySeparatingStrings`、`CFStringCreateByCombiningStrings` 和 `CFStringCreateArrayWithFindResults`。
+三款主程序的 CoreFoundation 强导入分别已绑定 87/179、75/149 和 66/144。三款主程序都强导入 `CFTimeZoneCopySystem`。三个应用包共同使用的 10 个 CFTimeZone 函数均已绑定，`kCFTimeZoneSystemTimeZoneDidChangeNotification` 尚未绑定。
+
+Word 和 PowerPoint 主程序强导入 `CFDateCreate`，Word 还强导入 `CFAbsoluteTimeGetCurrent`。三个应用包都用到的 5 个 CFDate 函数、取当前时间的函数及 1904 和 1970 两个纪元常量均已绑定。
+
+三款主程序都强导入 `CFUUIDGetConstantUUIDWithBytes`，PowerPoint 还强导入 `CFUUIDGetUUIDBytes`。三包用到的 7 个 CFUUID 函数均已绑定。556 个映像中，分别有 51 和 39 个强导入 `CFUUIDCreateString` 和 `CFUUIDCreate`。
+
+三款主程序都强导入 `kCFBooleanTrue`、`kCFBooleanFalse`、`CFBooleanGetValue`、`CFNumberCreate`、`CFNumberGetValue` 和 `CFNumberGetTypeID`，Excel 还使用 `CFBooleanGetTypeID`。三包 556 个映像中分别有 80 和 77 个强导入数字读取和创建。三个包用到的 CFBoolean 和 CFNumber 符号均已绑定，CFNumberFormatter 尚未实现。
+
+三个包各自强导入的 18 个 CFDictionary 函数、三张字典回调表和 `CFHash` 均已绑定。本层还支持 `CFDictionaryGetCountOfValue`。三包的 556 个映像中，分别有 112 和 104 个强导入 `CFDictionaryGetValue` 和 `CFDictionaryCreateMutable`。Excel 和 PowerPoint 主程序都强导入了 `kCFCopyStringDictionaryKeyCallBacks`。
+
+Excel 主程序强导入 `CFStringCreateArrayWithFindResults`。在三个应用包的 556 个映像中，分别有 32、3 和 12 个强导入 `CFStringCreateArrayBySeparatingStrings`、`CFStringCreateByCombiningStrings` 和 `CFStringCreateArrayWithFindResults`。
 
 三款主程序都强导入 `CFStringCreateWithPascalString` 和 `CFStringGetSystemEncoding`。三个应用包的 556 个映像中，分别有 13 和 20 个强导入这两个接口，另有 11 个强导入 `CFStringGetPascalString`。
 
@@ -57,11 +67,11 @@ Word 和 Excel 主程序使用 `CFStringCreateWithBytes`，PowerPoint 主程序�
 
 三个应用包各自强导入的 19 个 CFArray 函数、`kCFTypeArrayCallBacks`、`CFEqual` 和 `CFCopyDescription` 均已绑定。在三包的 556 个 x86_64 映像中，分别有 124 和 121 个强导入 `CFArrayGetValueAtIndex` 和 `CFArrayGetCount`。统计按包计数，共用组件会在不同包中重复出现。
 
-单看主程序，Word、Excel、PowerPoint 的 CoreGraphics 强导入分别已绑定 75/83、76/88 和 93/135。三者共同强导入的 41 个 CoreGraphics 符号均已绑定。Excel 和 PowerPoint 主程序的 `CGDataProviderCreateWithURL` 已绑定。扫描整个应用包时，三者共同强导入的 283 个 CoreGraphics 符号中已绑定 194 个。三包共同导入的 27 个 `CGPath` 接口和 `CGContextAddPath` 都已绑定。Word 主程序还使用相切圆弧，PowerPoint 主程序使用椭圆添加与描边，Excel 主程序使用路径遍历。
+单看主程序，Word、Excel、PowerPoint 的 CoreGraphics 强导入分别已绑定 75/83、76/88 和 93/135。三者共同强导入的 41 个 CoreGraphics 符号均已绑定。Excel 和 PowerPoint 主程序的 `CGDataProviderCreateWithURL` 已绑定。扫描整个应用包时，三者共同强导入的 283 个 CoreGraphics 符号中已绑定 195 个。三包共同导入的 27 个 `CGPath` 接口和 `CGContextAddPath` 都已绑定。Word 主程序还使用相切圆弧，PowerPoint 主程序使用椭圆添加与描边，Excel 主程序使用路径遍历。
 
 三者都已绑定 `CGColorCreateGenericRGB` 和 `CGColorRelease`。Excel 和 PowerPoint 用到的颜色对象、分量数组和绘图颜色空间设置函数也已绑定。三个应用包都导入的 5 个渐变接口已绑定，其中 Excel 主程序直接用到了按分量创建、释放和线性绘制。Excel 仍缺图案空间 `CGColorSpaceCreatePattern`。
 
-三者主程序用到的 CGPoint、CGSize 和 CGRect 符号都已绑定。扫描整个应用包时，这组符号还缺 `CGRectMakeWithDictionaryRepresentation`，需要先支持 CFDictionary。
+三个应用包强导入的 CGPoint、CGSize 和 CGRect 符号均已绑定，包括 `CGRectMakeWithDictionaryRepresentation`。本层还支持将矩形写成字典。
 
 三款应用导入的 12 个 vImage 符号都有绑定，包括 RGBA8888 预乘和反预乘、ARGB8888 通道置换、垂直翻转、直方图、盒式卷积和缩放、ARGBFFFF 膨胀、格式转换器的创建、使用和释放，以及从 CGImage 初始化缓冲区。Accelerate 尚缺 `vU128FullMultiply`、`vU256Add` 和 `vU256Divide`。测试还覆盖了三包未强导入的 `CGColorSpaceGetNumberOfComponents`、`CGImageIsMask` 和 `CFDataCreateCopy`。
 
@@ -125,7 +135,7 @@ Word 和 Excel 主程序使用 `CFStringCreateWithBytes`，PowerPoint 主程序�
 
 对不可变输入，[`CGDataProviderCreateWithCFData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/init%28data%3A%29?language=objc) 持有原数据对象。对可变输入，本层在创建时复制全部字节，后续改写和扩容都不影响提供者及其图像。创建成功后调用者可立即 `CFRelease(data)`。对这种提供者或外部字节提供者调用 [`CGDataProviderCopyData`](https://developer.apple.com/documentation/coregraphics/cgdataprovider/data?language=objc)，本层会复制提供者的全部字节，包括行填充和图像末尾的额外数据。释放图像和提供者后副本仍可读，用完调用 `CFRelease`。
 
-本层的 CFArray、CFData、CFString、CFURL、颜色空间、颜色、渐变、路径、图像、提供者、消费者和绘图上下文[共用引用计数](cf_object.c)，可混用 `CFRetain`、`CFRelease` 与对应的 Core Graphics 引用管理函数。类型标识只在本运行器内比较。传入未知句柄时，本层返回空指针、零或忽略操作，不读取外部对象。此防护行为不保证与 macOS 一致。见[字节与分配器测试](../tests/compat/cfdata.c)和[位图互通测试](../tests/compat/cfdata_provider.c)。
+本层的 CFBoolean、CFNumber、CFUUID、CFDate、CFTimeZone、CFArray、CFDictionary、CFData、CFString、CFURL、颜色空间、颜色、渐变、路径、图像、提供者、消费者和绘图上下文[共用引用计数](cf_object.c)，可混用 `CFRetain`、`CFRelease` 与对应的 Core Graphics 引用管理函数。类型标识只在本运行器内比较。传入未知句柄时，本层返回空指针、零或忽略操作，不读取外部对象。此防护行为不保证与 macOS 一致。见[字节与分配器测试](../tests/compat/cfdata.c)和[位图互通测试](../tests/compat/cfdata_provider.c)。
 
 ### 通过回调顺序读取数据
 
@@ -525,6 +535,120 @@ CFURLRef sibling_url(CFURLRef document, CFStringRef name)
 
 第二批专测 165 个边界输入，其中 120 个输入的全部操作结果一致。本层拒绝了 4 个带网络主机或转义斜线的输入。另有 41 个输入的结果有差异，涉及点目录、连续斜线、冒号、未转义分号以及删除后为空的路径。尚未在原生 macOS 上复核。
 
+### 用 CFDate 计算时间差
+
+[CFDate](cfdate.c) 保存一个不可变的时间点。`CFAbsoluteTime` 和 `CFTimeInterval` 都是以秒为单位的 `double`。前者从 **2001-01-01 00:00:00 UTC** 起算，负值表示更早的时间。把 Unix 时间戳转换成日期时要减去纪元差，反向转换时加回。下例返回的对象用完后调用 `CFRelease`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFDateRef date_from_unix_seconds(double seconds)
+{
+    return CFDateCreate(NULL, seconds - kCFAbsoluteTimeIntervalSince1970);
+}
+```
+
+- `kCFAbsoluteTimeIntervalSince1970` 为 978307200 秒，`kCFAbsoluteTimeIntervalSince1904` 为 3061152000 秒。`CFAbsoluteTimeGetCurrent()` 读取系统实时时钟，不依赖本地时区。系统校时可能使结果倒退，不要用它测量耗时。
+- `CFDateGetAbsoluteTime(date)` 返回创建时的秒数。`CFDateGetTimeIntervalSinceDate(a, b)` 返回 **a 减 b** 的秒数，保留小数。`CFDateCompare(a, b, NULL)` 在 a 更早时返回 `kCFCompareLessThan`。公历转换、日期格式化和 NSDate 桥接尚未实现。
+- 默认字典键按时间点比较，正负零相等。同一秒内不同时间点可能具有相同哈希，仍可分别查找。不要用 NaN 作为日期：本机 Darling m2 与独立层的 `CFDateCompare` 遇到 NaN 时都返回 0，但 `CFEqual` 不认为两个不同的 NaN 日期对象相等。
+
+[共用来宾](../tests/compat/cfdate.c)在独立层和隔离 Darling m2 上均通过。另用相同 Mach-O 对照 576 个有序对和 20,480 组双精度输入，读回值、时间差、比较、哈希和字典查询结果一致。[边界测试](../tests/compat/cfdate_edges.c)覆盖错误句柄及极端值，[宿主测试](../tests/compat/cfdata_alloc.c)模拟纪元前后、纳秒精度、时钟与分配失败。未在原生 macOS 验证。
+
+### 用 CFTimeZone 查询时区和夏令时
+
+[CFTimeZone](cftimezone.c) 按给定的绝对时间查询当地与 UTC 相差的秒数，东正西负。`CFTimeZoneGetSecondsFromGMT` 已经包含夏令时，不要再加一次。下面的函数在纽约 2024 年 3 月 10 日 07:00 UTC 前一秒返回 −18000，在切换时刻返回 −14400。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+Boolean new_york_offset(CFAbsoluteTime time, CFTimeInterval *seconds)
+{
+    CFStringRef name = CFStringCreateWithCString(NULL, "America/New_York", kCFStringEncodingASCII);
+    if (!name)
+        return 0;
+    CFTimeZoneRef zone = CFTimeZoneCreateWithName(NULL, name, 0);
+    CFRelease(name);
+    if (!zone)
+        return 0;
+    *seconds = CFTimeZoneGetSecondsFromGMT(zone, time);
+    CFRelease(zone);
+    return 1;
+}
+```
+
+- `CFTimeZoneCopySystem()` 首次成功时缓存时区，优先使用 `TZ`，未设置时查询 ICU。无法识别时尝试从 Linux 的 `/etc/localtime` 链接取得区域名，最后回退到 GMT。本层没有默认时区设置接口，`CFTimeZoneCopyDefault()` 返回同一时区。每次 Create 或 Copy 都需释放，`CFTimeZoneGetName` 返回借用的字符串。字典键按名称比较，不按某一天的偏移比较。
+- `CFTimeZoneCreateWithTimeIntervalFromGMT` 的输入为 ±18 小时以内的秒数，按最近的分钟取整，半分钟远离零。零偏移名称为 `GMT`，其余如 `GMT+0545`。不随日期变化。按名称创建时，m2 的数字格式为 `GMT±HH` 或 `GMT±HHMM`，最大 14:59。
+- 命名时区用宿主 ICU 的规则，不改变进程时区。`CFTimeZoneIsDaylightSavingTime` 判断指定时刻是否处于夏令时，`CFTimeZoneGetDaylightSavingTimeOffset` 返回夏令时分量，可能不是一小时。`CFTimeZoneGetNextDaylightSavingTimeTransition` 返回严格晚于输入的下一次偏移切换的绝对时间，没有则返回 0。切换也可能来自标准时区调整。
+- 建议用完整区域名。`tryAbbrev` 为真时，`PST` 和 `PDT` 都映射到 `America/Los_Angeles`。m2 可能复用之前用其他选项查到的结果，本层不依赖创建顺序。ICU 与 m2 的历史规则、2038 年后的预测和夏令时标记可能不同。例如都柏林冬季总偏移相同，m2 报夏令时 −3600 秒，ICU 78.3 报 0。未实现时区变更通知、自定义数据或 NSTimeZone 桥接。
+
+[共用来宾](../tests/compat/cftimezone.c)在独立层和隔离 Darling m2 上均通过。另用同一份 Mach-O 对照 1970 至 2036 年纽约、伦敦、豪勋爵岛、上海、加德满都、UTC、奥克兰和东京每月 15 日的 6,432 组结果，总偏移、夏令时、下一次切换均一致。另有[边界测试](../tests/compat/cftimezone_edges.c)和[分配失败及并发测试](../tests/compat/cfdata_alloc.c)。未在原生 macOS 验证。
+
+### 用 CFUUID 查找字典条目
+
+[CFUUID](cfuuid.c) 可以作为使用 `kCFTypeDictionaryKeyCallBacks` 的字典键。下例用 16 个字节查找对应的值，不需要先拼接字符串。返回值是借用引用，修改或释放字典前要自行持有它。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFTypeRef find_by_uuid(CFDictionaryRef entries, CFUUIDBytes bytes)
+{
+    CFUUIDRef key = CFUUIDCreateFromUUIDBytes(NULL, bytes);
+    if (!key)
+        return NULL;
+    CFTypeRef value = CFDictionaryGetValue(entries, key);
+    CFRelease(key);
+    return value;
+}
+```
+
+- `CFUUIDBytes` 的 `byte0` 至 `byte15` 按文本中的字节顺序排列。创建和 `CFUUIDGetUUIDBytes` 都按值传递，不对前几个字段做大小端转换。`CFUUIDCreateString` 输出大写十六进制，分组为 8-4-4-4-12。`CFUUIDCreate` 从 Linux `getrandom` 读取随机字节并设置版本 4 和变体位，读取失败返回 `NULL`。
+- `CFUUIDCreateFromString` **不能用来校验格式**。按本机 Darling m2 的行为，空串返回 `NULL`。其他输入只读前 100 个 UTF-16 代码单元，从首个十六进制字符开始，不区分大小写，固定跳过四个分隔位置。缺失或无效的字符对按零字节处理。多个错误输入可能变成同一个键。
+- 同值的存活对象共用一个地址，每次 `Create` 取得的引用仍须释放。`CFUUIDGetConstantUUIDWithBytes` 返回进程内长期有效的借用引用，不要释放。若先创建了普通对象，再请求同值常量，本层额外持有一次，避免原引用释放后常量失效；m2 此时未增加引用计数。
+
+[公共用例](../tests/compat/cfuuid.c)在独立层和隔离 Darling m2 上均通过。同一份 Mach-O 对照的 9,657 组字符串结果一致。另有[句柄与寿命测试](../tests/compat/cfuuid_edges.c)和[宿主测试](../tests/compat/cfdata_alloc.c)，覆盖分配失败、随机源短读、中断及多线程释放与重建。未在原生 macOS 验证。
+
+### 在字典中保存布尔值和数字
+
+[CFBoolean 和 CFNumber](cfnumber.c)可以一起放入数组和字典。下例用布尔值表示是否启用缩放，用整数表示缩放百分比。调用者用完返回的字典后调用 `CFRelease`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFDictionaryRef zoom_settings(Boolean enabled, SInt32 percent)
+{
+    CFStringRef flag = CFStringCreateWithCharacters(NULL, u"Enabled", 7);
+    CFStringRef scale = CFStringCreateWithCharacters(NULL, u"Percent", 7);
+    CFNumberRef number = CFNumberCreate(NULL, kCFNumberSInt32Type, &percent);
+    CFDictionaryRef settings = NULL;
+    if (flag && scale && number) {
+        const void *keys[] = {flag, scale};
+        const void *values[] = {enabled ? kCFBooleanTrue : kCFBooleanFalse, number};
+        settings = CFDictionaryCreate(NULL, keys, values, 2, &kCFTypeDictionaryKeyCallBacks,
+                                      &kCFTypeDictionaryValueCallBacks);
+    }
+    if (flag) CFRelease(flag);
+    if (scale) CFRelease(scale);
+    if (number) CFRelease(number);
+    return settings;
+}
+```
+
+- `kCFBooleanTrue` 和 `kCFBooleanFalse` 在进程内始终有效。用 `CFBooleanGetValue` 读取。它们与数字 1 和 0 分属不同类型，作为默认字典键时也彼此独立。处理未知值时先用 `CFGetTypeID` 与 `CFBooleanGetTypeID` 或 `CFNumberGetTypeID` 比较。
+- `CFNumberCreate` 按[指定类型](https://developer.apple.com/documentation/corefoundation/cfnumbertype)的宽度复制输入。支持 16 个类型编号，包括有符号 8、16、32、64 位整数和单、双精度浮点数。在本层的 x86_64 ABI 下，`long`、`long long`、`CFIndex` 和 `NSInteger` 是 64 位整数，`CGFloat` 是双精度浮点数。
+- `CFNumberGetType` 返回规范化后的存储类型。`CFNumberGetByteSize` 返回该类型的字节数，`CFNumberIsFloatType` 判断是否为浮点数。默认和系统分配器共享整数 −1 至 12 的 32 位对象。NaN 和正负无穷使用双精度常量。即使返回了共享对象，也要释放每次创建取得的引用。尚未实现 NSNumber 桥接。
+- [读取](https://developer.apple.com/documentation/corefoundation/cfnumbergetvalue%28_%3A_%3A_%3A%29?language=objc)时按**请求的类型**准备缓冲区。发生精度损失时仍会写入近似结果，调用者应检查返回值。本层也允许传 `NULL` 只检查转换结果。类型编号或对象无效时返回假，缓冲区不变。
+
+| 输入 | 目标 | 写入结果 | 返回值 |
+|---|---|---|---|
+| 整数 255 | SInt8 | `0xff` | 真，沿用 m2 对无符号字节和短整数的兼容行为 |
+| 双精度 255 | SInt8 | `0xff` | 假，超出有符号范围 |
+| 单精度 −12.75 | SInt32 | −12 | 假，向零截断 |
+| 整数 16,777,217 | Float32 | 16,777,216 | 假，丢失最低位 |
+
+[数值比较](https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFPropertyLists/Articles/Numbers.html)保留 64 位整数的全部有效位。`CFNumberCompare`、`CFEqual` 和 `CFHash` 允许等值的整数与浮点数互相查找。整数零等于正零。负零小于 NaN，NaN 小于正零，各个 NaN 彼此相等。不要通过先转成 `double` 来判定两个大整数相等。
+
+[共用来宾](../tests/compat/cfnumber.c)在独立层和隔离 Darling m2 上都通过。另用同一份 Mach-O 对照 131,216 组输入，每组读出 16 种类型，2,099,456 次转换的返回值和缓冲区字节全部相同。6,889 对数值的相等结果一致，其中 128 对排序不同，涉及负整数与 −0.5 或 NaN。本层将负整数排在这两个值之前，m2 的顺序相反。[边界用例](../tests/compat/cfnumber_edges.c)检查混合类型键、特殊值、未对齐缓冲区和非法输入。尚未在原生 macOS 上验证。
+
 ### 用 CFArray 管理文件 URL
 
 [CFArray](cfarray.c) 可以保存来自不同目录的文件 URL。下例按输入顺序保存两个 URL。创建成功后可以释放这两个 URL 的原引用，再用 `CFArrayGetValueAtIndex` 取出借用的 URL 交给 `CGDataProviderCreateWithURL`。用完数组调用 `CFRelease`。
@@ -542,10 +666,54 @@ CFArrayRef image_sources(CFURLRef first, CFURLRef second)
 - [默认对象回调](https://developer.apple.com/documentation/corefoundation/kcftypearraycallbacks)按每个位置持有一次对象，替换时先持有新值，再释放旧值。回调表为 `NULL` 时只保存指针，按地址比较，调用者管理元素寿命。自定义回调表使用版本 0，创建时复制。实际存储的是 `retain` 回调返回的指针。
 - `CFArrayCreateMutable` 创建空数组。`CFArrayCreateCopy` 和 `CFArrayCreateMutableCopy` 复制元素顺序并沿用源回调，分别返回只读和可写数组。与本机 Darling m2 的实测行为一致，本层将初始容量作为提示，允许继续增长。`CFArraySetValueAtIndex` 在下标等于长度时追加。可以插入、删除、清空，或用 `CFArrayAppendArray` 追加另一数组或自身的指定区间。
 - 区间使用 `CFRangeMake(起点, 数量)`。`CFArrayGetValues` 复制借用指针。`CFArrayGetFirstIndexOfValue` 找不到时返回 `kCFNotFound`。`CFArraySortValues` 只排序给定区间，比较器收到的是元素本身。[二分查找](https://developer.apple.com/documentation/corefoundation/cfarraybsearchvalues%28_%3A_%3A_%3A_%3A_%3A%29)要求该区间已按同一比较器排序，本层返回第一个匹配位置或插入位置，下标从整个数组起点算。
-- [CFEqual](cf_type.c) 按内容比较字符串、字节、数组、颜色、颜色空间和路径。文件 URL 按原字符串与基准比较。其余已登记对象按身份比较。`CFCopyDescription` 提供调试文本，数组会调用元素描述回调。输出格式不保证与 macOS 一致。循环引用须由调用者主动断开。尚未支持 NSArray 桥接。
+- [CFEqual](cf_type.c) 按内容比较数字、日期、时区、字符串、字节、数组、字典、颜色、颜色空间和路径。文件 URL 按原字符串与基准比较。其余已登记对象按身份比较。`CFCopyDescription` 提供调试文本，数组会调用元素描述回调。输出格式不保证与 macOS 一致。循环引用须由调用者主动断开。尚未支持 NSArray 桥接。
 - 运行回调时临时持有涉及的数组，不持登记表锁。可以读取数组，本层忽略回调中对正在操作的数组的修改。调用者负责同步可变数组的跨线程访问。空元素、越界和分配失败不会导致部分写入。回调自己产生的外部副作用无法回滚。
 
 [数组来宾](../tests/compat/cfarray.c)在独立层与隔离 Darling m2 上运行同一份 Mach-O，均通过复制、元素寿命、排序、二分查找和自定义回调检查。[边界测试](../tests/compat/cfarray_edges.c)覆盖自追加、回调重入、类型比较和非法输入。[文件测试](../tests/compat/cfurl.c)从数组取出 URL 后解码 PNG 并逐字节检查像素。[宿主测试](../tests/compat/cfdata_alloc.c)模拟创建、扩容、排序和描述生成时的内存分配失败。尚未在原生 macOS 上复核。
+
+### 用 CFDictionary 按文件名查找 URL
+
+[字典](cfdictionary.c)可以用文件名作键，保存文件 URL。下面的函数用调用者提供的名称查询。即使它和 URL 的末级名称来自两次独立的字符串构造，只要 UTF-16 内容相同就能命中。返回的 URL 已单独持有，调用者用完后调用 `CFRelease`。
+
+```c
+#include <CoreFoundation/CoreFoundation.h>
+
+CFURLRef copy_named_url(CFURLRef file, CFStringRef name)
+{
+    CFStringRef leaf = CFURLCopyLastPathComponent(file);
+    if (!leaf)
+        return NULL;
+    CFMutableDictionaryRef files = CFDictionaryCreateMutable(NULL, 0, &kCFCopyStringDictionaryKeyCallBacks,
+                                                             &kCFTypeDictionaryValueCallBacks);
+    if (!files) {
+        CFRelease(leaf);
+        return NULL;
+    }
+    CFDictionarySetValue(files, leaf, file);
+    CFRelease(leaf);
+    CFURLRef found = CFDictionaryGetValue(files, name);
+    if (found)
+        CFRetain(found);
+    CFRelease(files);
+    return found;
+}
+```
+
+| 操作 | 键不存在 | 已有相等的键 |
+|---|---|---|
+| `CFDictionaryAddValue` | 插入 | 保留原有键值对 |
+| `CFDictionaryReplaceValue` | 不变 | 替换 |
+| `CFDictionarySetValue` | 插入 | 替换 |
+| `CFDictionaryRemoveValue` | 不变 | 移除 |
+
+- [创建只读字典](https://developer.apple.com/documentation/corefoundation/cfdictionarycreate%28_%3A_%3A_%3A_%3A_%3A_%3A%29)时传入等长的键数组和值数组。本层按本机 Darling m2 的行为保留重复键的第一对。可变字典的容量是提示，允许继续增长。两个复制函数均沿用原有回调，分别返回只读和可写的独立字典。
+- 键和值分别指定版本 0 的回调表，创建时复制。`kCFTypeDictionaryKeyCallBacks` 与 `kCFTypeDictionaryValueCallBacks` 持有对象并按 `CFEqual` 比较。`kCFCopyStringDictionaryKeyCallBacks` 复制字符串键。替换时本层与 m2 都先持有新值和新键，再释放旧值和旧键。即使键相等，实际保存的键指针也可能变化。[Apple 对设置操作的说明](https://developer.apple.com/documentation/corefoundation/cfdictionarysetvalue%28_%3A_%3A_%3A%29)只保证已有键对应的值会更新。请勿依赖替换后键的指针身份。
+- 回调表为 `NULL` 的一侧只保存原指针，按地址比较，调用者管理寿命。此时可保存空指针。`CFDictionaryGetValueIfPresent` 找到时返回真，可选的输出指针接收借用值，未找到时不改输出。仅用 `CFDictionaryGetValue` 返回的 `NULL` 无法区分两种情况。默认对象回调不接受空指针。
+- `CFDictionaryGetKeysAndValues` 按对应位置写出借用指针。每个非空输出数组须至少有 `CFDictionaryGetCount` 个位置。`CFDictionaryApplyFunction` 遍历每个键值对。两者都不保证顺序。要在修改或释放字典后继续使用对象，须先单独持有它。
+- [哈希](https://developer.apple.com/documentation/corefoundation/cfhash%28_%3A%29)与[内容相等](cf_type.c)一致。同值对象有相同哈希，碰撞时仍要比较键。数组和字典按元素数量散列，以支持循环引用和自定义相等回调。比较两个字典要求键和值的相等回调分别一致，忽略插入顺序。自定义键的持有回调应返回等价的键，相等的键须有相同的哈希。只提供相等回调时，本层在同一组中逐个比较。键在字典中的相等性和哈希须保持稳定。
+- 回调期间临时持有相关字典，允许读取，忽略对操作中字典的嵌套修改。分配失败或持有回调返回 `NULL` 时，创建或复制返回 `NULL`，单次修改保留原内容。回调的外部副作用无法回滚。调用者负责同步可变字典，主动断开循环引用。未实现 NSDictionary 桥接。
+
+[共用来宾](../tests/compat/cfdictionary.c)在独立层和隔离 Darling m2 均通过。另用相同 Mach-O 对照 13 组引用和查询结果，以及 8,192 次混合操作后的计数、查询和键值配对摘要，两边输出一致。[边界测试](../tests/compat/cfdictionary_edges.c)覆盖静态与堆对象、循环引用、回调重入和错误输入。[宿主测试](../tests/compat/cfdata_alloc.c)逐次模拟分配失败和重试。[文件用例](../tests/compat/cfurl.c)用中文文件名查找 URL，释放字典后再打开 PNG 并核对像素。尚未在原生 macOS 上复核。
 
 ### 用 CGDataConsumer 接收字节
 
@@ -767,6 +935,26 @@ void draw_pair(CGContextRef c)
 
 在 48 × 40 的位图上关闭抗锯齿，对照填充描边副本和直接由 Cairo 描边。四种路径、五种线型、三种线帽和三种转角共 180 组，83 组像素完全一致。其余差异集中在虚线恰好落在顶点、曲线展平和零长度实段的线帽。每组最多 64 个像素不同，排除零长度实段后最多 12 个。尚未实现路径布尔运算。
 
+### 用字典保存和还原矩形
+
+[矩形字典](cggeometry_dict.c)用 `X`、`Y`、`Width` 和 `Height` 四个区分大小写的字符串键保存 CFNumber。用 [`CGRectCreateDictionaryRepresentation`](https://developer.apple.com/documentation/coregraphics/cgrectcreatedictionaryrepresentation%28_%3A%29?language=objc) 创建只读字典，不改变原点或宽高的符号。下例从字典读取裁图区域，返回的子图用完后调用 `CGImageRelease`。
+
+```c
+#include <CoreGraphics/CoreGraphics.h>
+
+CGImageRef crop_from_settings(CGImageRef image, CFDictionaryRef settings)
+{
+    CGRect region;
+    if (!CGRectMakeWithDictionaryRepresentation(settings, &region))
+        return NULL;
+    return CGImageCreateWithImageInRect(image, region);
+}
+```
+
+[还原矩形](https://developer.apple.com/documentation/coregraphics/cgrectmakewithdictionaryrepresentation%28_%3A_%3A%29?language=objc)要求四个值都能精确转为 `CGFloat`，允许额外字段。缺少字段、类型不符、转换有损或分配失败时，本层返回假并保留整个输出矩形。m2 在末项错误时可能已经写入前面的分量。还原不检查区域是否适合绘制或裁图，后续操作各自检查范围。
+
+[共用来宾](../tests/compat/cggeometry_dict.c)在独立层和隔离 Darling m2 上均通过，覆盖负尺寸、复制、以整数替换坐标和布尔值误用。[几何测试](../tests/compat/cggeometry.c)检查失败输出与回调中释放外部引用，[裁图测试](../tests/compat/cgimage_crop.c)核对还原后的实际像素，[宿主测试](../tests/compat/cfdata_alloc.c)验证分配失败和重试。
+
 ### 计算矩形边界与交集
 
 [矩形几何函数](cggeometry.c) 直接处理用户坐标，不需要绘图上下文。下例求两个矩形的交集，再向外取整，得到可以覆盖交集的最小整数矩形。先判断面积可以避免把落在小数坐标上的一条线扩成一列像素。
@@ -908,6 +1096,6 @@ CGImageRef top_strip(CGContextRef bitmap)
 
 ## 与现有 Office 运行时共用源码
 
-Darling 补丁 `0010` 保留框架声明，通过 CMake 将本仓库的 `compat/vimage.c` 编入 vImage。默认布局为 `upstream/darling` 和 `compat`，其他布局请在配置 Darling 时传入 `-DMSOFFICE_COMPAT_DIR=/absolute/path/to/compat`。构建期间需要保留该目录及其中的[内部辅助函数](vimage_internal.h)和头文件。Darling 继续使用自己的 Core Foundation、Core Graphics、转换器和 CoreVideo 路径。`compat/cf_object.c`、`compat/cf_type.c`、`compat/cfarray.c`、`compat/cfdata.c`、`compat/cfstring.c`、`compat/cfstring_find.c`、`compat/cfurl.c`、`compat/coregraphics.c`、`compat/cgpng.c`、`compat/cgcolor.c`、`compat/cggradient.c`、`compat/cggeometry.c`、`compat/cgaffine.c`、`compat/cgcontext.c`、`compat/cgcontext_path.c`、`compat/cgpath.c`、`compat/cgpath_stroke.c`、`compat/cgcontext_clip.c`、`compat/cgbitmap.c` 和 `compat/vimage_converter.c` 只编入独立运行器。两条路径的对象不能互换。
+Darling 补丁 `0010` 保留框架声明，通过 CMake 将本仓库的 `compat/vimage.c` 编入 vImage。默认布局为 `upstream/darling` 和 `compat`，其他布局请在配置 Darling 时传入 `-DMSOFFICE_COMPAT_DIR=/absolute/path/to/compat`。构建期间需要保留该目录及其中的[内部辅助函数](vimage_internal.h)和头文件。Darling 继续使用自己的 Core Foundation、Core Graphics、转换器和 CoreVideo 路径。`compat/cf_object.c`、`compat/cf_type.c`、`compat/cfnumber.c`、`compat/cfuuid.c`、`compat/cfdate.c`、`compat/cfarray.c`、`compat/cfdictionary.c`、`compat/cfdata.c`、`compat/cfstring.c`、`compat/cfstring_find.c`、`compat/cfurl.c`、`compat/coregraphics.c`、`compat/cgpng.c`、`compat/cgcolor.c`、`compat/cggradient.c`、`compat/cggeometry.c`、`compat/cggeometry_dict.c`、`compat/cgaffine.c`、`compat/cgcontext.c`、`compat/cgcontext_path.c`、`compat/cgpath.c`、`compat/cgpath_stroke.c`、`compat/cgcontext_clip.c`、`compat/cgbitmap.c` 和 `compat/vimage_converter.c` 只编入独立运行器。两条路径的对象不能互换。
 
 补丁还移除了 `vImageLegacy.c` 中的通道置换占位函数、旧盒式卷积和双线性缩放，保留同文件中的普通卷积等其他操作。已经应用旧版补丁的源码树仍可能含有旧实现。更新时应在干净的上游基线上回放新补丁，避免同时编入两份实现。独立测试不会修改任何既有安装或 Office 前缀。

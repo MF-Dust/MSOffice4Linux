@@ -66,6 +66,7 @@ exports:
                _CGAffineTransformConcat, _CGAffineTransformInvert,
                _CGAffineTransformEqualToTransform, _CGRectApplyAffineTransform,
                _CGPointZero, _CGSizeZero, _CGRectZero, _CGRectNull, _CGRectInfinite,
+               _CGRectCreateDictionaryRepresentation, _CGRectMakeWithDictionaryRepresentation,
                _CGRectGetMinX, _CGRectGetMidX, _CGRectGetMaxX,
                _CGRectGetMinY, _CGRectGetMidY, _CGRectGetMaxY,
                _CGRectGetWidth, _CGRectGetHeight, _CGRectIsNull, _CGRectIsEmpty,

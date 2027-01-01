@@ -184,17 +184,6 @@ CFURLRef CFURLCreateWithFileSystemPath(CFAllocatorRef allocator, CFStringRef pat
     return CFURLCreateWithFileSystemPathRelativeToBase(allocator, path, style, directory, NULL);
 }
 
-static int hex_value(char c)
-{
-    if (c >= '0' && c <= '9')
-        return c - '0';
-    if (c >= 'a' && c <= 'f')
-        return c - 'a' + 10;
-    if (c >= 'A' && c <= 'F')
-        return c - 'A' + 10;
-    return -1;
-}
-
 static const char *last_component(const char *path)
 {
     const char *slash = strrchr(path, '/');
@@ -219,7 +208,7 @@ static CFURLRef parse_path(CFAllocatorRef allocator, CFStringRef string, size_t 
         if (c == '%') {
             if (size - i < 3)
                 goto done;
-            int hi = hex_value(p[i + 1]), lo = hex_value(p[i + 2]);
+            int hi = cf_hex_value(p[i + 1]), lo = cf_hex_value(p[i + 2]);
             if (hi < 0 || lo < 0)
                 goto done;
             c = hi * 16 + lo;

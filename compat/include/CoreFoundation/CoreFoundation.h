@@ -1,4 +1,4 @@
-// Minimal x86_64 Core Foundation ABI for arrays, byte buffers, strings and file URLs.
+// Minimal x86_64 Core Foundation ABI for numbers, UUIDs, dates, time zones, collections, data, strings and file URLs.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -11,7 +11,12 @@ typedef uint8_t UInt8;
 typedef UInt8 Str255[256];
 typedef UInt8 *StringPtr;
 typedef const UInt8 *ConstStr255Param;
+typedef int8_t SInt8;
+typedef int16_t SInt16;
 typedef int32_t SInt32;
+typedef int64_t SInt64;
+typedef float Float32;
+typedef double Float64;
 typedef uint8_t Boolean;
 typedef uint16_t UniChar;
 typedef uint32_t CFStringEncoding;
@@ -29,6 +34,7 @@ typedef long CFIndex;
 typedef CFIndex CFURLPathStyle;
 enum { kCFURLPOSIXPathStyle, kCFURLHFSPathStyle, kCFURLWindowsPathStyle };
 typedef unsigned long CFTypeID;
+typedef unsigned long CFHashCode;
 typedef unsigned long CFOptionFlags;
 typedef CFOptionFlags CFStringCompareFlags;
 enum {
@@ -47,11 +53,17 @@ enum { kCFCompareLessThan = -1, kCFCompareEqualTo = 0, kCFCompareGreaterThan = 1
 enum { kCFNotFound = -1 };
 typedef CFComparisonResult (*CFComparatorFunction)(const void *, const void *, void *context);
 typedef const void *CFTypeRef;
+typedef const struct __CFBoolean *CFBooleanRef;
+typedef const struct __CFNumber *CFNumberRef;
+typedef const struct __CFUUID *CFUUIDRef;
+typedef const struct __CFDate *CFDateRef;
+typedef const struct __CFTimeZone *CFTimeZoneRef;
 typedef const struct __CFArray *CFArrayRef;
 typedef struct __CFArray *CFMutableArrayRef;
 typedef const struct __CFString *CFStringRef;
 typedef const struct __CFURL *CFURLRef;
 typedef const struct __CFDictionary *CFDictionaryRef;
+typedef struct __CFDictionary *CFMutableDictionaryRef;
 typedef const struct __CFAllocator *CFAllocatorRef;
 typedef const struct __CFData *CFDataRef;
 typedef struct __CFData *CFMutableDataRef;
@@ -70,6 +82,7 @@ void CFRelease(CFTypeRef);
 CFIndex CFGetRetainCount(CFTypeRef);
 CFTypeID CFGetTypeID(CFTypeRef);
 Boolean CFEqual(CFTypeRef, CFTypeRef);
+CFHashCode CFHash(CFTypeRef);
 CFStringRef CFCopyDescription(CFTypeRef);
 
 extern const CFAllocatorRef kCFAllocatorDefault;
@@ -79,6 +92,67 @@ extern const CFAllocatorRef kCFAllocatorNull;
 CFAllocatorRef CFAllocatorGetDefault(void);
 void *CFAllocatorAllocate(CFAllocatorRef, CFIndex size, CFOptionFlags hint);
 void CFAllocatorDeallocate(CFAllocatorRef, void *);
+
+extern const CFBooleanRef kCFBooleanTrue;
+extern const CFBooleanRef kCFBooleanFalse;
+CFTypeID CFBooleanGetTypeID(void);
+Boolean CFBooleanGetValue(CFBooleanRef);
+
+typedef CFIndex CFNumberType;
+enum {
+    kCFNumberSInt8Type = 1, kCFNumberSInt16Type = 2, kCFNumberSInt32Type = 3, kCFNumberSInt64Type = 4,
+    kCFNumberFloat32Type = 5, kCFNumberFloat64Type = 6,
+    kCFNumberCharType = 7, kCFNumberShortType = 8, kCFNumberIntType = 9,
+    kCFNumberLongType = 10, kCFNumberLongLongType = 11,
+    kCFNumberFloatType = 12, kCFNumberDoubleType = 13,
+    kCFNumberCFIndexType = 14, kCFNumberNSIntegerType = 15, kCFNumberCGFloatType = 16,
+    kCFNumberMaxType = kCFNumberCGFloatType,
+};
+extern const CFNumberRef kCFNumberPositiveInfinity;
+extern const CFNumberRef kCFNumberNegativeInfinity;
+extern const CFNumberRef kCFNumberNaN;
+CFTypeID CFNumberGetTypeID(void);
+CFNumberRef CFNumberCreate(CFAllocatorRef, CFNumberType, const void *value);
+CFNumberType CFNumberGetType(CFNumberRef);
+CFIndex CFNumberGetByteSize(CFNumberRef);
+Boolean CFNumberIsFloatType(CFNumberRef);
+Boolean CFNumberGetValue(CFNumberRef, CFNumberType, void *value);
+CFComparisonResult CFNumberCompare(CFNumberRef, CFNumberRef, void *context);
+
+typedef struct {
+    UInt8 byte0, byte1, byte2, byte3, byte4, byte5, byte6, byte7;
+    UInt8 byte8, byte9, byte10, byte11, byte12, byte13, byte14, byte15;
+} CFUUIDBytes;
+CFTypeID CFUUIDGetTypeID(void);
+CFUUIDRef CFUUIDCreate(CFAllocatorRef);
+CFUUIDRef CFUUIDCreateFromUUIDBytes(CFAllocatorRef, CFUUIDBytes);
+CFUUIDRef CFUUIDGetConstantUUIDWithBytes(CFAllocatorRef, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8,
+                                         UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8, UInt8);
+CFUUIDBytes CFUUIDGetUUIDBytes(CFUUIDRef);
+CFUUIDRef CFUUIDCreateFromString(CFAllocatorRef, CFStringRef);
+CFStringRef CFUUIDCreateString(CFAllocatorRef, CFUUIDRef);
+
+typedef double CFTimeInterval;
+typedef CFTimeInterval CFAbsoluteTime;
+extern const CFTimeInterval kCFAbsoluteTimeIntervalSince1970;
+extern const CFTimeInterval kCFAbsoluteTimeIntervalSince1904;
+CFAbsoluteTime CFAbsoluteTimeGetCurrent(void);
+CFTypeID CFDateGetTypeID(void);
+CFDateRef CFDateCreate(CFAllocatorRef, CFAbsoluteTime);
+CFAbsoluteTime CFDateGetAbsoluteTime(CFDateRef);
+CFTimeInterval CFDateGetTimeIntervalSinceDate(CFDateRef, CFDateRef);
+CFComparisonResult CFDateCompare(CFDateRef, CFDateRef, void *context);
+
+CFTypeID CFTimeZoneGetTypeID(void);
+CFTimeZoneRef CFTimeZoneCopySystem(void);
+CFTimeZoneRef CFTimeZoneCopyDefault(void);
+CFTimeZoneRef CFTimeZoneCreateWithTimeIntervalFromGMT(CFAllocatorRef, CFTimeInterval);
+CFTimeZoneRef CFTimeZoneCreateWithName(CFAllocatorRef, CFStringRef name, Boolean tryAbbrev);
+CFStringRef CFTimeZoneGetName(CFTimeZoneRef);
+CFTimeInterval CFTimeZoneGetSecondsFromGMT(CFTimeZoneRef, CFAbsoluteTime);
+Boolean CFTimeZoneIsDaylightSavingTime(CFTimeZoneRef, CFAbsoluteTime);
+CFTimeInterval CFTimeZoneGetDaylightSavingTimeOffset(CFTimeZoneRef, CFAbsoluteTime);
+CFAbsoluteTime CFTimeZoneGetNextDaylightSavingTimeTransition(CFTimeZoneRef, CFAbsoluteTime);
 
 typedef const void *(*CFArrayRetainCallBack)(CFAllocatorRef, const void *);
 typedef void (*CFArrayReleaseCallBack)(CFAllocatorRef, const void *);
@@ -113,6 +187,53 @@ void CFArraySetValueAtIndex(CFMutableArrayRef, CFIndex, const void *);
 void CFArrayRemoveValueAtIndex(CFMutableArrayRef, CFIndex);
 void CFArrayRemoveAllValues(CFMutableArrayRef);
 void CFArraySortValues(CFMutableArrayRef, CFRange, CFComparatorFunction, void *context);
+
+typedef const void *(*CFDictionaryRetainCallBack)(CFAllocatorRef, const void *);
+typedef void (*CFDictionaryReleaseCallBack)(CFAllocatorRef, const void *);
+typedef CFStringRef (*CFDictionaryCopyDescriptionCallBack)(const void *);
+typedef Boolean (*CFDictionaryEqualCallBack)(const void *, const void *);
+typedef CFHashCode (*CFDictionaryHashCallBack)(const void *);
+typedef void (*CFDictionaryApplierFunction)(const void *key, const void *value, void *context);
+typedef struct {
+    CFIndex version;
+    CFDictionaryRetainCallBack retain;
+    CFDictionaryReleaseCallBack release;
+    CFDictionaryCopyDescriptionCallBack copyDescription;
+    CFDictionaryEqualCallBack equal;
+    CFDictionaryHashCallBack hash;
+} CFDictionaryKeyCallBacks;
+typedef struct {
+    CFIndex version;
+    CFDictionaryRetainCallBack retain;
+    CFDictionaryReleaseCallBack release;
+    CFDictionaryCopyDescriptionCallBack copyDescription;
+    CFDictionaryEqualCallBack equal;
+} CFDictionaryValueCallBacks;
+
+extern const CFDictionaryKeyCallBacks kCFTypeDictionaryKeyCallBacks;
+extern const CFDictionaryKeyCallBacks kCFCopyStringDictionaryKeyCallBacks;
+extern const CFDictionaryValueCallBacks kCFTypeDictionaryValueCallBacks;
+CFTypeID CFDictionaryGetTypeID(void);
+CFDictionaryRef CFDictionaryCreate(CFAllocatorRef, const void **keys, const void **values, CFIndex count,
+                                   const CFDictionaryKeyCallBacks *, const CFDictionaryValueCallBacks *);
+CFDictionaryRef CFDictionaryCreateCopy(CFAllocatorRef, CFDictionaryRef);
+CFMutableDictionaryRef CFDictionaryCreateMutable(CFAllocatorRef, CFIndex capacity,
+                                                 const CFDictionaryKeyCallBacks *, const CFDictionaryValueCallBacks *);
+CFMutableDictionaryRef CFDictionaryCreateMutableCopy(CFAllocatorRef, CFIndex capacity, CFDictionaryRef);
+CFIndex CFDictionaryGetCount(CFDictionaryRef);
+CFIndex CFDictionaryGetCountOfKey(CFDictionaryRef, const void *key);
+CFIndex CFDictionaryGetCountOfValue(CFDictionaryRef, const void *value);
+Boolean CFDictionaryContainsKey(CFDictionaryRef, const void *key);
+Boolean CFDictionaryContainsValue(CFDictionaryRef, const void *value);
+const void *CFDictionaryGetValue(CFDictionaryRef, const void *key);
+Boolean CFDictionaryGetValueIfPresent(CFDictionaryRef, const void *key, const void **value);
+void CFDictionaryGetKeysAndValues(CFDictionaryRef, const void **keys, const void **values);
+void CFDictionaryApplyFunction(CFDictionaryRef, CFDictionaryApplierFunction, void *context);
+void CFDictionaryAddValue(CFMutableDictionaryRef, const void *key, const void *value);
+void CFDictionaryReplaceValue(CFMutableDictionaryRef, const void *key, const void *value);
+void CFDictionarySetValue(CFMutableDictionaryRef, const void *key, const void *value);
+void CFDictionaryRemoveValue(CFMutableDictionaryRef, const void *key);
+void CFDictionaryRemoveAllValues(CFMutableDictionaryRef);
 
 CFTypeID CFDataGetTypeID(void);
 CFDataRef CFDataCreate(CFAllocatorRef, const UInt8 *bytes, CFIndex length);

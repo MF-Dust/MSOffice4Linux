@@ -16,20 +16,8 @@ struct __CFArray {
 
 #define MAX_COUNT ((CFIndex)(PTRDIFF_MAX / sizeof(void *)))
 
-static const void *retain_type(CFAllocatorRef allocator, const void *value)
-{
-    (void)allocator;
-    return CFRetain(value);
-}
-
-static void release_type(CFAllocatorRef allocator, const void *value)
-{
-    (void)allocator;
-    CFRelease(value);
-}
-
 const CFArrayCallBacks kCFTypeArrayCallBacks = {
-    0, retain_type, release_type, CFCopyDescription, CFEqual
+    0, cf_retain_type, cf_release_type, CFCopyDescription, CFEqual
 };
 
 CFTypeID CFArrayGetTypeID(void)
@@ -379,75 +367,38 @@ CFIndex CFArrayBSearchValues(CFArrayRef array, CFRange range, const void *value,
     return lo;
 }
 
-// A mutable array can participate in a cycle. Track only the current walk,
-// so shared subarrays in separate branches are still compared and printed.
-struct walk {
-    CFArrayRef first, second;
-    struct walk *parent;
-};
-static _Thread_local struct walk *current_walk;
-
-static bool visiting(CFArrayRef first, CFArrayRef second)
-{
-    for (struct walk *p = current_walk; p; p = p->parent)
-        if (p->first == first && p->second == second)
-            return true;
-    return false;
-}
-
 bool cf_array_equal(CFArrayRef first, CFArrayRef second)
 {
-    if (visiting(first, second))
-        return true;
     CFMutableArrayRef a = enter(first, false), b = enter(second, false);
     bool equal = a && b && a->count == b->count && a->callbacks.equal == b->callbacks.equal;
-    struct walk walk = {a, b, current_walk};
-    current_walk = &walk;
     for (CFIndex i = 0; equal && i < a->count; ++i)
         equal = equal_values(a, a->values[i], b->values[i]);
-    current_walk = walk.parent;
     leave(b);
     leave(a);
     return equal;
 }
 
-static bool append_text(CFMutableDataRef data, const UniChar *text, CFIndex length)
-{
-    return text && cf_data_append(data, (const UInt8 *)text, length * sizeof(*text));
-}
-
 CFStringRef cf_array_description(CFArrayRef array)
 {
-    if (visiting(array, NULL))
-        return CFStringCreateWithCString(NULL, "(...)", kCFStringEncodingASCII);
     CFMutableArrayRef a = enter(array, false);
     if (!a)
         return NULL;
-    struct walk walk = {a, NULL, current_walk};
-    current_walk = &walk;
     CFMutableDataRef data = CFDataCreateMutable(NULL, 0);
     // Build the description from counted units. An element may contain NUL
     // or an isolated surrogate and have no C string representation.
-    bool ok = data && append_text(data, u"(", 1);
+    bool ok = data && cf_append_text(data, u"(", 1);
     for (CFIndex i = 0; ok && i < a->count; ++i) {
-        if (i && !append_text(data, u", ", 2)) {
+        if (i && !cf_append_text(data, u", ", 2)) {
             ok = false;
             break;
         }
-        if (a->callbacks.copyDescription) {
-            CFStringRef desc = a->callbacks.copyDescription(a->values[i]);
-            ok = append_text(data, CFStringGetCharactersPtr(desc), CFStringGetLength(desc));
-            CFRelease(desc);
-        } else {
-            ok = append_text(data, u"<pointer>", 9);
-        }
+        ok = cf_append_description(data, a->callbacks.copyDescription, a->values[i]);
     }
     CFStringRef result = NULL;
-    if (ok && append_text(data, u")", 1))
+    if (ok && cf_append_text(data, u")", 1))
         result = CFStringCreateWithCharacters(NULL, (const UniChar *)CFDataGetBytePtr(data),
                                                CFDataGetLength(data) / sizeof(UniChar));
     CFRelease(data);
-    current_walk = walk.parent;
     leave(a);
     return result;
 }

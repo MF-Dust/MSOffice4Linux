@@ -116,6 +116,8 @@ extern const CGSize CGSizeZero;
 extern const CGRect CGRectZero;
 extern const CGRect CGRectNull;
 extern const CGRect CGRectInfinite;
+CFDictionaryRef CGRectCreateDictionaryRepresentation(CGRect);
+bool CGRectMakeWithDictionaryRepresentation(CFDictionaryRef, CGRect *);
 CGFloat CGRectGetMinX(CGRect);
 CGFloat CGRectGetMidX(CGRect);
 CGFloat CGRectGetMaxX(CGRect);
