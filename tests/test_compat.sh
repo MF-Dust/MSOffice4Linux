@@ -84,6 +84,7 @@ run() {
     "$sdk/Accelerate.tbd" -o "$work/cfdata_provider"
 "${cc[@]}" "$sdk/vimage_cgimage.c" -lSystem "$sdk/Accelerate.tbd" "$sdk/CoreGraphics.tbd" -o "$work/vimage_cgimage"
 "${cc[@]}" tests/compat/entry.c -lSystem -o "$work/entry"
+"${cc[@]}" tests/compat/host/libextra_guest.c -lSystem -o "$work/libextra_guest"
 run hello 0 HELLO_MACHO_OK "$work/hello"
 run madvise 0 'PASS: madvise_dontneed_test' "$work/madvise"
 run vimage 0 'VIMAGE_OPS_TEST_OK fails=0' "$work/vimage"
@@ -238,5 +239,17 @@ grep -q $'libSystem.B.dylib\t[0-9]*\t[0-9]*\t1\t0$' "$work/imports"
 python3 tools/compat_imports.py --library libSystem.B.dylib "$work/entry" > "$work/symbols"
 grep -q $'\t_optional\tweak\tmissing$' "$work/symbols"
 echo 'PASS compat_imports'
+cat > "$work/ldyld_stub.cpp" <<'CPP'
+namespace guest_macho { const void *loaded_dyld_image_header(unsigned int) { return nullptr; } }
+CPP
+ROOT_DIR=$(pwd -P)
+clang++ -std=c++17 -O2 -Wall -Wextra -I"$ROOT_DIR/compat" -pthread     "$ROOT_DIR/tests/compat/host/libextra_stress.cpp" "$ROOT_DIR/compat/libsystem_extra.cpp" "$work/ldyld_stub.cpp"     -o "$work/libextra_stress"
+timeout 20 "$work/libextra_stress" </dev/null > "$work/libextra_stress.out"
+grep -Fq 'LIBEXTRA_STRESS_OK' "$work/libextra_stress.out" || { cat "$work/libextra_stress.out"; exit 1; }
+echo 'PASS host_libextra_stress'
+run libextra_guest 0 LIBEXTRA_GUEST_OK "$work/libextra_guest"
 bash "$sdk/dylib/run.sh" "$runner"
+bash "$sdk/lifecycle/run.sh" "$runner"
+bash "$sdk/tls/run.sh" "$runner"
+COMPAT_SRC_DIR="$PWD/compat" COMPAT_PREFLIGHT_OBJ_DIR="$(dirname "$runner")" bash "$sdk/preflight/run.sh" "$runner"
 echo 'COMPAT_RESULT PASS'

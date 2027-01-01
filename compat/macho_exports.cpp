@@ -18,10 +18,17 @@ llvm::Expected<Exports> read_exports(const llvm::object::MachOObjectFile &obj, s
 
         uint64_t flags = entry.flags();
         bool weak = flags & EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION;
-        constexpr uint64_t supported = EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION | EXPORT_SYMBOL_FLAGS_REEXPORT;
+        constexpr uint64_t supported = EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION |
+                                      EXPORT_SYMBOL_FLAGS_REEXPORT |
+                                      EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL;
         if (flags & ~supported)
             return createStringError("unsupported export flags 0x" + utohexstr(flags) +
                                      " for symbol " + entry.name());
+        // Kind THREAD_LOCAL (0x01) names a TLV descriptor in __thread_vars;
+        // combining it with REEXPORT or ABSOLUTE is not a valid local definition.
+        if ((flags & EXPORT_SYMBOL_FLAGS_KIND_THREAD_LOCAL) &&
+            (flags & EXPORT_SYMBOL_FLAGS_REEXPORT))
+            return createStringError("thread-local re-export flags unsupported for " + entry.name());
 
         StringRef name = entry.name();
         if (name.empty())

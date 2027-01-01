@@ -1,0 +1,37 @@
+D9.1 / D9.3 lifecycle Mach-O symbol bindings verification
+=========================================================
+
+1) Private Wave-1 snapshot (used for GCC and Clang runner builds)
+   File: logs/agent-A/compat-src/bindings.cpp (copied by logs/prepare-agent.sh A; not modified by Agent A)
+
+   103:     BIND(system_lib, "___cxa_atexit", &guest_lifecycle::cxa_atexit),
+   104:     BIND(system_lib, "___cxa_finalize", &guest_lifecycle::cxa_finalize),
+   105:     BIND(system_lib, "_atexit", &guest_lifecycle::atexit),
+   106:     BIND(system_lib, "_exit", &guest_lifecycle::guest_exit),
+   107:     BIND(system_lib, "__exit", &guest_lifecycle::guest_underscore_exit),
+
+2) Repository compat/bindings.cpp (read-only check for integrator merge)
+   Contains the identical 5 lifecycle BIND lines (at lines 105-109 in working tree),
+   plus an additional compatible binding added elsewhere:
+   148:     BIND(system_lib, "__Exit", &guest_lifecycle::guest_underscore_exit),
+   guest_underscore_exit matches __Exit semantics (no destructors, no stdio flush, immediate exit).
+
+3) Exact Mach-O symbol spelling vs guest C identifier
+   libSystem.tbd symbols are exact Mach-O names (leading '_' added by C ABI):
+     ___cxa_atexit    -> guest_lifecycle::cxa_atexit            (guest C: __cxa_atexit)
+     ___cxa_finalize  -> guest_lifecycle::cxa_finalize          (guest C: __cxa_finalize)
+     _atexit          -> guest_lifecycle::atexit                (guest C: atexit)
+     _exit            -> guest_lifecycle::guest_exit            (guest C: exit)
+     __exit           -> guest_lifecycle::guest_underscore_exit (guest C: _exit)
+   All five symbols exist in tests/compat/libSystem.tbd.
+
+4) Runtime export check (macho-run --exports) on both private runners
+   Command:
+     logs/agent-A/build-clang/macho-run --exports | grep -E '___cxa_atexit|___cxa_finalize|_atexit|_exit|__exit'
+     logs/agent-A/build-gcc/macho-run --exports   | grep -E '___cxa_atexit|___cxa_finalize|_atexit|_exit|__exit'
+   Output from both runners (identical):
+     /usr/lib/libSystem.B.dylib	___cxa_atexit
+     /usr/lib/libSystem.B.dylib	___cxa_finalize
+     /usr/lib/libSystem.B.dylib	_atexit
+     /usr/lib/libSystem.B.dylib	_exit
+     /usr/lib/libSystem.B.dylib	__exit

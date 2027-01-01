@@ -524,12 +524,16 @@ done
 mkdylib "$fx/tiny_math.c" "$init/libLate.dylib" '@loader_path/libLate.dylib' -DMISSING_IMPORT
 expect_reject init_late_import "$work/run-cwd" "$init/import.out" \
     'missing import: /usr/lib/libSystem.B.dylib _optional' "$init/late"
+# D9 expectation updates (with positive coverage and additional negative fixtures):
+# - A legal S_MOD_TERM_FUNC_POINTERS section is no longer rejected by type alone; here the
+#   4-byte-aligned S_INIT_FUNC_OFFSETS section fails 8-byte terminator section alignment.
+# - S_THREAD_LOCAL_INIT_FUNCTION_POINTERS (0x15) remains explicitly unsupported per D9.2 item 4.
 for bad in offset_header offset_outside offset_size offset_file term tls; do
     case $bad in
         offset_header|offset_outside) reason='invalid initializer target' ;;
         offset_size|offset_file) reason='invalid initializer section' ;;
-        term) reason='terminators are unsupported' ;;
-        tls) reason='thread-local storage is unsupported' ;;
+        term) reason='invalid terminator section' ;;
+        tls) reason='thread-local initializer callbacks are unsupported' ;;
     esac
     cp "$init/$bad" "$init/libTiny.dylib"
     expect_reject "init_$bad" "$work/run-cwd" "$init/$bad.out" "$reason" "$init/guest"
@@ -947,6 +951,47 @@ cp "$n/over" "$n/lib001.dylib"
 expect_reject budget_over "$n" "$n/over.out" 'exceeded 1 GiB total image size' ./guest
 cp "$n/single" "$n/lib001.dylib"
 expect_reject budget_single "$n" "$n/single.out" 'image exceeds the 1 GiB limit' ./guest
+
+# Export flag KIND_THREAD_LOCAL (0x01) combined with REEXPORT (0x08) or ABSOLUTE (0x02) kind rejected.
+n="$work/export-flags"
+mkdir -p "$n"
+cp "$work/template/libTiny.dylib" "$n/libTiny.dylib"
+mkexe "$n/guest" "$fx/neg_main.c" "$n/libTiny.dylib"
+python3 - "$n" <<'PY'
+from pathlib import Path
+import struct
+import sys
+
+n = Path(sys.argv[1])
+base = (n / 'libTiny.dylib').read_bytes()
+pos = 32
+for _ in range(struct.unpack_from('<I', base, 16)[0]):
+    cmd, size = struct.unpack_from('<II', base, pos)
+    if cmd == 0x80000022:
+        start, capacity = struct.unpack_from('<II', base, pos + 40)
+    pos += size
+
+def build(name, flags):
+    def payload(fl):
+        if fl & 8:
+            return bytes([fl, 1]) + b'_delta\0'  # reexport: flags, ordinal 1, target name
+        return bytes([fl, 0])  # regular definition: flags, address 0
+    entries = [(b'_plus', payload(flags)), (b'_delta', payload(0))]
+    root, nodes = bytearray([0, len(entries)]), bytearray()
+    offset = 2 + sum(len(e[0]) + 2 for e in entries)
+    for sym, term in entries:
+        root += sym + bytes([0, offset + len(nodes)])
+        nodes += bytes([len(term)]) + term + b'\x00'  # terminalSize, payload, childCount=0
+    data = base[:start] + (root + nodes).ljust(capacity, b'\0') + base[start + capacity:]
+    (n / name).write_bytes(data)
+
+build('tls_reexport', 0x09)
+build('absolute_kind', 0x02)
+PY
+cp "$n/tls_reexport" "$n/libTiny.dylib"
+expect_reject export_tls_reexport "$work/run-cwd" "$work/tls_reexp.out" '@loader_path/libTiny.dylib: thread-local re-export flags unsupported for _plus' "$n/guest"
+cp "$n/absolute_kind" "$n/libTiny.dylib"
+expect_reject export_absolute_kind "$work/run-cwd" "$work/abs_kind.out" '@loader_path/libTiny.dylib: unsupported export flags 0x2 for symbol _plus' "$n/guest"
 
 if [[ $failed -ne 0 ]]; then
     echo "dylib fixtures: $passed passed, $failed failed" >&2
