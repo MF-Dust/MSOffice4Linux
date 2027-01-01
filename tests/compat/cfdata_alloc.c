@@ -1,14 +1,28 @@
-// Native link-time allocation failures. No hooks in the runner or guest ABI.
+// Native link-time failures. No hooks in the runner or guest ABI.
+#define _POSIX_C_SOURCE 200809L
 #include "coregraphics_internal.h"
 #include <cairo.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define REQUIRE(expr) do { if (!(expr)) { printf("failed line %d: %s\n", __LINE__, #expr); return 1; } } while (0)
 
 static int fail_at;
-static bool fail_surface, fail_path;
+static bool fail_surface, fail_path, fail_flat;
 cairo_path_t *__real_cairo_copy_path(cairo_t *);
+cairo_path_t *__real_cairo_copy_path_flat(cairo_t *);
+
+cairo_path_t *__wrap_cairo_copy_path_flat(cairo_t *cr)
+{
+    cairo_path_t *path = __real_cairo_copy_path_flat(cr);
+    if (fail_flat)
+        path->status = CAIRO_STATUS_NO_MEMORY;
+    return path;
+}
 
 cairo_path_t *__wrap_cairo_copy_path(cairo_t *cr)
 {
@@ -49,6 +63,190 @@ void *__wrap_calloc(size_t count, size_t size)
 void *__wrap_realloc(void *ptr, size_t size)
 {
     return should_fail() ? NULL : __real_realloc(ptr, size);
+}
+
+static int file_fd = -1, read_calls;
+static enum { SHORT_READS, READ_ERROR, EARLY_EOF, EXTRA_BYTE } read_mode;
+ssize_t __real_read(int, void *, size_t);
+
+ssize_t __wrap_read(int fd, void *buffer, size_t count)
+{
+    if (fd != file_fd)
+        return __real_read(fd, buffer, count);
+    if (++read_calls == 1) {
+        errno = EINTR;
+        return -1;
+    }
+    // Let the first two bytes through before simulating a failure.
+    if (read_calls == 3 && read_mode == READ_ERROR) {
+        errno = EIO;
+        return -1;
+    }
+    if (read_calls == 3 && read_mode == EARLY_EOF)
+        return 0;
+    ssize_t n = __real_read(fd, buffer, count > 2 ? 2 : count);
+    if (n == 0 && count && read_mode == EXTRA_BYTE) {
+        *(UInt8 *)buffer = 99;
+        return 1;
+    }
+    return n;
+}
+
+static int test_file_provider(void)
+{
+    const UInt8 bytes[] = {0, 255, 1, 2, 3};
+    char path[] = "provider-XXXXXX";
+    // In this single-threaded test the next open reuses the lowest free fd.
+    file_fd = mkstemp(path);
+    REQUIRE(file_fd >= 0 && write(file_fd, bytes, sizeof(bytes)) == sizeof(bytes));
+    REQUIRE(!close(file_fd));
+    fail_at = 1;
+    REQUIRE(!CGDataProviderCreateWithFilename(path) && !fail_at);
+    REQUIRE(fcntl(file_fd, F_GETFD) == -1 && errno == EBADF);
+    for (read_mode = READ_ERROR; read_mode <= EXTRA_BYTE; ++read_mode) {
+        read_calls = 0;
+        REQUIRE(!CGDataProviderCreateWithFilename(path) && read_calls >= 3);
+        REQUIRE(fcntl(file_fd, F_GETFD) == -1 && errno == EBADF);
+    }
+    read_mode = SHORT_READS;
+    read_calls = 0;
+    CGDataProviderRef p = CGDataProviderCreateWithFilename(path);
+    REQUIRE(p && read_calls >= 4);
+    REQUIRE(fcntl(file_fd, F_GETFD) == -1 && errno == EBADF);
+    file_fd = -1;
+    REQUIRE(!truncate(path, 0) && !unlink(path));
+    fail_at = 1;
+    REQUIRE(!CGDataProviderCopyData(p) && !fail_at && CFGetRetainCount(p) == 1);
+    CFDataRef copy = CGDataProviderCopyData(p);
+    CGDataProviderRelease(p);
+    REQUIRE(copy && CFDataGetLength(copy) == sizeof(bytes));
+    REQUIRE(!memcmp(CFDataGetBytePtr(copy), bytes, sizeof(bytes)));
+    CFRelease(copy);
+    return 0;
+}
+
+struct input_stream {
+    const UInt8 *bytes;
+    size_t size, offset;
+    int releases, rewinds;
+};
+
+static size_t read_part(void *info, void *out, size_t count)
+{
+    struct input_stream *s = info;
+    size_t n = s->size - s->offset;
+    if (n > 13)
+        n = 13;
+    if (n > count)
+        n = count;
+    memcpy(out, s->bytes + s->offset, n);
+    s->offset += n;
+    return n;
+}
+
+static void rewind_input(void *info)
+{
+    struct input_stream *s = info;
+    ++s->rewinds;
+    s->offset = 0;
+}
+
+static void release_input(void *info)
+{
+    ++((struct input_stream *)info)->releases;
+}
+
+static int test_sequential(void)
+{
+    CGDataProviderRef file = CGDataProviderCreateWithFilename("图像 #2.png");
+    CFDataRef png = CGDataProviderCopyData(file);
+    CGDataProviderRelease(file);
+    REQUIRE(png && CFDataGetLength(png) > 64);
+    const CGDataProviderSequentialCallbacks callbacks = {0, read_part, NULL, rewind_input, release_input};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    REQUIRE(space);
+    // Fail each allocation from creation through the last copy or image.
+    // A failed read must not publish a partial snapshot or consume a retry.
+    enum { COPY_STREAM, RAW_IMAGE, PNG_IMAGE };
+    for (int mode = COPY_STREAM; mode <= PNG_IMAGE; ++mode) {
+        int n;
+        for (n = 1; n <= 32; ++n) {
+            struct input_stream s = {.bytes = CFDataGetBytePtr(png), .size = CFDataGetLength(png)};
+            fail_at = n;
+            CGDataProviderRef p = CGDataProviderCreateSequential(&s, &callbacks);
+            if (!p) {
+                REQUIRE(!fail_at && !s.releases && !s.rewinds);
+                continue;
+            }
+            for (int attempt = 0; attempt <= 1; ++attempt) {
+                CFDataRef copy = NULL;
+                CGImageRef image = NULL;
+                if (mode == COPY_STREAM)
+                    copy = CGDataProviderCopyData(p);
+                else if (mode == RAW_IMAGE)
+                    image = CGImageCreate(1, 1, 8, 32, 4, space, kCGImageAlphaLast, p, NULL, false, 0);
+                else
+                    image = CGImageCreateWithPNGDataProvider(p, NULL, false, 0);
+                REQUIRE(!s.offset && !(s.rewinds % 2) && !s.releases);
+                if (!attempt && !fail_at) {
+                    REQUIRE(!copy && !image && CFGetRetainCount(p) == 1 && CFGetRetainCount(space) == 1);
+                    continue;
+                }
+                if (mode == COPY_STREAM) {
+                    REQUIRE(copy && CFDataGetLength(copy) == CFDataGetLength(png));
+                    REQUIRE(!memcmp(CFDataGetBytePtr(copy), s.bytes, s.size));
+                    CFRelease(copy);
+                } else {
+                    size_t dimension = mode == RAW_IMAGE ? 1 : 2;
+                    REQUIRE(image && CGImageGetWidth(image) == dimension && CGImageGetHeight(image) == dimension);
+                    CGImageRelease(image);
+                }
+                break;
+            }
+            REQUIRE(CFGetRetainCount(p) == 1 && CFGetRetainCount(space) == 1);
+            CGDataProviderRelease(p);
+            REQUIRE(s.releases == 1);
+            if (fail_at)
+                break;
+        }
+        REQUIRE(n > 4 && n <= 32);
+        fail_at = 0;
+    }
+    // A failed immutable copy must leave a one-way image source intact.
+    CGDataProviderSequentialCallbacks one_way = callbacks;
+    one_way.rewind = NULL;
+    struct input_stream s = {.bytes = CFDataGetBytePtr(png), .size = CFDataGetLength(png)};
+    CGDataProviderRef p = CGDataProviderCreateSequential(&s, &one_way);
+    CGImageRef image = CGImageCreateWithPNGDataProvider(p, NULL, false, 0);
+    REQUIRE(image && s.offset == s.size);
+    CGImageRelease(image);
+    fail_at = 1;
+    REQUIRE(!CGDataProviderCopyData(p) && !fail_at && !s.releases);
+    CFDataRef copy = CGDataProviderCopyData(p);
+    CGDataProviderRelease(p);
+    REQUIRE(copy && s.releases == 1 && CFDataGetLength(copy) == CFDataGetLength(png));
+    REQUIRE(!memcmp(CFDataGetBytePtr(copy), s.bytes, s.size));
+    CFRelease(copy);
+    CGColorSpaceRelease(space);
+    CFRelease(png);
+    return 0;
+}
+
+static int test_png(void)
+{
+    CGDataProviderRef source = CGDataProviderCreateWithFilename("图像 #2.png");
+    REQUIRE(source);
+    // Fail the decoded buffer, then the CGImage. The source is reusable.
+    for (int n = 1; n <= 2; ++n) {
+        fail_at = n;
+        REQUIRE(!CGImageCreateWithPNGDataProvider(source, NULL, false, 0) && !fail_at);
+        REQUIRE(CFGetRetainCount(source) == 1);
+    }
+    CGImageRef image = CGImageCreateWithPNGDataProvider(source, NULL, false, 0);
+    CGDataProviderRelease(source);
+    REQUIRE(image && CGImageGetWidth(image) == 2 && CGImageGetHeight(image) == 2);
+    CGImageRelease(image);
+    return 0;
 }
 
 static size_t put_bytes(void *info, const void *bytes, size_t count)
@@ -93,6 +291,41 @@ static int test_consumer(void)
     CGDataConsumerRelease(consumer);
     REQUIRE(CFGetRetainCount(data) == 1);
     CFRelease(data);
+    return 0;
+}
+
+static int test_color(void)
+{
+    for (int i = 1; i <= 2; ++i) {
+        fail_at = i;
+        REQUIRE(!CGColorCreateGenericRGB(1, 0, 0, 1) && !fail_at);
+        fail_at = i;
+        REQUIRE(!CGColorCreateGenericGray(0, 1) && !fail_at);
+    }
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGColorRef color = CGColorCreate(space, (CGFloat[]){1, 0, 0, 1});
+    REQUIRE(color && CFGetRetainCount(space) == 2);
+    const CGFloat stops[] = {1,0,0,1, 0,0,1,1};
+    fail_at = 1;
+    REQUIRE(!CGGradientCreateWithColorComponents(space, stops, NULL, 2) && !fail_at);
+    REQUIRE(CFGetRetainCount(space) == 2);
+    fail_at = 1;
+    REQUIRE(!CGColorCreateCopyWithAlpha(color, 0) && !fail_at);
+    REQUIRE(CGColorGetAlpha(color) == 1 && CFGetRetainCount(space) == 2);
+    CGContextRef c = CGBitmapContextCreate(NULL, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast);
+    REQUIRE(c);
+    CGContextSetFillColorWithColor(c, color);
+    CGContextSetStrokeColorSpace(c, space);
+    for (int i = 0; i < 8; ++i)
+        CGContextSaveGState(c);
+    fail_at = 1;
+    CGContextSaveGState(c);
+    REQUIRE(!fail_at && !CGBitmapContextCreateImage(c));
+    CGContextRelease(c);
+    REQUIRE(CFGetRetainCount(color) == 1 && CFGetRetainCount(space) == 2);
+    CGColorRelease(color);
+    REQUIRE(CFGetRetainCount(space) == 1);
+    CGColorSpaceRelease(space);
     return 0;
 }
 
@@ -155,6 +388,100 @@ static void count_release(void *info, void *pixels)
         ++*(int *)info;
 }
 
+static int test_crop(void)
+{
+    const UInt8 bytes[] = {1,2,3,4, 5,6,7,8, 99, 9,10,11,12, 13,14,15,16};
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGDataProviderRef p = CGDataProviderCreateWithData(NULL, bytes, sizeof(bytes), NULL);
+    CGImageRef image = CGImageCreate(2, 2, 8, 32, 9, space, kCGImageAlphaLast, p, NULL, false, 0);
+    REQUIRE(image);
+    for (int height = 1; height <= 2; ++height) {
+        CGRect rect = CGRectMake(1, 0, 1, height);
+        // Only the multi-row crop needs a packing buffer. Both paths
+        // allocate a provider and an image and must unwind every retain.
+        for (int n = 1; n <= height + 1; ++n) {
+            fail_at = n;
+            REQUIRE(!CGImageCreateWithImageInRect(image, rect) && !fail_at);
+            REQUIRE(CFGetRetainCount(image) == 1 && CFGetRetainCount(p) == 2);
+            REQUIRE(CFGetRetainCount(space) == 2);
+        }
+        CGImageRef crop = CGImageCreateWithImageInRect(image, rect);
+        REQUIRE(crop && CFGetRetainCount(image) == 2);
+        CGImageRelease(crop);
+        REQUIRE(CFGetRetainCount(image) == 1);
+    }
+    CGImageRelease(image);
+    CGDataProviderRelease(p);
+    CGColorSpaceRelease(space);
+    return 0;
+}
+
+static void count_elements(void *info, const CGPathElement *element)
+{
+    if (element)
+        ++*(int *)info;
+}
+
+static int test_path(void)
+{
+    CGRect box = CGRectMake(0, 0, 20, 10);
+    CGMutablePathRef path = CGPathCreateMutable();
+    REQUIRE(path);
+    CGPathAddRect(path, NULL, box);
+    for (int n = 1; n <= 2; ++n) {
+        fail_at = n;
+        REQUIRE(!CGPathCreateWithRect(box, NULL) && !fail_at);
+        fail_at = n;
+        REQUIRE(!CGPathCreateWithEllipseInRect(box, NULL) && !fail_at);
+        fail_at = n;
+        REQUIRE(!CGPathCreateWithRoundedRect(box, 1, 1, NULL) && !fail_at);
+        fail_at = n;
+        REQUIRE(!CGPathCreateCopy(path) && !fail_at && CFGetRetainCount(path) == 1);
+    }
+    int visits = 0;
+    fail_at = 1;
+    CGPathApply(path, &visits, count_elements);
+    REQUIRE(!fail_at && !visits && CFGetRetainCount(path) == 1);
+    fail_at = 1;
+    CGPathAddPath(path, NULL, path);
+    REQUIRE(!fail_at && CGPathIsRect(path, NULL));
+    fail_at = 1;
+    CGPathAddEllipseInRect(path, NULL, box);
+    REQUIRE(!fail_at && CGPathIsRect(path, NULL));
+    fail_at = 1;
+    CGPathAddArc(path, NULL, 10, 5, 4, 0, 6, false);
+    REQUIRE(!fail_at && CGPathIsRect(path, NULL));
+    CGPathApply(path, &visits, count_elements);
+    REQUIRE(visits == 5);
+    fail_surface = true;
+    REQUIRE(!CGPathContainsPoint(path, NULL, CGPointMake(1,1), false));
+    fail_surface = false;
+    REQUIRE(CGPathContainsPoint(path, NULL, CGPointMake(1,1), false));
+    CGPathAddEllipseInRect(path, NULL, box);
+    REQUIRE(CGPathGetNumberOfElements(path) == 11);
+    for (int dash = 0; dash <= 1; ++dash) {
+        int n;
+        for (n = 1; n <= 32; ++n) {
+            fail_at = n;
+            CGPathRef copy = dash ?
+                CGPathCreateCopyByDashingPath(path, NULL, 1, (CGFloat[]){2,3}, 2) :
+                CGPathCreateCopyByStrokingPath(path, NULL, 2, kCGLineCapRound, kCGLineJoinRound, 10);
+            REQUIRE(CFGetRetainCount(path) == 1 && CGPathGetNumberOfElements(path) == 11);
+            if (!fail_at) {
+                REQUIRE(!copy);
+            } else {
+                REQUIRE(copy && !CGPathIsEmpty(copy));
+                CGPathRelease(copy);
+                break;
+            }
+        }
+        REQUIRE(n > 4 && n <= 32);
+        fail_at = 0;
+    }
+    CGPathRelease(path);
+    return 0;
+}
+
 static int test_clip(void)
 {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
@@ -162,7 +489,7 @@ static int test_clip(void)
     CGDataConsumerRef sink = CGDataConsumerCreateWithCFData(data);
     REQUIRE(space && sink);
     CGRect box = CGRectMake(0, 0, 2, 1);
-    for (int mode = 0; mode < 4; ++mode) {
+    for (int mode = 0; mode < 5; ++mode) {
         UInt8 pixels[8] = {0};
         CGContextRef c = CGBitmapContextCreate(pixels, 2, 1, 8, 8, space, kCGImageAlphaPremultipliedLast);
         REQUIRE(c);
@@ -172,6 +499,14 @@ static int test_clip(void)
             fail_at = mode+1;
             CGContextClipToRect(c, box);
             REQUIRE(!fail_at);
+        } else if (mode == 4) {
+            CGPathRef ellipse = CGPathCreateWithEllipseInRect(box, NULL);
+            REQUIRE(ellipse);
+            CGContextAddPath(c, ellipse);
+            CGPathRelease(ellipse);
+            fail_flat = true;
+            CGContextClip(c);
+            fail_flat = false;
         } else {
             CGContextAddRect(c, box);
             fail_path = mode == 2;
@@ -299,7 +634,8 @@ static int test_bitmap(void)
 
 int main(void)
 {
-    if (test_consumer() || test_pdf() || test_bitmap() || test_clip())
+    if (test_file_provider() || test_sequential() || test_png() || test_consumer() || test_color() || test_pdf() ||
+        test_bitmap() || test_crop() || test_path() || test_clip())
         return 1;
     const UInt8 input[] = {1, 0, 3, 4};
     CFDataRef source = CFDataCreate(NULL, input, 4);

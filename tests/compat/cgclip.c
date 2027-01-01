@@ -336,6 +336,7 @@ static int draw_pdf(void)
     // Reapply the explicit clip on a larger page, without retaining the old
     // media box. Restore both a saved clip and the unclipped state there.
     CGContextSaveGState(c);
+    CGContextClipToRect(c, CGRectInfinite); // Must not freeze the old media box.
     CGContextAddRect(c, CGRectMake(1, 3, 12, 22));
     CGContextAddRect(c, CGRectMake(4, 8, 6, 9));
     CGContextEOClip(c);
@@ -359,7 +360,7 @@ static int draw_pdf(void)
     CGRect small = CGRectMake(0, 0, 14, 7);
     CGContextBeginPage(c, &small);
     REQUIRE(bounds(c, 0, 0, 14, 7));
-    CGContextFillRect(c, all);
+    CGContextFillRect(c, CGRectInfinite);
     CGContextEndPage(c);
 
     // Keep the union from the smaller page, including its off-page part.

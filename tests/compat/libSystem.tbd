@@ -6,5 +6,6 @@ exports:
   - targets: [ x86_64-macos ]
     symbols: [ dyld_stub_binder, ___stack_chk_guard, ___stack_chk_fail, ___stdoutp,
                ___stderrp, _mmap, _madvise, _munmap, _malloc, _calloc, _free, _memcmp,
-               _memcpy, _memset, _strcmp, _printf, _fprintf, _perror, _setvbuf, _puts, _optional ]
+               _memcpy, _memset, _bzero, ___bzero, _strcmp, _printf, _fprintf, _perror,
+               _setvbuf, _puts, _optional ]
 ...

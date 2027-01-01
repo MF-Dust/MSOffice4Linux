@@ -3,19 +3,6 @@
 #include <math.h>
 
 const CGAffineTransform CGAffineTransformIdentity = {1, 0, 0, 1, 0, 0};
-const CGRect CGRectZero = {{0, 0}, {0, 0}};
-const CGRect CGRectNull = {{INFINITY, INFINITY}, {0, 0}};
-
-bool CGRectIsNull(CGRect r)
-{
-    return r.origin.x == INFINITY && r.origin.y == INFINITY &&
-           r.size.width == 0 && r.size.height == 0;
-}
-
-bool CGRectIsEmpty(CGRect r)
-{
-    return r.size.width == 0 || r.size.height == 0;
-}
 
 CGAffineTransform CGAffineTransformMakeTranslation(CGFloat tx, CGFloat ty)
 {
@@ -102,6 +89,8 @@ CGRect CGRectApplyAffineTransform(CGRect rect, CGAffineTransform t)
 {
     if (CGRectIsNull(rect))
         return CGRectNull;
+    if (CGRectIsInfinite(rect) && cg_transform_finite(t) && cg_determinant(t) != 0)
+        return CGRectInfinite;
     CGPoint corners[4];
     cg_transform_corners(rect, t, corners);
     CGPoint min = corners[0], max = min;

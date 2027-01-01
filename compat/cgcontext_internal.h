@@ -17,6 +17,8 @@ struct bitmap_target {
 
 struct cg_color {
     CGFloat red, green, blue, alpha;
+    CGColorSpaceRef space;
+    CGColorRef color; // When present, owns the space on behalf of this paint.
 };
 
 // Immutable after creation. References belong only to this context's stack.
@@ -31,6 +33,7 @@ struct graphics_state {
     CGAffineTransform ctm;
     struct cg_color fill, stroke;
     CGFloat alpha, width, miter_limit;
+    CGInterpolationQuality interpolation;
     CGLineCap cap;
     CGLineJoin join;
     struct line_dash *dash;
@@ -74,6 +77,5 @@ void cg_finish_draw(CGContextRef, const cairo_rectangle_int_t *);
 bool cg_bitmap_area(const struct bitmap_target *, double x0, double y0, double x1, double y1,
                     cairo_rectangle_int_t *);
 void cg_publish_context(CGContextRef, void (*finalize)(void *));
-bool cg_supported_bitmap_size(size_t width, size_t height);
 void cg_bitmap_transfer(CGContextRef, const cairo_rectangle_int_t *area, bool to_surface);
 cairo_surface_t *cg_image_surface(const struct cg_bitmap *);

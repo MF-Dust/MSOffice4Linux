@@ -5,8 +5,11 @@
 
 enum cf_kind {
     CF_ANY, CF_ALLOCATOR, CF_STRING, CF_DATA,
-    CG_SPACE, CG_PROVIDER, CG_IMAGE, CG_CONSUMER, CG_CONTEXT,
+    CG_SPACE, CG_PROVIDER, CG_IMAGE, CG_CONSUMER, CG_CONTEXT, CG_COLOR, CG_GRADIENT, CG_PATH,
 };
+
+// Known static objects are recognized by address and never finalized.
+enum cf_kind cg_constant_kind(CFTypeRef);
 
 // First member of each heap object. Finalizers release owned resources only.
 struct cf_object {

@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 make -s -C compat "$@"
-runner=build/compat/macho-run
+runner=$PWD/build/compat/macho-run
 work=$(mktemp -d)
+work=$(realpath "$work")
 trap 'rm -rf "$work"' EXIT
 sdk=tests/compat
 for tool in pdfinfo pdftoppm pdftocairo; do
@@ -32,10 +33,23 @@ run() {
 "${cc[@]}" tests/compat/vimage_edges.c -lSystem "$sdk/Accelerate.tbd" -o "$work/edges"
 "${cc[@]}" tests/compat/vimage_converter.c -lSystem "$sdk/Accelerate.tbd" -o "$work/converter"
 "${cc[@]}" "$sdk/cgimage.c" -lSystem "$sdk/CoreGraphics.tbd" -o "$work/cgimage"
+"${cc[@]}" "$sdk/cgimage_crop.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
+    "$sdk/Accelerate.tbd" -o "$work/cgimage_crop"
+"${cc[@]}" "$sdk/cgprovider_file.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
+    "$sdk/Accelerate.tbd" -o "$work/cgprovider_file"
+"${cc[@]}" "$sdk/cgprovider_sequential.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
+    "$sdk/Accelerate.tbd" -o "$work/cgprovider_sequential"
+"${cc[@]}" "$sdk/cgpng.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
+    "$sdk/Accelerate.tbd" -o "$work/cgpng"
 "${cc[@]}" "$sdk/cgconsumer.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgconsumer"
 "${cc[@]}" "$sdk/cgpdfcontext.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgpdf"
 "${cc[@]}" "$sdk/cgstate.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgstate"
+"${cc[@]}" "$sdk/cggeometry.c" -lSystem "$sdk/CoreGraphics.tbd" -o "$work/cggeometry"
+"${cc[@]}" "$sdk/cgcolor.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgcolor"
+"${cc[@]}" "$sdk/cggradient.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cggradient"
 "${cc[@]}" "$sdk/cgpath.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgpath"
+"${cc[@]}" -O2 "$sdk/cgpath_object.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
+    -o "$work/cgpath_object"
 "${cc[@]}" "$sdk/cgclip.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" -o "$work/cgclip"
 "${cc[@]}" "$sdk/cgbitmap.c" -lSystem "$sdk/CoreGraphics.tbd" "$sdk/CoreFoundation.tbd" \
     "$sdk/Accelerate.tbd" -o "$work/cgbitmap"
@@ -52,12 +66,21 @@ run vimage 0 'VIMAGE_OPS_TEST_OK fails=0' "$work/vimage"
 run vimage_edges 0 VIMAGE_EDGES_OK "$work/edges"
 run vimage_converter 0 VIMAGE_CONVERTER_OK "$work/converter"
 run cgimage 0 CGIMAGE_OK "$work/cgimage"
+run cgimage_crop 0 CGIMAGE_CROP_OK "$work/cgimage_crop"
+python3 "$sdk/image_fixtures.py" "$work"
+(
+    cd "$work"
+    run cgprovider_file 0 CGPROVIDER_FILE_OK "$work/cgprovider_file" "$work/图像 #1.rgba"
+    run cgprovider_sequential 0 CGPROVIDER_SEQUENTIAL_OK "$work/cgprovider_sequential"
+    run cgpng 0 CGPNG_OK "$work/cgpng"
+)
 run cgconsumer 0 CGCONSUMER_OK "$work/cgconsumer"
 run cgpdfcontext 0 CGPDFCONTEXT_OK "$work/cgpdf"
 for mode in data callback; do
     timeout 10 "$runner" "$work/cgpdf" "$mode" </dev/null > "$work/$mode.pdf"
 done
 run cgstate 0 CGSTATE_OK "$work/cgstate"
+run cggeometry 0 CGGEOMETRY_OK "$work/cggeometry"
 for mode in state invalid; do
     timeout 10 "$runner" "$work/cgstate" "$mode" </dev/null > "$work/$mode.pdf"
 done
@@ -65,10 +88,17 @@ run cgbitmap 0 CGBITMAP_OK "$work/cgbitmap"
 timeout 10 "$runner" "$work/cgbitmap" images </dev/null > "$work/images.pdf"
 run cgpath 0 CGPATH_OK "$work/cgpath"
 timeout 10 "$runner" "$work/cgpath" paths </dev/null > "$work/paths.pdf"
+run cgpath_object 0 CGPATH_OBJECT_OK "$work/cgpath_object"
+timeout 10 "$runner" "$work/cgpath_object" reusable </dev/null > "$work/reusable.pdf"
 run cgclip 0 CGCLIP_OK "$work/cgclip"
 timeout 10 "$runner" "$work/cgclip" clips </dev/null > "$work/clips.pdf"
+run cgcolor 0 CGCOLOR_OK "$work/cgcolor"
+timeout 10 "$runner" "$work/cgcolor" colors </dev/null > "$work/colors.pdf"
+run cggradient 0 CGGRADIENT_OK "$work/cggradient"
+timeout 10 "$runner" "$work/cggradient" gradients </dev/null > "$work/gradients.pdf"
 python3 "$sdk/check_pdf.py" "$work/data.pdf" "$work/callback.pdf" "$work/state.pdf" \
-    "$work/invalid.pdf" "$work/images.pdf" "$work/paths.pdf" "$work/clips.pdf"
+    "$work/invalid.pdf" "$work/images.pdf" "$work/paths.pdf" "$work/clips.pdf" "$work/colors.pdf" \
+    "$work/gradients.pdf" "$work/reusable.pdf"
 run cfdata 0 CFDATA_OK "$work/cfdata"
 run cfdata_mutable 0 CFDATA_MUTABLE_OK "$work/cfdata_mutable"
 run cfdata_growth 0 'CFDATA_GROWTH failures=0' "$work/cfdata_growth"
@@ -78,14 +108,17 @@ run entry_rebase_weak 37 'ENTRY_OK rebased' "$work/entry" '文档 #1'
 
 # Test the private writer and allocation failures without exposing hooks to Mach-O.
 hostcc=(clang -std=c11 -Wall -Wextra -Werror -pthread -Icompat -Icompat/include
-        compat/cfdata.c compat/cf_object.c compat/coregraphics.c)
-"${hostcc[@]}" "$sdk/cgconsumer_write.c" -o "$work/cgconsumer_write"
+        compat/cfdata.c compat/cf_object.c compat/coregraphics.c compat/cgcolor.c compat/cggeometry.c)
+"${hostcc[@]}" "$sdk/cgconsumer_write.c" -lm -o "$work/cgconsumer_write"
 timeout 10 "$work/cgconsumer_write" </dev/null
-read -ra pdf_flags <<< "$("${PKG_CONFIG:-pkg-config}" --cflags --libs cairo-pdf)"
-"${hostcc[@]}" "$sdk/cfdata_alloc.c" compat/cgcontext.c compat/cgcontext_path.c compat/cgbitmap.c \
-    compat/cgcontext_clip.c compat/cgaffine.c "${pdf_flags[@]}" -lm \
-    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=cairo_image_surface_create,--wrap=cairo_copy_path -o "$work/cfdata_alloc"
-timeout 10 "$work/cfdata_alloc" </dev/null
+read -ra graphics_flags <<< "$("${PKG_CONFIG:-pkg-config}" --cflags --libs cairo-pdf libpng)"
+"${hostcc[@]}" "$sdk/cfdata_alloc.c" compat/cgcontext.c compat/cgcontext_path.c \
+    compat/cgpath.c compat/cgpath_stroke.c compat/cgbitmap.c \
+    compat/cgcontext_clip.c compat/cgaffine.c compat/cggradient.c compat/cgpng.c "${graphics_flags[@]}" -lm \
+    -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=read \
+    -Wl,--wrap=cairo_image_surface_create,--wrap=cairo_copy_path,--wrap=cairo_copy_path_flat \
+    -o "$work/cfdata_alloc"
+(cd "$work" && timeout 10 ./cfdata_alloc </dev/null)
 
 # An unavailable weak symbol must be null, but the same strong import must
 # prevent entry even when main would never take the branch that calls it.
@@ -128,11 +161,12 @@ run invalid_entry 126 'LC_MAIN outside executable text' "$work/bad-entry"
 run writable_text 126 'invalid segment permissions' "$work/rwx"
 
 python3 tools/compat_imports.py "$work/vimage" "$work/edges" "$work/converter" \
-    "$work/cgimage" "$work/cgconsumer" "$work/cgpdf" "$work/cgstate" "$work/vimage_cgimage" \
-    "$work/cfdata" "$work/cfdata_provider" "$work/cgbitmap" "$work/cgpath" "$work/cgclip" \
-    "$work/cfdata_mutable" "$work/cfdata_growth" "$work/entry" "$work/missing" > "$work/imports"
+    "$work/cgimage" "$work/cgimage_crop" "$work/cgconsumer" "$work/cgpdf" "$work/cgstate" "$work/vimage_cgimage" \
+    "$work/cfdata" "$work/cfdata_provider" "$work/cgbitmap" "$work/cgpath" "$work/cgpath_object" "$work/cgclip" "$work/cggeometry" \
+    "$work/cgcolor" "$work/cggradient" "$work/cfdata_mutable" "$work/cfdata_growth" "$work/cgprovider_file" \
+    "$work/cgprovider_sequential" "$work/cgpng" "$work/entry" "$work/missing" > "$work/imports"
 grep -q $'/Accelerate\t12\t12\t0\t0$' "$work/imports"
-grep -q $'/CoreGraphics\t113\t113\t0\t0$' "$work/imports"
+grep -q $'/CoreGraphics\t220\t220\t0\t0$' "$work/imports"
 grep -q $'/CoreFoundation\t26\t26\t0\t0$' "$work/imports"
 grep -q $'libSystem.B.dylib\t[0-9]*\t[0-9]*\t1\t0$' "$work/imports"
 python3 tools/compat_imports.py --library libSystem.B.dylib "$work/entry" > "$work/symbols"

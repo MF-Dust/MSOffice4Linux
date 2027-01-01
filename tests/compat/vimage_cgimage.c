@@ -99,17 +99,19 @@ static int test_stride(void)
     // when the channel order is unchanged. Use distinct space instances.
     const uint8_t pixels[68] = {1,2,3,255};
     CGColorSpaceRef named = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGColorSpaceRef generic = CGColorSpaceCreateWithName(kCGColorSpaceGenericRGB);
     CGColorSpaceRef device = CGColorSpaceCreateDeviceRGB();
     CGDataProviderRef p = CGDataProviderCreateWithData(NULL, pixels, sizeof(pixels), NULL);
-    REQUIRE(named && device && p);
-    CGColorSpaceRef targets[] = {NULL, named, device};
-    const size_t strides[2][3] = {{16,12,16}, {12,16,12}};
-    for (int i = 0; i < 2; ++i) {
-        CGColorSpaceRef src = i ? CGColorSpaceCreateDeviceRGB() : CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    REQUIRE(named && device && generic && p);
+    CGColorSpaceRef targets[] = {NULL, named, device, generic};
+    const size_t strides[3][4] = {{16,12,16,16}, {12,16,12,16}, {16,16,16,12}};
+    for (int i = 0; i < 3; ++i) {
+        CGColorSpaceRef src = i == 1 ? CGColorSpaceCreateDeviceRGB() :
+            CGColorSpaceCreateWithName(i == 0 ? kCGColorSpaceSRGB : kCGColorSpaceGenericRGB);
         CGImageRef image = CGImageCreate(3, 1, 8, 32, 12, src, kCGImageAlphaLast, p, NULL, false, 0);
         CGColorSpaceRelease(src);
         REQUIRE(image);
-        for (int j = 0; j < 3; ++j) {
+        for (int j = 0; j < 4; ++j) {
             vImage_CGImageFormat f = format(kCGImageAlphaLast);
             f.colorSpace = targets[j];
             vImage_Buffer b;
@@ -134,6 +136,7 @@ static int test_stride(void)
     }
     CGDataProviderRelease(p);
     CGColorSpaceRelease(device);
+    CGColorSpaceRelease(generic);
     CGColorSpaceRelease(named);
     return 0;
 }
@@ -172,6 +175,10 @@ static int test_errors(void)
     b.rowBytes = 8;
     f.colorSpace = (CGColorSpaceRef)image;
     REQUIRE(vImageBuffer_InitWithCGImage(&b, &f, NULL, image, kvImageNoAllocate) == kvImageUnsupportedConversion);
+    f.colorSpace = CGColorSpaceCreateDeviceGray();
+    REQUIRE(f.colorSpace);
+    REQUIRE(vImageBuffer_InitWithCGImage(&b, &f, NULL, image, kvImageNoAllocate) == kvImageUnsupportedConversion);
+    CGColorSpaceRelease(f.colorSpace);
     f = format(kCGImageAlphaNoneSkipFirst);
     const CGFloat bad[] = {0.25, -0.1, 1};
     REQUIRE(vImageBuffer_InitWithCGImage(&b, &f, bad, image, kvImageNoAllocate) == kvImageInvalidParameter);

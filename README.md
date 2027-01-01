@@ -6,15 +6,17 @@
 
 ## 独立兼容层
 
-在 x86_64 Linux 上，安装 LLVM 开发文件、Clang、LLD、Make、Python 3、Pillow、pkg-config、支持 PDF 的 Cairo 开发文件和 Poppler 命令行工具后，可直接运行以下测试，无需 Darling、macOS SDK、Office 或图形会话。
+在 x86_64 Linux 上，安装 LLVM 开发文件、Clang、LLD、Make、Python 3、Pillow、pkg-config、libpng 开发文件、支持 PDF 的 Cairo 开发文件和 Poppler 命令行工具后，可直接运行以下测试，无需 Darling、macOS SDK、Office 或图形会话。
 
 ```bash
 tests/run_tests.sh --compat
 ```
 
-新运行器能执行部分 Mach-O C 程序。它与打过补丁的 Darling 共用 [八个 vImage 接口](compat/vimage.c)，支持用 [CFMutableData](compat/cfdata.c) 编辑字节，再用数据快照创建 [Core Graphics 位图](compat/coregraphics.c) 并[转换 8 位四通道像素](compat/vimage_converter.c)。[位图上下文](compat/README.md#在位图上绘制并保存快照) 可以绘制矩形和图像、清除区域，再将快照交给 vImage。位图和 PDF 都能[填充多边形和描边](compat/README.md#绘制线段和多边形)，支持实线、虚线、线帽和转角样式。还可以[用路径或矩形裁剪](compat/README.md#用路径或矩形裁剪)绘制区域，并查询当前坐标系中的裁剪边界。[PDF 上下文](compat/README.md#输出多页-pdf) 共用绘图状态、坐标变换和透明度，通过 CGDataConsumer 把含有图像的多页 PDF 写入可变数据或交给回调。
+新运行器能执行部分 Mach-O C 程序。它与打过补丁的 Darling 共用 [八个 vImage 接口](compat/vimage.c)，支持用 [CFMutableData](compat/cfdata.c) 编辑字节，再用数据快照创建 [Core Graphics 位图](compat/coregraphics.c) 并[转换 8 位四通道像素](compat/vimage_converter.c)。PNG 数据可以[从文件或内存读取](compat/README.md#从文件或内存读取-png)，也可以[通过回调顺序读取](compat/README.md#通过回调顺序读取数据)。解码后可以[裁出子图](compat/README.md#从图像中裁出子图)，交给 vImage 或画到位图和 PDF 上。[位图上下文](compat/README.md#在位图上绘制并保存快照) 可以绘制矩形和图像、清除区域并生成快照。
 
-扫描本地 Word、Excel 和 PowerPoint 应用包，分别已绑定 108、106 和 106 个 CoreGraphics 强导入。每款还绑定了 12 个 Accelerate 和 25 个 CoreFoundation 强导入。**完整 Office 仍需 Darling**。详见[支持范围、导入清单和构建方法](compat/README.md)。
+位图和 PDF 都可以用 [RGB 或灰度颜色对象](compat/README.md#用颜色对象设置填充和描边)分别设置填充色和描边色，也可以在裁剪区域内[绘制线性或径向渐变](compat/README.md#绘制线性或径向渐变)。用 [CGPath](compat/README.md#复用路径和绘制曲线) 可在位图和 PDF 间复用曲线、圆弧和圆角矩形，查询边界或生成虚线和描边轮廓。[绘制多边形](compat/README.md#绘制线段和多边形)时支持实线、虚线、线帽和转角样式。可以[计算矩形的交集和外接矩形](compat/README.md#计算矩形边界与交集)，再[用路径或矩形裁剪](compat/README.md#用路径或矩形裁剪)绘制区域，并查询当前坐标系中的裁剪边界。[PDF 上下文](compat/README.md#输出多页-pdf) 共用绘图状态、坐标变换和透明度，通过 CGDataConsumer 把含有图像的多页 PDF 写入可变数据或交给回调。
+
+扫描本地 Word、Excel 和 PowerPoint 应用包，分别已绑定 194、192 和 193 个 CoreGraphics 强导入。每款还绑定了 12 个 Accelerate 和 25 个 CoreFoundation 强导入。**完整 Office 仍需 Darling**。详见[支持范围、导入清单和构建方法](compat/README.md)。
 
 ## 效果展示（M10-P）
 

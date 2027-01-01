@@ -7,8 +7,11 @@
 void cg_publish_context(CGContextRef context, void (*finalize)(void *))
 {
     context->state = (struct graphics_state){
-        .ctm = CGAffineTransformIdentity, .fill.alpha = 1, .stroke.alpha = 1,
-        .alpha = 1, .width = 1, .miter_limit = 10, .antialias = context->bitmap.data != NULL,
+        .ctm = CGAffineTransformIdentity,
+        .fill = {.alpha = 1, .space = cg_device_gray},
+        .stroke = {.alpha = 1, .space = cg_device_gray},
+        .alpha = 1, .width = 1, .miter_limit = 10,
+        .interpolation = kCGInterpolationDefault, .antialias = context->bitmap.data != NULL,
     };
     context->allows_antialias = true;
     context->size = context->bitmap.data ?
@@ -27,12 +30,25 @@ void cg_release_dash(struct line_dash *dash)
         free(dash);
 }
 
+// Each paint owns either the supplied color or its current space directly.
+static CFTypeRef paint_owner(const struct cg_color *paint)
+{
+    return paint->color ? (CFTypeRef)paint->color : paint->space;
+}
+
+static void release_state(struct graphics_state *state)
+{
+    CFRelease(paint_owner(&state->fill));
+    CFRelease(paint_owner(&state->stroke));
+    cg_release_dash(state->dash);
+}
+
 void cg_dispose_states(CGContextRef c)
 {
     cg_dispose_clips(c);
-    cg_release_dash(c->state.dash);
+    release_state(&c->state);
     while (c->depth)
-        cg_release_dash(c->saved[--c->depth].dash);
+        release_state(&c->saved[--c->depth]);
     free(c->saved);
 }
 
@@ -230,6 +246,12 @@ void CGContextSaveGState(CGContextRef context)
         context->saved = saved;
         context->capacity = capacity;
     }
+    CFTypeRef fill = CFRetain(paint_owner(&context->state.fill));
+    if (!fill || !CFRetain(paint_owner(&context->state.stroke))) {
+        CFRelease(fill);
+        context->failed = true;
+        return;
+    }
     if (context->state.dash)
         ++context->state.dash->refs;
     context->saved[context->depth++] = context->state;
@@ -239,7 +261,7 @@ void CGContextRestoreGState(CGContextRef context)
 {
     if (cg_active(context) && context->depth) {
         cg_restore_clips(context, context->saved[context->depth-1].clip_count);
-        cg_release_dash(context->state.dash);
+        release_state(&context->state);
         context->state = context->saved[--context->depth];
     }
 }
@@ -274,43 +296,110 @@ void CGContextRotateCTM(CGContextRef context, CGFloat angle)
         CGContextConcatCTM(context, CGAffineTransformMakeRotation(angle));
 }
 
-static CGFloat unit(CGFloat value)
-{
-    return value < 0 ? 0 : value > 1 ? 1 : value;
-}
-
 void CGContextSetAlpha(CGContextRef context, CGFloat alpha)
 {
     if (cg_active(context) && isfinite(alpha))
-        context->state.alpha = unit(alpha);
+        context->state.alpha = cg_unit(alpha);
 }
 
-void CGContextSetGrayFillColor(CGContextRef context, CGFloat gray, CGFloat alpha)
+CGInterpolationQuality CGContextGetInterpolationQuality(CGContextRef context)
 {
-    CGContextSetRGBFillColor(context, gray, gray, gray, alpha);
+    return cg_active(context) ? context->state.interpolation : kCGInterpolationDefault;
 }
 
-static void set_color(struct cg_color *color, CGFloat r, CGFloat g, CGFloat b, CGFloat alpha)
+void CGContextSetInterpolationQuality(CGContextRef context, CGInterpolationQuality quality)
 {
-    if (isfinite(r) && isfinite(g) && isfinite(b) && isfinite(alpha))
-        *color = (struct cg_color){unit(r), unit(g), unit(b), unit(alpha)};
+    if (cg_active(context))
+        context->state.interpolation = quality;
+}
+
+static void set_paint(struct cg_color *paint, CGColorSpaceRef space, CGColorRef color,
+                      const CGFloat *components)
+{
+    CGFloat values[4];
+    size_t n = cg_read_components(space, components, values);
+    if (!n)
+        return;
+    // Cairo takes unpremultiplied RGBA even for gray. Keep the original
+    // space to know how many values to read on the next component update.
+    struct cg_color next = {
+        .red = values[0], .green = n == 1 ? values[0] : values[1],
+        .blue = n == 1 ? values[0] : values[2], .alpha = values[n],
+        .space = space, .color = color,
+    };
+    // The old color may own both the input components and the new space.
+    if (CFRetain(paint_owner(&next))) {
+        CFRelease(paint_owner(paint));
+        *paint = next;
+    }
+}
+
+static void set_space(struct cg_color *paint, CGColorSpaceRef space)
+{
+    if (CGColorSpaceRetain(space)) {
+        CFRelease(paint_owner(paint));
+        *paint = (struct cg_color){.alpha = 1, .space = space};
+    }
+}
+
+void CGContextSetFillColorSpace(CGContextRef c, CGColorSpaceRef space)
+{
+    if (cg_active(c))
+        set_space(&c->state.fill, space);
+}
+
+void CGContextSetStrokeColorSpace(CGContextRef c, CGColorSpaceRef space)
+{
+    if (cg_active(c))
+        set_space(&c->state.stroke, space);
+}
+
+void CGContextSetFillColor(CGContextRef c, const CGFloat *components)
+{
+    if (cg_active(c))
+        set_paint(&c->state.fill, c->state.fill.space, NULL, components);
+}
+
+void CGContextSetStrokeColor(CGContextRef c, const CGFloat *components)
+{
+    if (cg_active(c))
+        set_paint(&c->state.stroke, c->state.stroke.space, NULL, components);
+}
+
+void CGContextSetFillColorWithColor(CGContextRef c, CGColorRef color)
+{
+    if (cg_active(c))
+        set_paint(&c->state.fill, CGColorGetColorSpace(color), color, CGColorGetComponents(color));
+}
+
+void CGContextSetStrokeColorWithColor(CGContextRef c, CGColorRef color)
+{
+    if (cg_active(c))
+        set_paint(&c->state.stroke, CGColorGetColorSpace(color), color, CGColorGetComponents(color));
+}
+
+void CGContextSetGrayFillColor(CGContextRef c, CGFloat gray, CGFloat alpha)
+{
+    if (cg_active(c))
+        set_paint(&c->state.fill, cg_device_gray, NULL, (CGFloat[]){gray, alpha});
 }
 
 void CGContextSetRGBFillColor(CGContextRef c, CGFloat r, CGFloat g, CGFloat b, CGFloat alpha)
 {
     if (cg_active(c))
-        set_color(&c->state.fill, r, g, b, alpha);
+        set_paint(&c->state.fill, cg_device_rgb, NULL, (CGFloat[]){r, g, b, alpha});
 }
 
 void CGContextSetGrayStrokeColor(CGContextRef c, CGFloat gray, CGFloat alpha)
 {
-    CGContextSetRGBStrokeColor(c, gray, gray, gray, alpha);
+    if (cg_active(c))
+        set_paint(&c->state.stroke, cg_device_gray, NULL, (CGFloat[]){gray, alpha});
 }
 
 void CGContextSetRGBStrokeColor(CGContextRef c, CGFloat r, CGFloat g, CGFloat b, CGFloat alpha)
 {
     if (cg_active(c))
-        set_color(&c->state.stroke, r, g, b, alpha);
+        set_paint(&c->state.stroke, cg_device_rgb, NULL, (CGFloat[]){r, g, b, alpha});
 }
 
 void CGContextSetShouldAntialias(CGContextRef c, bool enabled)
@@ -385,7 +474,8 @@ static cairo_pattern_t *image_pattern(CGContextRef c, const struct cg_bitmap *im
     cairo_pattern_t *pattern = cairo_pattern_create_for_surface(surface);
     cairo_surface_destroy(surface);
     cairo_pattern_set_matrix(pattern, &m);
-    cairo_pattern_set_filter(pattern, image->interpolate ? CAIRO_FILTER_BILINEAR : CAIRO_FILTER_NEAREST);
+    bool interpolate = image->interpolate && c->state.interpolation != kCGInterpolationNone;
+    cairo_pattern_set_filter(pattern, interpolate ? CAIRO_FILTER_BILINEAR : CAIRO_FILTER_NEAREST);
     if (c->bitmap.data)
         cairo_pattern_set_extend(pattern, CAIRO_EXTEND_PAD);
     if (cairo_pattern_status(pattern) != CAIRO_STATUS_SUCCESS) {
@@ -414,7 +504,13 @@ static void draw_rect(CGContextRef c, CGRect rect, enum rect_operation op, CGIma
         return;
 
     CGPoint corners[4];
-    cg_transform_corners(rect, s->ctm, corners);
+    if (op != DRAW_IMAGE && CGRectIsInfinite(rect)) {
+        // Limit an unbounded fill/clear to this surface before Cairo converts
+        // the corners to fixed point. The existing clip still applies.
+        cg_transform_corners((CGRect){CGPointZero, c->size}, CGAffineTransformIdentity, corners);
+    } else {
+        cg_transform_corners(rect, s->ctm, corners);
+    }
     double x0 = corners[0].x, x1 = x0, y0 = corners[0].y, y1 = y0;
     for (size_t i = 0; i < 4; ++i) {
         if (!isfinite(corners[i].x) || !isfinite(corners[i].y))

@@ -28,7 +28,8 @@ CGContextRef CGBitmapContextCreateWithData(void *data, size_t width, size_t heig
                                            size_t stride, CGColorSpaceRef space, CGBitmapInfo info,
                                            CGBitmapContextReleaseDataCallback release, void *release_info)
 {
-    if (!cg_supported_bitmap_size(width, height) || bpc != 8 || !cg_valid_rgb32(info))
+    if (!cg_supported_bitmap_size(width, height) || bpc != 8 || !cg_valid_rgb32(info) ||
+        CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB)
         goto reject;
     struct cg_pixel_layout layout = cg_layout(info);
     if (!data && !stride)

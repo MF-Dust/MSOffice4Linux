@@ -15,14 +15,23 @@ $(error Install pkg-config and Cairo development files with PDF support)
 endif
 PDF_CFLAGS := $(shell $(PKG_CONFIG) --cflags cairo-pdf)
 PDF_LIBS := $(shell $(PKG_CONFIG) --libs cairo-pdf)
+ifeq (,$(shell $(PKG_CONFIG) --exists libpng && echo yes))
+$(error Install libpng development files with pkg-config support)
+endif
+PNG_CFLAGS := $(shell $(PKG_CONFIG) --cflags libpng)
+PNG_LIBS := $(shell $(PKG_CONFIG) --libs libpng)
 OBJS = $(OUT)/macho_run.o $(OUT)/bindings.o $(OUT)/vimage.o $(OUT)/vimage_converter.o \
-       $(OUT)/coregraphics.o $(OUT)/cgaffine.o $(OUT)/cgcontext.o $(OUT)/cgcontext_path.o $(OUT)/cgbitmap.o \
-       $(OUT)/cgcontext_clip.o $(OUT)/cf_object.o $(OUT)/cfdata.o
+       $(OUT)/coregraphics.o $(OUT)/cgcolor.o $(OUT)/cggeometry.o $(OUT)/cgaffine.o $(OUT)/cgcontext.o \
+       $(OUT)/cgcontext_path.o $(OUT)/cgpath.o $(OUT)/cgpath_stroke.o $(OUT)/cgbitmap.o $(OUT)/cgcontext_clip.o $(OUT)/cggradient.o \
+       $(OUT)/cgpng.o $(OUT)/cf_object.o $(OUT)/cfdata.o
 
 $(OUT)/macho-run: $(OBJS)
-	$(CXX) $(LDFLAGS) -o $@ $^ $(LLVM_LIBS) $(PDF_LIBS) -lm -pthread
+	$(CXX) $(LDFLAGS) -o $@ $^ $(LLVM_LIBS) $(PDF_LIBS) $(PNG_LIBS) -lm -pthread
 
-$(OUT)/cgcontext.o $(OUT)/cgcontext_path.o $(OUT)/cgcontext_clip.o $(OUT)/cgbitmap.o: CPPFLAGS += $(PDF_CFLAGS)
+$(OUT)/cgpng.o: CPPFLAGS += $(PNG_CFLAGS)
+
+$(OUT)/cgcontext.o $(OUT)/cgcontext_path.o $(OUT)/cgpath.o $(OUT)/cgcontext_clip.o $(OUT)/cgbitmap.o \
+$(OUT)/cggradient.o: CPPFLAGS += $(PDF_CFLAGS)
 
 $(OUT):
 	mkdir -p $@

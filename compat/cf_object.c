@@ -1,5 +1,4 @@
 #include "cf_internal.h"
-#include "include/CoreGraphics/CoreGraphics.h"
 #include <limits.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -35,6 +34,8 @@ void *cf_lookup(const void *key, enum cf_kind kind, bool retain)
 {
     if (!key)
         return NULL;
+    if ((kind == CG_SPACE || kind == CG_COLOR) && cg_constant_kind(key) == kind)
+        return (void *)key;
     pthread_mutex_lock(&lock);
     struct cf_object *obj = *find_locked(key);
     if (obj && ((kind != CF_ANY && obj->kind != kind) || (retain && obj->refs == LONG_MAX)))
@@ -69,9 +70,7 @@ static enum cf_kind constant_kind(CFTypeRef key)
 {
     if (key == kCFAllocatorSystemDefault || key == kCFAllocatorMalloc || key == kCFAllocatorNull)
         return CF_ALLOCATOR;
-    if (key == kCGColorSpaceSRGB)
-        return CF_STRING;
-    return CF_ANY;
+    return cg_constant_kind(key);
 }
 
 CFTypeRef CFRetain(CFTypeRef key)

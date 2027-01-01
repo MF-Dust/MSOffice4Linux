@@ -57,8 +57,11 @@ static int test_release(void)
 static int test_snapshot(void)
 {
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    REQUIRE(space);
     struct owner owner = {.data = calloc(3, 15)};
-    REQUIRE(space && owner.data);
+    if (!owner.data)
+        CGColorSpaceRelease(space);
+    REQUIRE(owner.data);
     CGContextRef c = CGBitmapContextCreateWithData(owner.data, 3, 3, 8, 15, space, bgra,
                                                    release_pixels, &owner);
     owner.context = c;
@@ -163,6 +166,51 @@ static CGImageRef source_image(CGColorSpaceRef space, bool interpolate)
                                      NULL, interpolate, kCGRenderingIntentDefault);
     CGDataProviderRelease(p);
     return image;
+}
+
+static int test_interpolation(void)
+{
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGImageRef sharp = source_image(space, false);
+    CGImageRef smooth = source_image(space, true);
+    uint8_t default_sharp[36], high_sharp[36], high_smooth[36], none_smooth[36];
+    CGContextRef c = CGBitmapContextCreate(NULL, 3, 3, 8, 0, space, bgra);
+    REQUIRE(space && sharp && smooth && c);
+
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationDefault);
+    CGContextDrawImage(c, CGRectMake(0, 0, 3, 3), sharp);
+    memcpy(default_sharp, CGBitmapContextGetData(c), sizeof(default_sharp));
+
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationHigh);
+    CGContextClearRect(c, CGRectMake(0, 0, 3, 3));
+    CGContextDrawImage(c, CGRectMake(0, 0, 3, 3), sharp);
+    memcpy(high_sharp, CGBitmapContextGetData(c), sizeof(high_sharp));
+    REQUIRE(!memcmp(default_sharp, high_sharp, sizeof(default_sharp)));
+
+    CGContextClearRect(c, CGRectMake(0, 0, 3, 3));
+    CGContextDrawImage(c, CGRectMake(0, 0, 3, 3), smooth);
+    memcpy(high_smooth, CGBitmapContextGetData(c), sizeof(high_smooth));
+    CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationNone);
+    CGContextClearRect(c, CGRectMake(0, 0, 3, 3));
+    CGContextDrawImage(c, CGRectMake(0, 0, 3, 3), smooth);
+    memcpy(none_smooth, CGBitmapContextGetData(c), sizeof(none_smooth));
+    REQUIRE(memcmp(high_smooth, none_smooth, sizeof(high_smooth)) != 0);
+    for (size_t i = 0; i < sizeof(none_smooth); i += 4) {
+        const uint8_t *p = none_smooth + i;
+        bool known = !memcmp(p, (uint8_t[]){0, 0, 255, 255}, 4) ||
+                     !memcmp(p, (uint8_t[]){0, 128, 0, 128}, 4) ||
+                     !memcmp(p, (uint8_t[]){255, 0, 0, 255}, 4) ||
+                     !memcmp(p, (uint8_t[]){0, 0, 0, 0}, 4);
+        REQUIRE(known);
+    }
+
+    CGContextRelease(c);
+    CGImageRelease(smooth);
+    CGImageRelease(sharp);
+    CGColorSpaceRelease(space);
+    return 0;
 }
 
 static int test_draw(void)
@@ -295,12 +343,20 @@ static int draw_pdf(void)
     CGContextDrawImage(pdf, CGRectMake(1, 2, 8, 6), image);
     CGContextSetAlpha(pdf, 0.5);
     CGContextDrawImage(pdf, CGRectMake(17, 8, 8, 6), image);
+    CGImageRef crop = CGImageCreateWithImageInRect(image, CGRectMake(2, 2, 5, 4));
     CGImageRelease(image);
+    REQUIRE(crop);
     CGContextFlush(pdf);
     CGContextSynchronize(pdf);
     REQUIRE(!CFDataGetLength(data));
     CGContextSetAlpha(pdf, 1);
     CGContextFillRect(pdf, CGRectMake(10, 1, 4, 5)); // Must be outside both image clips.
+    CGContextEndPage(pdf);
+    CGContextBeginPage(pdf, NULL);
+    // One red row above three rows of blue and transparent pixels.
+    // The translation survives the page change. Release before PDF output.
+    CGContextDrawImage(pdf, CGRectMake(1, 2, 5, 4), crop);
+    CGImageRelease(crop);
     CGContextRelease(pdf);
     REQUIRE(CFDataGetLength(data) > 10);
     const UInt8 *bytes = CFDataGetBytePtr(data);
@@ -314,7 +370,8 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "images"))
         return draw_pdf();
-    if (argc != 1 || test_snapshot() || test_release() || test_layouts() || test_draw() || test_invalid())
+    if (argc != 1 || test_snapshot() || test_release() || test_layouts() || test_interpolation() ||
+        test_draw() || test_invalid())
         return 1;
     printf("CGBITMAP_OK\n");
     return 0;

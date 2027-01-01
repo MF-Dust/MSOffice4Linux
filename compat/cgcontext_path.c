@@ -257,6 +257,25 @@ void CGContextStrokePath(CGContextRef c)
     CGContextDrawPath(c, kCGPathStroke);
 }
 
+static void draw_ellipse(CGContextRef c, CGRect rect, CGPathDrawingMode mode)
+{
+    if (cg_drawable(c)) {
+        CGContextBeginPath(c);
+        CGContextAddEllipseInRect(c, rect);
+        CGContextDrawPath(c, mode);
+    }
+}
+
+void CGContextFillEllipseInRect(CGContextRef c, CGRect rect)
+{
+    draw_ellipse(c, rect, kCGPathFill);
+}
+
+void CGContextStrokeEllipseInRect(CGContextRef c, CGRect rect)
+{
+    draw_ellipse(c, rect, kCGPathStroke);
+}
+
 void CGContextStrokeRectWithWidth(CGContextRef c, CGRect rect, CGFloat width)
 {
     if (!cg_drawable(c) || !isfinite(width) || width <= 0)

@@ -60,6 +60,16 @@ static int test_stack(void)
     CGContextRef other = CGPDFContextCreate(sink, NULL, NULL);
     REQUIRE(c && other);
     CGDataConsumerRelease(sink);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationDefault);
+    CGContextSetInterpolationQuality(c, kCGInterpolationHigh);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationHigh);
+    CGContextSaveGState(c);
+    CGContextSetInterpolationQuality(c, kCGInterpolationNone);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationNone);
+    CGContextRestoreGState(c);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationHigh);
+    CGContextSetInterpolationQuality(c, kCGInterpolationMedium);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationMedium);
     CGContextBeginPage(c, NULL);
     CGContextBeginPage(other, NULL);
     CGContextSaveGState(other);
@@ -89,6 +99,7 @@ static int test_stack(void)
     }
     CGContextRelease(c);
     REQUIRE(CFDataGetLength(data) == length && CFGetRetainCount(data) == 1);
+    REQUIRE(CGContextGetInterpolationQuality(c) == kCGInterpolationDefault);
     CFRelease(data);
     return 0;
 }

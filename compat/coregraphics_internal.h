@@ -10,6 +10,7 @@ struct cg_pixel_layout {
 };
 
 bool cg_valid_rgb32(CGBitmapInfo info);
+bool cg_supported_bitmap_size(size_t width, size_t height);
 // Only for previously validated four-channel formats.
 struct cg_pixel_layout cg_layout(CGBitmapInfo info);
 
@@ -24,7 +25,23 @@ struct cg_bitmap {
 };
 
 const struct cg_bitmap *cg_image_bitmap(CGImageRef image);
-bool cg_is_device_rgb(CGColorSpaceRef space);
+// Pass a retained provider. First access may call guest code. The returned
+// bytes stay valid until the provider is released.
+const UInt8 *cg_provider_bytes(CGDataProviderRef, size_t *size);
+// Only the creator may fill a new buffer before handing it to other code.
+CGDataProviderRef cg_provider_create_buffer(size_t size, UInt8 **bytes);
+// Compare two validated spaces. Device, generic and sRGB are distinct.
+bool cg_same_color_space(CGColorSpaceRef, CGColorSpaceRef);
+extern CGColorSpaceRef const cg_device_gray;
+extern CGColorSpaceRef const cg_device_rgb;
+
+// Copy and clamp gray+alpha or RGB+alpha. Return the index of alpha, or 0 on error.
+size_t cg_read_components(CGColorSpaceRef, const CGFloat *components, CGFloat values[4]);
+
+static inline CGFloat cg_unit(CGFloat value)
+{
+    return value < 0 ? 0 : value > 1 ? 1 : value;
+}
 
 bool cg_transform_finite(CGAffineTransform t);
 long double cg_determinant(CGAffineTransform t);

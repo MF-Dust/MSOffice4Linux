@@ -9,6 +9,7 @@ struct quad { CGPoint p[4]; };
 
 struct cg_clip {
     cairo_path_t *path; // A snapshot of the current path, or a rectangle union.
+    cairo_path_t *flat; // Approximate curved boundaries only for bounds queries.
     struct quad *rects;
     size_t count;
     cairo_antialias_t antialias;
@@ -19,6 +20,8 @@ static void release_clip(struct cg_clip *clip)
 {
     if (clip->path)
         cairo_path_destroy(clip->path);
+    if (clip->flat)
+        cairo_path_destroy(clip->flat);
     free(clip->rects);
 }
 
@@ -128,7 +131,20 @@ static void clip_path(CGContextRef c, bool even_odd)
         c->failed = true;
         return;
     }
-    intersect_clip(c, (struct cg_clip){.path = path, .even_odd = even_odd});
+    cairo_path_t *flat = NULL;
+    for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
+        if (path->data[i].header.type == CAIRO_PATH_CURVE_TO) {
+            flat = cairo_copy_path_flat(c->drawing);
+            if (flat->status != CAIRO_STATUS_SUCCESS) {
+                cairo_path_destroy(flat);
+                cairo_path_destroy(path);
+                c->failed = true;
+                return;
+            }
+            break;
+        }
+    }
+    intersect_clip(c, (struct cg_clip){.path = path, .flat = flat, .even_odd = even_odd});
 }
 
 void CGContextClip(CGContextRef c)
@@ -153,10 +169,16 @@ void CGContextClipToRects(CGContextRef c, const CGRect *rects, size_t count)
         return;
     }
     size_t used = 0;
+    bool unbounded = false;
+    bool singular = cg_determinant(c->state.ctm) == 0;
     for (size_t i = 0; i < count; ++i) {
         CGRect r = rects[i];
         if (CGRectIsNull(r))
             continue;
+        if (CGRectIsInfinite(r)) {
+            unbounded = !singular;
+            continue;
+        }
         CGPoint *p = quads[used].p;
         cg_transform_corners(r, c->state.ctm, p);
         for (int j = 0; j < 4; ++j) {
@@ -165,7 +187,7 @@ void CGContextClipToRects(CGContextRef c, const CGRect *rects, size_t count)
                 return;
             }
         }
-        if (CGRectIsEmpty(r) || !cg_determinant(c->state.ctm))
+        if (CGRectIsEmpty(r) || singular)
             continue;
         // Wind every rectangle the same way, even with negative dimensions.
         // The nonzero rule then covers overlaps exactly once.
@@ -175,6 +197,12 @@ void CGContextClipToRects(CGContextRef c, const CGRect *rects, size_t count)
             p[3] = tmp;
         }
         ++used;
+    }
+    if (unbounded) {
+        // The union covers every page. Only the pending path is consumed.
+        free(quads);
+        cairo_new_path(c->drawing);
+        return;
     }
     intersect_clip(c, (struct cg_clip){.rects = quads, .count = used});
 }
@@ -362,7 +390,10 @@ static bool scan_clips(CGContextRef c, size_t count, struct bounds *out)
     size_t capacity = 2;
     for (size_t i = 0; i < count; ++i) {
         const struct cg_clip *clip = &c->clips[i];
-        size_t extra = clip->path ? (size_t)clip->path->num_data : 4*clip->count;
+        if (!out && clip->flat)
+            return false; // Always submit original curves to the drawing backend.
+        const cairo_path_t *path = clip->flat ? clip->flat : clip->path;
+        size_t extra = path ? (size_t)path->num_data : 4*clip->count;
         if (extra > SIZE_MAX/sizeof(struct edge) - capacity) {
             if (!out)
                 c->failed = true;
@@ -386,7 +417,7 @@ static bool scan_clips(CGContextRef c, size_t count, struct bounds *out)
     for (size_t i = 0; i < count; ++i) {
         const struct cg_clip *clip = &c->clips[i];
         if (clip->path)
-            add_path_edges(edges, &n, i+1, clip->path);
+            add_path_edges(edges, &n, i+1, clip->flat ? clip->flat : clip->path);
         for (size_t j = 0; j < clip->count; ++j) {
             const CGPoint *p = clip->rects[j].p;
             for (int k = 0; k < 4; ++k)

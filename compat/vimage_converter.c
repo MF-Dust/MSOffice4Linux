@@ -20,7 +20,7 @@ static vImage_Error parse_layout(const vImage_CGImageFormat *format, struct cg_p
         (info & ~(kCGBitmapAlphaInfoMask | kCGBitmapByteOrderMask | kCGBitmapFloatComponents)))
         return kvImageInvalidImageFormat;
 
-    // Default sRGB, named sRGB and device RGB share the same component values here.
+    // The supported RGB spaces share component values here, without ICC conversion.
     if ((format->colorSpace && CGColorSpaceGetModel(format->colorSpace) != kCGColorSpaceModelRGB) ||
         format->decode || format->bitsPerComponent != 8)
         return kvImageUnsupportedConversion;
@@ -242,8 +242,8 @@ vImage_Error vImageBuffer_InitWithCGImage(vImage_Buffer *buf, vImage_CGImageForm
     } else {
         // For stride selection only, the transitional framework groups
         // unspecified RGB with device RGB. Pixel values are unaffected.
-        bool device = !target->colorSpace || cg_is_device_rgb(target->colorSpace);
-        bool native_stride = copy && cg_is_device_rgb(native.colorSpace) == device;
+        CGColorSpaceRef space = target->colorSpace ? target->colorSpace : cg_device_rgb;
+        bool native_stride = copy && cg_same_color_space(native.colorSpace, space);
         error = allocate_image(&out, native_stride);
         if (error)
             return report(__func__, flags, error);
