@@ -5,6 +5,11 @@
 > 注：历史报告正文中提及的同阶段文件名（如 `M4-BLOCKERS.md`）均位于同一里程碑子目录内；跨阶段引用路径以本索引为准。
 
 独立运行器（不使用 Darling）：[D5 应用启动阻塞清单](d5/D5-STARTUP.md) · [系统安装名和导入统计](d5/D5-SYSTEM-LIBRARIES.tsv)
+- 方案 C 执行进度与台账：[进度登记与文件所有权](PROGRESS.md) · [去重阻塞台账](BLOCKERS.md) · [执行计划](../docs/WORD-EXECUTION-PLAN.md)
+- 独立层阶段报告（自建与宿主证据；真实 Office 未执行）：
+  - D9：[D9 验收](d9/D9-ACCEPTANCE.md) · [D9.1/D9.3 说明](d9/d91-d93-notes.md) · [D9.2 TLS](d9/d92-notes.md) · [D9.4 证据说明](d9/d94-evidence-notes.md) · [D5 元数据差异](d9/D5-METADATA-DELTA.md) · [绑定差异汇总](d9/BINDING-DELTA-SUMMARY.md) · [D9.5 复用报告](d9/D9.5-REUSE.md) · [OOXML 工具说明](d9/ooxml-notes.md)
+  - D10–D17：[D10 验收](d10/D10-ACCEPTANCE.md) · [D11 验收](d11/D11-ACCEPTANCE.md) · [D12 状态](d12/D12-STATUS.md)（[异常桥](d12/d12-unwind-bridge.md)、[guard/new](d12/d12-notes.md)） · [D13 验收](d13/D13-ACCEPTANCE.md) · [D14 状态](d14/D14-STATUS.md) · [D15 状态](d15/D15-STATUS.md)（[细节](d15/d15-notes.md)） · [D16 状态](d16/D16-STATUS.md) · [D17 状态](d17/D17-STATUS.md)
+  - D19 / D20 与横向：[D19 状态](d19/D19-STATUS.md) · [D20 状态](d20/D20-STATUS.md) · [CommonCrypto/libresolv/横向状态](horizontal/HORIZONTAL-STATUS.md)（[细节](horizontal/crypto-accel-notes.md)） · [CF 补充（plist/字符集/URL）](cf/cf-extra-notes.md)
 
 ## 里程碑总览
 

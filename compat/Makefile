@@ -25,17 +25,16 @@ $(error Install ICU development files with pkg-config support)
 endif
 ICU_CFLAGS := $(shell $(PKG_CONFIG) --cflags icu-i18n icu-uc)
 ICU_LIBS := $(shell $(PKG_CONFIG) --libs icu-i18n icu-uc)
-OBJS = $(OUT)/macho_run.o $(OUT)/loader.o $(OUT)/preflight.o $(OUT)/lifecycle.o $(OUT)/tls.o \
-       $(OUT)/libsystem_extra.o $(OUT)/posix_abi.o $(OUT)/common_libs.o $(OUT)/cxx_abi.o \
-       $(OUT)/macho_exports.o $(OUT)/macho_path.o $(OUT)/bindings.o $(OUT)/vimage.o $(OUT)/vimage_converter.o \
-       $(OUT)/coregraphics.o $(OUT)/cgcolor.o $(OUT)/cggeometry.o $(OUT)/cggeometry_dict.o $(OUT)/cgaffine.o \
-       $(OUT)/cgcontext.o $(OUT)/cgcontext_path.o $(OUT)/cgpath.o $(OUT)/cgpath_stroke.o $(OUT)/cgbitmap.o \
-       $(OUT)/cgcontext_clip.o $(OUT)/cggradient.o $(OUT)/cgpng.o $(OUT)/cf_object.o $(OUT)/cf_type.o \
-       $(OUT)/cfarray.o $(OUT)/cfdictionary.o $(OUT)/cfnumber.o $(OUT)/cfuuid.o $(OUT)/cfdate.o \
-       $(OUT)/cftimezone.o $(OUT)/cfdata.o $(OUT)/cfstring.o $(OUT)/cfstring_find.o $(OUT)/cfurl.o \
-       $(OUT)/threading.o $(OUT)/blocks_runtime/runtime.o $(OUT)/blocks_runtime/data.o $(OUT)/cg_extra.o \
-       $(OUT)/cg_jpeg.o $(OUT)/objc_rt.o $(OUT)/coretext_min.o $(OUT)/cf_extra.o $(OUT)/cf_runloop_min.o \
-       $(OUT)/unwind_macho.o $(OUT)/foundation_min.o $(OUT)/crypto_extra.o $(OUT)/md2_compat.o
+OBJS = $(OUT)/macho_run.o $(OUT)/loader.o $(OUT)/preflight.o $(OUT)/lifecycle.o $(OUT)/tls.o $(OUT)/libsystem_extra.o $(OUT)/posix_abi.o $(OUT)/common_libs.o $(OUT)/cxx_abi.o $(OUT)/macho_exports.o $(OUT)/macho_path.o $(OUT)/bindings.o \
+       $(OUT)/vimage.o $(OUT)/vimage_converter.o \
+       $(OUT)/coregraphics.o $(OUT)/cgcolor.o $(OUT)/cggeometry.o $(OUT)/cggeometry_dict.o $(OUT)/cgaffine.o $(OUT)/cgcontext.o \
+       $(OUT)/cgcontext_path.o $(OUT)/cgpath.o $(OUT)/cgpath_stroke.o $(OUT)/cgbitmap.o $(OUT)/cgcontext_clip.o $(OUT)/cggradient.o \
+       $(OUT)/cgpng.o $(OUT)/cf_object.o $(OUT)/cf_type.o $(OUT)/cfarray.o $(OUT)/cfdictionary.o \
+       $(OUT)/cfnumber.o $(OUT)/cfuuid.o $(OUT)/cfdate.o $(OUT)/cftimezone.o \
+$(OUT)/cfdata.o $(OUT)/cfstring.o $(OUT)/cfstring_find.o $(OUT)/cfurl.o
+OBJS += $(OUT)/threading.o $(OUT)/blocks_runtime/runtime.o $(OUT)/blocks_runtime/data.o \
+        $(OUT)/cg_extra.o $(OUT)/cg_jpeg.o $(OUT)/objc_rt.o $(OUT)/coretext_min.o $(OUT)/cf_extra.o $(OUT)/cf_runloop_min.o
+OBJS += $(OUT)/unwind_macho.o $(OUT)/foundation_min.o $(OUT)/crypto_extra.o $(OUT)/md2_compat.o
 CT_CFLAGS := $(shell $(PKG_CONFIG) --cflags fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
 CT_LIBS := $(shell $(PKG_CONFIG) --libs fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
 

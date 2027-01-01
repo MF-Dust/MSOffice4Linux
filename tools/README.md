@@ -8,6 +8,9 @@
 |---|---|---|
 | `macho_scan.py` | 纯标准库 Mach-O 静态依赖、导入/导出符号与闭包分析（schema v2） | `python3 tools/macho_scan.py "<App>.app" --arch x86_64 --darling-root opt/darling-m2/libexec/darling --json out.json --tsv out.tsv --tsv-libraries libs.tsv` |
 | `compat_imports.py` | 统计系统库导入并与[独立兼容层](../compat/README.md)的导出表对照 | `python3 tools/compat_imports.py --library Accelerate "<App>.app"` |
+| `compat_preflight.py` | 独立预检证据格式校验、比较、D5 历史 JSON 转换与静态绑定差异分析（纯标准库） | `python3 tools/compat_preflight.py check-schema preflight.json`；`compare a.json b.json`；`from-d5`；`delta --after-exports exp.tsv --out-md out.md` |
+| `ooxml_check.py` | 自建 OOXML `.docx`/`.xlsx`/`.pptx` 四项结构校验与语义摘要（只读、不修改源文件，纯标准库） | `python3 tools/ooxml_check.py sample.docx --expect-type docx` |
+| `compat_case_track.py` | 全量回归日志 PASS 用例集合、重复名、退出码、最终标记与基线逐项追踪核对 | `python3 tools/compat_case_track.py check full.log --rc-file full.rc --baseline d8-cases.txt --strict-order` |
 | `prune_runtime.py` | 审计并基于 Btrfs reflink 生成精简运行层 `opt/darling-slim` | [使用三应用扫描结果生成精简运行时](#生成精简运行时) |
 | `run_office_desktop.sh` | 在宿主 KDE Plasma（X11/XWayland）桌面启动 Word/Excel/PowerPoint，透传 DISPLAY/locale/XIM | `tools/run_office_desktop.sh word [--slim] [--prefix dprefix-m7] [--dry-run] [-- <doc>]` |
 | `open_running.m` | 来宾程序，向运行中的应用发送文档请求 | [通过启动器使用和单独构建](#powerpoint-已运行时打开本地文档) |
@@ -176,6 +179,40 @@ python3 tools/m3_symbolize.py "$report" --prefix "$prefix"
 ## `compat_startup.py` — 独立运行器的启动阻塞清单
 
 只读指定的 `.app` 和已保存的 `macho-run --exports` TSV，按主程序的递归依赖图报告 D4 加载器限制、系统安装名和强弱导入。不调用 Darling 或运行来宾。见[命令示例](../compat/README.md#只读检查应用启动依赖)和[三款应用分析](../reports/d5/D5-STARTUP.md)。
+
+## `compat_preflight.py` — 预检证据与静态差异工具
+
+与 `macho-run --preflight [--json FILE] TRUSTED_MACH_O` 配套。预检只解析、发现、非执行映射（从不赋 `PROT_EXEC` 权限）、rebase、绑定和表/TLS 验证，不调用任何来宾地址；JSON 的 `evidence_kind` 严格区分 `历史静态推断 / 当前解析实测 / 自建执行 / 真实执行`。
+
+```bash
+make -C compat
+build/compat/macho-run --exports > /tmp/exp.tsv
+# 对自建可信样本运行非执行预检
+build/compat/macho-run --preflight --json /tmp/pf.json tests/build/hello || true
+python3 tools/compat_preflight.py check-schema /tmp/pf.json
+python3 tools/compat_preflight.py compare /tmp/pf.json /tmp/pf.json
+# 基于已存 D5 元数据与当前导出快照计算静态绑定差异（历史静态推断，不扫描 Office）
+python3 tools/compat_preflight.py delta --d5-tsv reports/d5/D5-SYSTEM-LIBRARIES.tsv \
+  --d5-json-dir logs/loader-d5-wsvGuvoU --after-exports /tmp/exp.tsv --out-md /tmp/delta.md
+```
+
+合成测试：`python3 -B tests/test_compat_preflight.py`（23 项，自包含，不需要 `logs/` 或 SDK）。真实 Office 预检需按方案 3.3 单独确认路径与只读范围。
+
+## `ooxml_check.py` 与自建样例生成器
+
+`tests/compat/ooxml_gen.py` 生成字节级确定性的自建 W0–W4、E0–E4、P0–P4 样例（无宏、未加密、内嵌自造 PNG）。`tools/ooxml_check.py` 检查 ZIP 完整性、`[Content_Types].xml`、OPC 关系闭合与越界目标、`r:id` 引用、XML 合法性与外部实体声明，并给出 `source_sha256`（只用于核对源文件未改动）和 `semantic_summary`（不受 ZIP 压缩级别与时间戳影响的语义内容，PPTX 页序按 `p:sldIdLst` 关系而非文件名解析）。
+
+```bash
+python3 tests/compat/ooxml_gen.py /tmp/ooxml
+python3 tools/ooxml_check.py /tmp/ooxml/W1.docx --expect-type docx
+python3 -B tests/test_ooxml_check.py
+```
+
+不计算公式、不做完整 XSD 校验或排版渲染，也不证明真实 Office 已能打开这些样例。
+
+## `compat_case_track.py` — 回归用例集合核对
+
+检查回归日志是否包含重复 `PASS` 名、`FAIL` 行、非零 `failed` 汇总、缺失最终标记 `COMPAT_RESULT PASS` 或 `.rc` 非 0，并可用 `--baseline` 验证历史用例（如 D8 的 211 项）一个不少且相对顺序不变（`--strict-order`）。比较两套编译器日志用 `compare A.log B.log`（默认比较 PASS 集合，加 `--require-same-order` 同时比较顺序）。含随机临时目录或耗时的非 PASS 行不要求字节相同。自测：`python3 -B tests/test_compat_case_track.py`。
 
 ## `macho_scan.py` 详解 — Mach-O 静态依赖分析工具
 

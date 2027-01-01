@@ -394,7 +394,30 @@ cmp "$D/gcc.exports" "$D/clang.exports"
 
 ### 10.4 进度登记与重新排期
 
-每个阶段只使用“待开始、进行中、部分验证、阻塞、通过”五种状态。第一轮开始时为每阶段建一行：`阶段｜负责人｜依赖｜目标样例｜当前状态｜最近证据｜未决授权｜下一动作`。代码写完但缺运行证据时标为“部分验证”；下一阶段的探索工作不改变上一阶段的状态。
+每个阶段只使用“待开始、进行中、部分验证、阻塞、通过”五种状态。
+
+**本轮实际进度登记位置**：完整的逐行进度登记、文件所有权、基线备份与每次状态变更说明见 [`reports/PROGRESS.md`](../reports/PROGRESS.md)，11 字段去重阻塞台账见 [`reports/BLOCKERS.md`](../reports/BLOCKERS.md)，阶段验收/状态报告索引见 [`reports/INDEX.md`](../reports/INDEX.md)。下表为**当前会话最终快照**（状态只取本节规定的五种状态；`通过` 仅限各行注明的自建/宿主/元数据范围，绝不外推到未授权的真实 Office 操作；真实 Office 执行 D26–D32 与 GUI 显示/Xvfb 未授权、未执行；D9.4d 对授权 A 路径 Word 的只读非执行预检已单独获授权并实测（D25 仍未通过））：
+
+| 阶段 | 当前状态 | 本轮实测证据与未闭合边界摘要 |
+|---|---|---|
+| D1–D8 | 通过 | D8 原 211 项在最终 `tests/test_compat.sh` 中逐项按序保留（0 缺失、0 乱序） |
+| D9 | 通过 | 五子项有结果：`reports/d9/D9-ACCEPTANCE.md`；D9.4d 后经用户“`A 同意`”单独授权完成真实 Word 16.16.27 只读非执行预检（`d9/D9.4d-REAL-PREFLIGHT.md`，工具交付通过；被检 Word 预检结果为 `ok:false` 受阻） |
+| D10 | 通过 | `posix` 32/32（GCC/Clang），Darwin errno/open/stat/dirent/timeval/clock 转换与无 fd 增长实测；`reports/d10/D10-ACCEPTANCE.md` |
+| D11 | 通过 | `thread` 12/12（skipped=0，与真 TLS/生命周期联测），宿主 TSan 与 ASan 均 PASS；`reports/d11/D11-ACCEPTANCE.md` |
+| D12 | 部分验证 | `cxx` 22/22 + `unwind` 19/19（跨库非标准库类型异常抛出/捕获/继承偏移/重抛/guard 重试已实测，50 轮 ASan 卸载循环通过）；`libc++` 标准库本体仅命中 26/406、`MODE_DWARF` 显式拒载；`reports/d12/D12-STATUS.md` |
+| D13 | 通过 | `commonlib` 16/16（含 0 网络连接与本地 canary 零泄漏）、OOXML 生成/结构校验 15 tests OK；`reports/d13/D13-ACCEPTANCE.md` |
+| D14 | 部分验证 | 最小原型过了 D14 原文自建子项（`objc` 11/11）；Word `libobjc` 静态命中 39/93，协议/ARC/weak/ObjC 异常未支持且前置 D12 未全量通过；`reports/d14/D14-STATUS.md` |
+| D15 | 部分验证 | 最小 Foundation 桥原型 11 类 `foundation` 38/38（含 ASan）；Word `Foundation` 强导入在 Foundation ordinal 下仅 4/189；`reports/d15/D15-STATUS.md` |
+| D16 | 部分验证 | `cfrunloop` 8/8（RunLoop/Timer/Source/Observer/PerformBlock/本地通知）与宿主 ASan/TSan 均过；`NSFileManager` 与 Foundation 文件/RunLoop 桥未做；`reports/d16/D16-STATUS.md` |
+| D17 | 部分验证 | CF 补齐（PropertyList/CharacterSet/URL 百分号 17 绑 16 命中）与显式 CF↔NS 桥通过；非完全 toll-free 指针桥，Word CF 命中 209/596；`reports/d17/D17-STATUS.md` |
+| D18 | 待开始 | 未实现 `CFBundle*` 与 Bundle 资源查找；Q 的 XML PropertyList 解析已就绪可作为 `Info.plist` 读取基础 |
+| D19 | 部分验证 | 新增 15 个 CG 绑定（JPEG 严格解码/mask/layer/blend/透明度层/PDF URL）14/14 像素与 PDF 断言通过；图案/CMYK/PDF 页面渲染等未实现；`reports/d19/D19-STATUS.md` |
+| D20 | 部分验证 | 回退/排版/UTF-16 簇光标/断行/屏幕-PDF 容差自建通过（`coretext` 11/11）；字体枚举 `CTFontCollection` 未实现；`reports/d20/D20-STATUS.md` |
+| D21–D24 | 待开始 | 未实现 AppKit 窗口/视图/响应链、Linux 显示后端、输入法/剪贴板与图层合成；X11/GUI 显示会话测试未授权 |
+| D25 | 待开始 | D9.4d 提前只读诊断已测得**当前首阻塞**（`当前解析实测`）：主程序 `parse_id` 强加载 `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` `unsupported library`；正式 D25 未通过（另有 31 个强必需库未认可、bind 流静态 3,035 强导入未命中），**不进入 D26** |
+| D26–D30（含 Word 交互、DOCX、稳定性） | 待开始 | 真实 Word 执行与 GUI 未授权未执行；自建 W0–W4 夹具与 `tools/ooxml_check.py` 已就绪，不能据夹具宣称通过 |
+| D31–D32（Excel / PowerPoint） | 待开始 | 真实应用未授权未执行；自建 E0–E4 / P0–P4 样例与校验器已就绪（含公式文本与页序关系检查） |
+| 发布（打包/安装/回滚/维护） | 待开始 | 干净检出（无 `upstream/`、`logs/`）自建回归各 507/507 已验证；发布物打包、依赖安装、真实桌面关联与 git 提交/推送均未授权未执行 |
 
 从 D10 起每轮以一个真实缺口或一组同语义接口为单位；优先短周期验证。D9、D12、D14、D18、D24、D25、D29、D30、D31、D32 后重新估算：按解析、ABI、UI、应用工作流分别统计近期完成样例的耗时、返工量和未决外部依赖。缺少相似已完成样例时先安排可行性验证，不用导入符号数量线性推算工期。目标 ABI 不兼容、图形后端不可用或授权服务受阻时暂停相关路线并提交备选决策。
 

@@ -153,6 +153,90 @@ python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"])' "$o
 
 静态清单的加载器限制沿用 D4 基线，其中的弱定义、弱绑定、框架路径、链接、搜索路径、循环和重导出等标记不代表 D6–D8 仍会拒绝这些特性。它不改变加载器规则，不能证明程序已能启动。详见 [D5 三款应用实测清单、字段和限制](../reports/d5/D5-STARTUP.md) 与 [系统库明细](../reports/d5/D5-SYSTEM-LIBRARIES.tsv)。合成测试：`python3 -B tests/test_compat_startup.py`、`bash tests/test_macho_scan.sh`、`bash tests/test_macho_scan_m1.sh`。
 
+## 生命周期、线程局部变量与非执行预检（D9）
+
+### 终止器与退出协调（D9.1 / D9.3）
+
+- 支持 `S_MOD_TERM_FUNC_POINTERS`（8 字节指针对齐的函数指针表）。全图重定位与绑定完成后、**第一个构造函数之前**统一快照并验证所有初始化表与终止表目标落在各映像可执行 `__text` 内；任何后置坏表都在 0 个初始化器执行的情况下以退出码 `126`、单行 `macho-run:` 诊断拒绝。
+- 退出路径区分：`main` 正常返回（保留非零返回码）、显式 `exit`（执行最终化并 flush stdio）、`_exit`/`_Exit`（不执行析构、不 flush）、加载失败（`126`）与异常中止。最终化回调与静态终止器只执行一次，且只针对已完成初始化的映像。
+- 绑定 `__cxa_atexit`、`__cxa_finalize`、`atexit` 及上述退出函数。`__cxa_atexit`/`atexit` 按 LIFO 执行（每条注册最多一次、先标记已执行再解锁调用回调、回调内新注册项按 LIFO 紧接执行），然后按映像完成初始化的逆序、每个终止表内逆槽序执行 `__mod_term_func`（与 Darwin dyld2 底部注册静态终止器的规则一致）。`__cxa_finalize(dso)` 非空时只按精确 `dso` 指针清理匹配的 `__cxa_atexit` 项（`atexit` 项按所在映像基址匹配），不触发静态终止器；`__cxa_finalize(NULL)` 清理全部剩余项。`atexit_b` 未绑定。
+
+### 线程局部变量（D9.2）
+
+- 支持 `MH_HAS_TLV_DESCRIPTORS`、`S_THREAD_LOCAL_REGULAR`（初值与重定位后的指针初值）、`S_THREAD_LOCAL_ZEROFILL`、`S_THREAD_LOCAL_VARIABLES`（24 字节描述符）与 `S_THREAD_LOCAL_VARIABLE_POINTERS`；导出表支持 `KIND_THREAD_LOCAL`（`0x01`）并拒绝与 `REEXPORT` 组合的标志。
+- 每个描述符的 thunk 指向本运行器自带的汇编跳板：返回地址放在 `%rax`，保留 `rdi/rsi/rdx/rcx/r8–r11` 与 `xmm0–xmm7`（与 Darwin `tlv_get_addr` 的调用约定一致）。每个线程首次访问某映像的 TLS 时按模板最大对齐分配并复制该映像已 rebase 的模板区间；线程退出时经宿主 `pthread` TSD 析构释放各块。
+- 绑定 `__tlv_bootstrap`（已被描述符初始化覆盖）。`S_THREAD_LOCAL_INIT_FUNCTION_POINTERS`（`0x15`）继续以 `thread-local initializer callbacks are unsupported` 拒绝；非法偏移、越界、非文件后备初值、未对齐、只读描述符段或重复描述符注册均在运行前拒绝且不做部分写入。D11 另提供 `__cxa_thread_atexit`/`_tlv_atexit` 线程析构绑定（见下节）。
+
+### 非执行预检（D9.4）
+
+`macho-run --preflight [--json FILE] TRUSTED_MACH_O` 共享正常加载的发现、预算、映射、rebase、绑定和表/TLS 验证代码，但**从不赋予 `PROT_EXEC` 权限、从不调用任何来宾地址**（不运行构造函数、`main`、终止器或描述符 thunk）。ok 时退出 0，拒绝时退出 126 并在 JSON 的 `stopped_at` 给出首个失败阶段、分类、安装名/符号与强弱性以及 `unreached_stages`。JSON 不含绝对临时路径或内存地址，相同输入在不同工作目录或相对/绝对调用下输出逐字节相同。使用工具见 [`tools/compat_preflight.py`](../tools/README.md#compat_preflightpy--预检证据与静态差异工具)。对真实应用的预检需另行授权。
+
+## POSIX、文件、时间与内存子集（D10）
+
+按完整安装名 `/usr/lib/libSystem.B.dylib` 与精确 Mach-O 符号绑定一组 POSIX/C 包装（详见 [`reports/d10/D10-ACCEPTANCE.md`](../reports/d10/D10-ACCEPTANCE.md)），明确做 Darwin ↔ Linux ABI 转换而非透传：
+
+- `open`/`openat`/`fcntl` 标志位逐位转换（如 Darwin `O_CREAT=0x200` 不会误当 Linux `O_TRUNC`）；Darwin `errno` 编号映射（如 `EAGAIN=35` 而非 Linux 11），`__error`、`strerror`、`strerror_r`、`perror` 按 Darwin 错误码工作。
+- `stat`/`lstat`/`fstat`（含 `$INODE64` 变体）按 144 字节 Darwin LP64 布局逐字段填写；`opendir`/`readdir`/`closedir`/`rewinddir` 返回不透明句柄并填充 Darwin `dirent` 布局。
+- `gettimeofday`（32 位 `tv_usec` 字段转换）、`clock_gettime`/`clock_getres`（Darwin `CLOCK_*` ID 映射）、`localtime_r`/`gmtime_r`/`mktime`/`timegm`/`strftime` 等按 Darwin 结构处理；提供 `posix_memalign`、`arc4random*`、`getentropy`、字符串/内存、`qsort`/`bsearch`/`snprintf`/`strtol` 等子集。
+- `mprotect`、`statfs`、socket 函数等未绑定（保持强导入缺失报错），保留原有私有匿名非执行 `mmap` 限制。本运行器不是沙箱，来宾文件描述符即宿主进程 fd。
+
+## pthread、Blocks 与最小队列（D11）
+
+按 `/usr/lib/libSystem.B.dylib` 绑定一组 `pthread_*`、Blocks 和最小调度接口（70 条绑定，详见 [`reports/d11/D11-ACCEPTANCE.md`](../reports/d11/D11-ACCEPTANCE.md)）：
+
+- `pthread_create/join/detach/exit/self/equal/main_np` 与属性、TSD 析构（含 `__cxa_thread_atexit`/`_tlv_atexit` 的每线程析构链）。Darwin 的锁/条件变量/once 结构体布局不直接复用宿主内存布局，而用侧表映射到宿主同步对象；`pthread_*` 返回 Darwin 错误码（如 `EBUSY=16`、`ETIMEDOUT=60`）。支持 `pthread_once`、互斥锁（含递归/错误检查类型）、条件变量（含 monotonic clock 属性）。与 D9.2 联测来宾线程的 TLS 初始化与退出清理。
+- Blocks 复用本地 LLVM compiler-rt 附带的 MIT 许可证 `BlocksRuntime` 源码（`compat/blocks_runtime/`，带许可证文本与来源说明，不依赖 Darling 运行环境），支持 `Block_copy`/`Block_release`、栈块拷堆、`__block` 捕获与多线程引用计数。
+- 自建最小队列/信号量：串行队列 FIFO、`dispatch_sync`/`dispatch_async`、`dispatch_get_main_queue`（任务仅在主线程 `dispatch_main` 泵循环中执行）、全局并发队列、`dispatch_suspend`/`dispatch_resume`、`dispatch_semaphore_*`。
+- 明确不绑定：`pthread_cancel`（不在未验证来宾帧上做强取消）、`dispatch_source_*` 等未实现接口。`pthread_exit` 用非局部跳转回线程入口清理，不展开来宾 C++ 局部自动对象析构（属 D12 边界）。
+
+## C++ 局部静态量、new/delete 与跨库异常子集（D12，部分）
+
+- 局部静态量与内存：绑定 `__cxa_guard_acquire/release/abort`（本模块统一 provider，按 Itanium 首字节初始化标志语义实现多线程单次初始化、构造失败 `abort` 重试与嵌套初始化不死锁）和常用 `operator new/delete`（`malloc`/`posix_memalign`/`free` 实现；普通 new 内存不足时输出诊断并 `abort` 而不抛越界异常，nothrow 版返回 `NULL`），以及 `__cxa_pure_virtual` 明确报错中止。
+- **跨库 C++ 异常桥（已在自建非标准库类型上验证）**：`compat/unwind_macho.cpp` 把 Mach-O `__unwind_info`（compact unwind）中的 `RBP_FRAME`/`STACK_IMMD`/`STACK_IND` 条目转换成 `absptr` 编码的 DWARF CIE/FDE（LSDA 指向已重定位的原地位），在绑定完成后通过 `libgcc_s` 的 `__register_frame` 注册，并在 `Image` 析构 `munmap` 前先 `__deregister_frame` 再释放内存。异常 ABI 固定绑定到 `dlopen` 解析的宿主 **`libstdc++.so.6` + `libgcc_s.so.1`**（`__cxa_throw`/`__cxa_begin_catch`/`__cxa_end_catch`/`__cxa_allocate_exception`/`__cxa_rethrow`/`__gxx_personality_v0` 等按 D5 记录放在 `/usr/lib/libc++.1.dylib` 安装名下，`_Unwind_Resume` 在 `libSystem` 下），并提供基础类型 `typeinfo` 与 `type_info` vtable，不混用 `libc++abi`。
+- **异常桥边界（显式）**：支持跨 2–3 层 dylib 的 `int`、自定义非平凡析构/拷贝类、继承 `Base&`、非二义多重继承非零偏移基类、`throw;` 重抛与 guard 构造失败自动重试；要求异常在来宾栈内 catch（抛穿宿主 `main` 的 C++ 调用帧会走 `terminate`/`SIGABRT`）。含 `UNWIND_X86_64_MODE_DWARF`（`0x04`）条目的映像**整个在加载期以 `rc=126` 拒绝**而不注册残缺表。未绑定 `std::exception`/`std::runtime_error` 构造器与 `__ZTISt*`（`catch(...)` 在来宾内可用），`libc++.1.dylib` 标准库本体仍未提供（406 强导入仅命中 26 个；`mbstate_t` 128B vs 8B 与 libc++ 头版本布局差异使其不能盲目直绑）。详见 [`reports/d12/D12-STATUS.md`](../reports/d12/D12-STATUS.md) 与 [`d12-unwind-bridge.md`](../reports/d12/d12-unwind-bridge.md)。
+
+## 压缩、数据库与 XML 子集（D13）与自建 OOXML 工具
+
+按完整安装名绑定三组宿主库适配（198 条绑定，详见 [`reports/d13/D13-ACCEPTANCE.md`](../reports/d13/D13-ACCEPTANCE.md)）：
+
+- `/usr/lib/libz.1.dylib`（zlib-ng）：`compress2`/`uncompress`/`crc32`/`deflate*`/`inflate*`/`gz*` 等，112 字节 `z_stream` 布局核对。
+- `/usr/lib/libsqlite3.dylib`（SQLite 3.55）：打开/关闭、事务、`prepare/step/finalize`、`bind_*`/`column_*`、错误信息及 `sqlite3_malloc`/`sqlite3_free`/`sqlite3_mprintf` 等。释放必须使用匹配的 `sqlite3_free`，不得用 `free` 释放 SQLite 内存或释放借用指针。
+- `/usr/lib/libxml2.2.dylib`（libxml2 2.15）：解析、`xmlNode`/`xmlNs` 公开字段读取、`xmlNodeGetContent`/`xmlGetProp`、内存序列化、`xmlGetLastError` 等。所有解析包装强制 `XML_PARSE_NONET`，安装进程级外部实体拒绝 loader（本地文件主文档使用单次精确 URL 预算放行一次），拒绝远程 scheme 的 `xmlReadFile`；实测带 `NOENT` 的 HTTP XXE 与本地随机文件 XXE 外部实体连接数为 0 且不泄漏本地文件内容。`_xmlCleanupParser` 有意不绑定（保留进程全局表），`_xmlBufContent`/`_xmlBufUse` 仅静态绑定未做行为测试。
+
+自建 OOXML 样例与结构检查（服务 D13/D28–D32 夹具，不证明真实 Office 已运行）：
+
+```bash
+python3 tests/compat/ooxml_gen.py /tmp/ooxml
+python3 tools/ooxml_check.py /tmp/ooxml/W1.docx --expect-type docx
+```
+
+## Objective-C 最小原型运行时（D14，部分）
+
+提供一个自建的 Apple ABI 最小 ObjC 运行时（`compat/objc_rt.cpp` + loader hook，详见 [`reports/d14/D14-STATUS.md`](../reports/d14/D14-STATUS.md)）：
+
+- 在映射、rebase、绑定完成后、`seal` 前从 `__objc_classlist`/`__objc_catlist`/`__objc_nlcatlist` 注册类与分类并 intern 选择子（只写可写 `selrefs`）；`+load` 按依赖逐映像在该映像 `__mod_init_func` 之前运行；`+initialize` 首次发消息时按继承顺序执行一次。
+- `objc_msgSend` 系列使用尾跳汇编跳板，支持普通、`super`、结构体 `sret` 与 `long double` 返回 ABI；支持非脆弱 ivar 偏移、分类覆盖、`nil` 消息返回零、MRC `retain/release/autorelease` 与嵌套自动释放池、基础 `objc_getClass`/`class_*`/`method_*` 查询。
+- 原型自带测试根类 `Root`（不是完整 Apple `NSObject`）。**不支持**协议、ARC 全套（`objc_storeStrong` 等）、弱引用、Objective-C 异常、Block 捕获 ObjC 对象、Tagged pointer、`dlopen` 动态类追加；`@"..."` 常量字符串桥接与完整 Foundation 对象未包含在本模块（Foundation 桥接探索另行记录）。未知类查询返回空，未实现选择子或未注册 `isa` 输出诊断并中止，不伪造对象。Word 的 `libobjc` 强导入静态覆盖为 37/93。
+
+## Foundation 桥接、CFRunLoop 与 CF 补充（D15 / D16 / D17，部分）
+
+- **最小 Foundation 桥（`compat/foundation_min.cpp`，详见 [`reports/d15/D15-STATUS.md`](../reports/d15/D15-STATUS.md)）**：在 `objc_rt` 上提供 `NSObject`、`NSString`、`NSArray`/`NSMutableArray`、`NSDictionary`/`NSMutableDictionary`、`NSNumber`、`NSData`、`NSURL`、`NSAutoreleasePool` 共 10 个公开类与常量字符串类。支持 `@"..."` 字面量（绑定 `___CFConstantStringClassReference` 到对应 `class_t` 地址）的 UTF-16 长度/索引与代理对语义、跨库对象传递、自定义 CF 集合 callbacks 保证容器键复制与值持有（用 wrapper 的 retain/release 而非对非 CF 句柄调 `CFRetain`），`dealloc` 计数精确可观测，越界与 NULL 参数显式安全拒绝。通过显式 `guest_foundation_get_cf_object`/`guest_foundation_wrap_cf_object` 与底层 CF 对象转换（**禁止无条件指针强转当 toll-free 对象**）。类注册由 loader 在运行时（宿主静态构造完成后、来宾类注册前）显式触发，不依赖 `.init_array` 链接顺序。未实现 `NSError`/`NSMutableString`/`NSSet`、协议/ARC/weak、格式化 `stringWithFormat:` 与 fast enumeration 等；`Foundation` 的 Word 强导入仅命中 **4/189**（`NSObject` 另在 `libobjc` 同地址绑定）。
+- **CFRunLoop 与本地通知（`compat/cf_runloop_min.cpp`，54 条绑定，详见 [`reports/d16/D16-STATUS.md`](../reports/d16/D16-STATUS.md)）**：每线程 `CFRunLoop`、`RunInMode`（精确 `Finished/Stopped/TimedOut/HandledSource` 返回值）、Timer（一次性/重复、C 回调与 Blocks handler、失效后不再回调）、Source0（signal 唤醒跨线程 loop）、Observer 子集、`CFRunLoopPerformBlock`（跨线程块投递 FIFO 执行）与本地 `CFNotificationCenter` 单例（通知回调在锁外执行，通知中移除观察者不死锁、后续被移除项不再收到）。未绑定分布式通知中心；不含 `NSFileManager`/Foundation RunLoop 类。
+- **CF PropertyList、CharacterSet 与 URL 编码（`compat/cf_extra.cpp`，17 条绑定，详见 [`reports/cf/cf-extra-notes.md`](../reports/cf/cf-extra-notes.md)）**：XML PropertyList 内存解析/生成与有效性检查（拒绝 `<!ENTITY` 外部实体声明，外部实体加载数为 0；二进制 plist 与 `CFPropertyListWrite` 文件接口未实现）、`CFCharacterSet` 成员/反转/预定义集与 `CFStringFindCharacterFromSet`、URL 百分号编码/解码等。16 个绑定符号命中 Word 缺失的 CF 强导入。
+
+## CommonCrypto、libresolv 与最小 CF 扩展
+
+`libSystem.B.dylib` 与 `libresolv.9.dylib` 的窄适配（`compat/crypto_extra.cpp` 与 `compat/md2_compat.cpp`，详见 [`reports/horizontal/HORIZONTAL-STATUS.md`](../reports/horizontal/HORIZONTAL-STATUS.md) 与 [`crypto-accel-notes.md`](../reports/horizontal/crypto-accel-notes.md)）：
+
+- **CommonCrypto（在 `libSystem.B.dylib` 安装名下）**：D5 Word 的 **37/37** 个 CommonCrypto 强导入均已绑定并通过行为向量测试（AES-128/192/256 CBC/ECB 一次性与流式、OpenSSL 4 EVP 摘要、HMAC、PBKDF2 使用宿主 OpenSSL 4.1.1；OpenSSL 不再提供的 **MD2** 由自包含 RFC 1319 实现补齐，414 组 KAT/边界/随机向量与流式比对通过）。仅支持 CBC/ECB，不支持 DES 等其他算法与 GCM 等 AEAD 模式；MD4 使用隔离上下文加载宿主 OpenSSL `legacy` provider（本机存在，若目标环境缺失会明确失败而不产出错误哈希）。故意不伪造 `CCCryptorCreateFromData`（未绑定）。
+- **`libresolv.9.dylib`**：`provides_library` 已认可该安装名，绑定离线 `res_9_dn_expand`/`res_9_dn_skipname`（压缩指针多级域名展开正确，自环/越界指针安全报错）。其余 3 个强导入（`res_9_search` 真实网络查询、`dns_parse/free_resource_record` SDK 无公开结构原型）**未绑定**，因此 Word 的 `libresolv` 5 个强导入当前命中 **2/5**。
+- **Accelerate**：3 个 SIMD 整数函数（`vU128FullMultiply`/`vU256Add`/`vU256Divide`）因缺少本地权威原型 ABI 依据保持未绑定（保守拒绝猜 ABI），三应用 Accelerate 静态命中保持 **7/10**。
+
+## CoreGraphics 与 CoreText 补充（D19 / D20，部分）
+
+- D19 新增 15 个 CoreGraphics 绑定（见 [`reports/d19/D19-STATUS.md`](../reports/d19/D19-STATUS.md)）：`CGImageCreateWithJPEGDataProvider`（libjpeg 严格解码，截断输入全部返回 `NULL`）、图像遮罩与遮色、`CGLayer` 及绘制、显式 `BlendMode` 映射（随 `Save/RestoreGState` 保存恢复）、`ReplacePathWithStrokedPath`、透明度图层及 `CGPDFContextCreateWithURL`。均有像素/差异图与 Poppler 渲染 PDF 页数/像素断言。图案空间、CMYK 与 PDF 页面渲染等仍未支持。
+- D20 提供 CoreText 排版原型（`compat/coretext_min.cpp`，见 [`reports/d20/D20-STATUS.md`](../reports/d20/D20-STATUS.md)）：基于 Fontconfig → FreeType → HarfBuzz → ICU 的字体匹配、缺字字体回退、度量、HarfBuzz 塑形与 UTF-16 码元 cluster、组合字符与代理对光标命中、ICU 断行（中文标点避头尾）、`CTFrame` 多行布局、经 Cairo 绘制到屏幕位图与 PDF 的一致行带。不捆绑任何字体文件。**未实现** `CTFontCollection` 字体枚举、`CTFontDescriptor` 系列、完整 UBA 双向重排与竖排（已在绑定表中保留缺口）。
+
 ## 按导入清单扩展
 
 ```bash
@@ -218,8 +302,8 @@ Word 和 Excel 主程序使用 `CFStringCreateWithBytes`，PowerPoint 主程序�
 - [加载器](macho_run.cpp) 使用 LLVM Object 读取单架构、双级命名空间的 PIE 可执行文件，支持 `LC_MAIN` 和传统 dyld 指针重定位。加载时解析普通和延迟导入，缺失的弱符号置空。映射完成后按段恢复权限，拒绝同时可写和可执行的段。
 - [路径解析器](macho_path.cpp) 只查主程序真实目录和符合上述布局的 `Contents/Frameworks` 及其框架。不跟随普通 `.dylib` 或 `Frameworks` 目录的软链接，不查工作目录或环境变量。只在可信、运行期间不变的目录使用。整个依赖图最多 128 个不同的来宾库，含主程序的映射合计不超过 1 GiB。
 - 库须为二级命名空间的 `MH_DYLIB`，`LC_ID_DYLIB` 默认必须与请求的安装名完全相同。仅当两者只差版本别名，且在已选目录内解析到同一物理路径时才允许不同。两个版本是同一文件的硬链接也不能互换 ID。每条依赖先按引用方解析，再按设备号和 inode 去重。同名的不同文件独立映射；指向同一文件的硬链接共享数据及首次加载时解析的依赖。按各映像的依赖序号和符号名查找导出，只有[明确重导出](#循环依赖和重导出)才沿依赖继续查找。缺失弱库保留序号，但强符号仍须解析；已存在的无效库、缺少强依赖或强符号都会在进入 `main` 前以 126 退出。
-- 尚无运行时 `dlopen`、Objective-C 运行时、AppKit、线程局部存储、终止器、`LC_ROUTINES_64` 或链式修复支持。加载失败不会自动切换到 Darling。
-- libSystem 仅提供绑定表列出的 C 接口，包括 Clang 在优化大块清零时使用的 `__bzero` 以及 `bzero`。标准流须作为不透明指针使用。`mmap` 只支持私有匿名非执行映射。`MADV_DONTNEED` 按页转成 Linux `MADV_COLD`，保留页内已有数据。
+- 支持常规 `__thread` 线程局部变量（TLV 描述符）与 `S_MOD_TERM_FUNC_POINTERS` 终止器（见下文生命周期章节）；`S_THREAD_LOCAL_INIT_FUNCTION_POINTERS`（`0x15`）仍显式拒绝。提供一个最小自建 Objective-C 原型运行时（`libobjc` 47 个函数符号绑定，见下文 D14 原型）与一个最小 Foundation 桥接原型（`Foundation` 安装名下类符号与少量桥接函数，覆盖 Word 的 4/189 个 Foundation 强导入），不提供完整 Apple `libobjc4`、ARC/弱引用/协议运行时或 AppKit。尚无运行时 `dlopen`、`LC_ROUTINES_64` 或链式修复支持，加载失败不会自动切换到 Darling。
+- libSystem 仅提供绑定表列出的 C/POSIX 接口（含下文 D10 子集），包括 Clang 在优化大块清零时使用的 `__bzero` 以及 `bzero`，不向 glibc 名称空间泛化转发。标准流须作为不透明指针使用。`mmap` 只支持私有匿名非执行映射。`MADV_DONTNEED` 按页转成 Linux `MADV_COLD`，保留页内已有数据。
 - vImage 仅接受当前实现识别的选项。膨胀沿用先前的零填充边界。重叠读写会按需保存输入快照。独立测试覆盖行填充、局部重叠、原地膨胀和溢出检查，尚未在原生 macOS 上对照全部像素结果。
 - [`vImagePermuteChannels_ARGB8888`](https://developer.apple.com/documentation/accelerate/vimagepermutechannels_argb8888%28_%3A_%3A_%3A_%3A%29) 按目标通道顺序读取源通道索引。例如 `{1, 2, 3, 0}` 将 ARGB 转为 RGBA，可原地操作。当前实现要求 0 到 3 各出现一次，重复或越界时返回 `kvImageInvalidParameter`，不写入目标。错误码尚未在原生 macOS 上复核。
 
