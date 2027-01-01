@@ -1,0 +1,93 @@
+# D11 pthread / synchronization / TSD / Blocks / dispatch subset bindings (Agent H).
+# How to merge into compat/bindings.cpp:
+#   1) Put the three #include lines below at the top of compat/bindings.cpp.
+#   2) Paste every BIND(system_lib, ...) line verbatim inside `bindings[]` in
+#      compat/bindings.cpp.  `system_lib` is already defined there as
+#      "/usr/lib/libSystem.B.dylib".
+# All functions live in namespace guest_threading (declared in threading.h).
+# Block symbols are extern "C" C functions/arrays declared by Block.h and
+# Block_private.h (Linux ELF host symbols are literally `_Block_copy`,
+# `_NSConcreteStackBlock`, etc.).  Mach-O symbol strings below were verified
+# with `llvm-nm -u` on clang -target x86_64-apple-macos10.15 -fblocks objects:
+#   C `_Block_copy`        -> Mach-O `__Block_copy`
+#   C `_NSConcreteStackBlock` -> Mach-O `__NSConcreteStackBlock`
+#   C `__cxa_thread_atexit` -> Mach-O `___cxa_thread_atexit`
+#   C `_tlv_atexit`         -> Mach-O `__tlv_atexit` (confirmed in clang thread_local object)
+# Deliberately NOT bound (unsupported features must stay missing strong imports
+# and fail load with rc=126 rather than fake success):
+#   _pthread_cancel, _pthread_testcancel, _pthread_setcancelstate,
+#   _pthread_setcanceltype, _dispatch_source_create, _dispatch_source_cancel,
+#   and all other _dispatch_source_* event-source entry points.
+#include "threading.h"
+#include "blocks_runtime/Block.h"
+#include "blocks_runtime/Block_private.h"
+BIND(system_lib, "_pthread_create", &guest_threading::wrap_pthread_create),
+BIND(system_lib, "_pthread_join", &guest_threading::wrap_pthread_join),
+BIND(system_lib, "_pthread_detach", &guest_threading::wrap_pthread_detach),
+BIND(system_lib, "_pthread_exit", &guest_threading::wrap_pthread_exit),
+BIND(system_lib, "_pthread_self", &guest_threading::wrap_pthread_self),
+BIND(system_lib, "_pthread_equal", &guest_threading::wrap_pthread_equal),
+BIND(system_lib, "_pthread_main_np", &guest_threading::wrap_pthread_main_np),
+BIND(system_lib, "_pthread_is_threaded_np", &guest_threading::wrap_pthread_is_threaded_np),
+BIND(system_lib, "_pthread_attr_init", &guest_threading::wrap_pthread_attr_init),
+BIND(system_lib, "_pthread_attr_destroy", &guest_threading::wrap_pthread_attr_destroy),
+BIND(system_lib, "_pthread_attr_setdetachstate", &guest_threading::wrap_pthread_attr_setdetachstate),
+BIND(system_lib, "_pthread_attr_getdetachstate", &guest_threading::wrap_pthread_attr_getdetachstate),
+BIND(system_lib, "_pthread_attr_setstacksize", &guest_threading::wrap_pthread_attr_setstacksize),
+BIND(system_lib, "_pthread_attr_getstacksize", &guest_threading::wrap_pthread_attr_getstacksize),
+BIND(system_lib, "_pthread_mutexattr_init", &guest_threading::wrap_pthread_mutexattr_init),
+BIND(system_lib, "_pthread_mutexattr_destroy", &guest_threading::wrap_pthread_mutexattr_destroy),
+BIND(system_lib, "_pthread_mutexattr_settype", &guest_threading::wrap_pthread_mutexattr_settype),
+BIND(system_lib, "_pthread_mutexattr_gettype", &guest_threading::wrap_pthread_mutexattr_gettype),
+BIND(system_lib, "_pthread_condattr_init", &guest_threading::wrap_pthread_condattr_init),
+BIND(system_lib, "_pthread_condattr_destroy", &guest_threading::wrap_pthread_condattr_destroy),
+BIND(system_lib, "_pthread_condattr_setclock", &guest_threading::wrap_pthread_condattr_setclock),
+BIND(system_lib, "_pthread_condattr_getclock", &guest_threading::wrap_pthread_condattr_getclock),
+BIND(system_lib, "_pthread_mutex_init", &guest_threading::wrap_pthread_mutex_init),
+BIND(system_lib, "_pthread_mutex_destroy", &guest_threading::wrap_pthread_mutex_destroy),
+BIND(system_lib, "_pthread_mutex_lock", &guest_threading::wrap_pthread_mutex_lock),
+BIND(system_lib, "_pthread_mutex_trylock", &guest_threading::wrap_pthread_mutex_trylock),
+BIND(system_lib, "_pthread_mutex_unlock", &guest_threading::wrap_pthread_mutex_unlock),
+BIND(system_lib, "_pthread_cond_init", &guest_threading::wrap_pthread_cond_init),
+BIND(system_lib, "_pthread_cond_destroy", &guest_threading::wrap_pthread_cond_destroy),
+BIND(system_lib, "_pthread_cond_wait", &guest_threading::wrap_pthread_cond_wait),
+BIND(system_lib, "_pthread_cond_timedwait", &guest_threading::wrap_pthread_cond_timedwait),
+BIND(system_lib, "_pthread_cond_signal", &guest_threading::wrap_pthread_cond_signal),
+BIND(system_lib, "_pthread_cond_broadcast", &guest_threading::wrap_pthread_cond_broadcast),
+BIND(system_lib, "_pthread_once", &guest_threading::wrap_pthread_once),
+BIND(system_lib, "_pthread_rwlock_init", &guest_threading::wrap_pthread_rwlock_init),
+BIND(system_lib, "_pthread_rwlock_destroy", &guest_threading::wrap_pthread_rwlock_destroy),
+BIND(system_lib, "_pthread_rwlock_rdlock", &guest_threading::wrap_pthread_rwlock_rdlock),
+BIND(system_lib, "_pthread_rwlock_wrlock", &guest_threading::wrap_pthread_rwlock_wrlock),
+BIND(system_lib, "_pthread_rwlock_tryrdlock", &guest_threading::wrap_pthread_rwlock_tryrdlock),
+BIND(system_lib, "_pthread_rwlock_trywrlock", &guest_threading::wrap_pthread_rwlock_trywrlock),
+BIND(system_lib, "_pthread_rwlock_unlock", &guest_threading::wrap_pthread_rwlock_unlock),
+BIND(system_lib, "_pthread_key_create", &guest_threading::wrap_pthread_key_create),
+BIND(system_lib, "_pthread_key_delete", &guest_threading::wrap_pthread_key_delete),
+BIND(system_lib, "_pthread_getspecific", &guest_threading::wrap_pthread_getspecific),
+BIND(system_lib, "_pthread_setspecific", &guest_threading::wrap_pthread_setspecific),
+BIND(system_lib, "___cxa_thread_atexit", &guest_threading::wrap_cxa_thread_atexit),
+BIND(system_lib, "__tlv_atexit", &guest_threading::wrap_tlv_atexit),
+BIND(system_lib, "__NSConcreteStackBlock", _NSConcreteStackBlock),
+BIND(system_lib, "__NSConcreteGlobalBlock", _NSConcreteGlobalBlock),
+BIND(system_lib, "__NSConcreteMallocBlock", _NSConcreteMallocBlock),
+BIND(system_lib, "__Block_copy", &_Block_copy),
+BIND(system_lib, "__Block_release", &_Block_release),
+BIND(system_lib, "__Block_object_assign", &_Block_object_assign),
+BIND(system_lib, "__Block_object_dispose", &_Block_object_dispose),
+BIND(system_lib, "_dispatch_queue_create", &guest_threading::wrap_dispatch_queue_create),
+BIND(system_lib, "_dispatch_get_global_queue", &guest_threading::wrap_dispatch_get_global_queue),
+BIND(system_lib, "_dispatch_get_main_queue", &guest_threading::wrap_dispatch_get_main_queue),
+BIND(system_lib, "_dispatch_async", &guest_threading::wrap_dispatch_async),
+BIND(system_lib, "_dispatch_sync", &guest_threading::wrap_dispatch_sync),
+BIND(system_lib, "_dispatch_async_f", &guest_threading::wrap_dispatch_async_f),
+BIND(system_lib, "_dispatch_sync_f", &guest_threading::wrap_dispatch_sync_f),
+BIND(system_lib, "_dispatch_suspend", &guest_threading::wrap_dispatch_suspend),
+BIND(system_lib, "_dispatch_resume", &guest_threading::wrap_dispatch_resume),
+BIND(system_lib, "_dispatch_retain", &guest_threading::wrap_dispatch_retain),
+BIND(system_lib, "_dispatch_release", &guest_threading::wrap_dispatch_release),
+BIND(system_lib, "_dispatch_main", &guest_threading::wrap_dispatch_main),
+BIND(system_lib, "_dispatch_semaphore_create", &guest_threading::wrap_dispatch_semaphore_create),
+BIND(system_lib, "_dispatch_semaphore_wait", &guest_threading::wrap_dispatch_semaphore_wait),
+BIND(system_lib, "_dispatch_semaphore_signal", &guest_threading::wrap_dispatch_semaphore_signal),
+BIND(system_lib, "_dispatch_semaphore_release", &guest_threading::wrap_dispatch_semaphore_release),

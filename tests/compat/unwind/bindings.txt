@@ -1,0 +1,33 @@
+# D12 cross-module C++ exception bridge bindings (unwind_macho.cpp).
+# Provider: host libstdc++.so.6 (+ libgcc_s.so.1 unwinder); no libc++abi used.
+# Install names match D5 Word.json records (___cxa_* and ___gxx_personality_v0
+# are recorded under /usr/lib/libc++.1.dylib; __Unwind_Resume under libSystem).
+# Merge inside compat/bindings.cpp bindings[] with #include "unwind_macho.h".
+BIND("/usr/lib/libc++.1.dylib", "___cxa_allocate_exception", &guest_unwind::abi::cxa_allocate_exception),
+BIND("/usr/lib/libc++.1.dylib", "___cxa_free_exception", &guest_unwind::abi::cxa_free_exception),
+BIND("/usr/lib/libc++.1.dylib", "___cxa_throw", &guest_unwind::abi::cxa_throw),
+BIND("/usr/lib/libc++.1.dylib", "___cxa_rethrow", &guest_unwind::abi::cxa_rethrow),
+BIND("/usr/lib/libc++.1.dylib", "___cxa_begin_catch", &guest_unwind::abi::cxa_begin_catch),
+BIND("/usr/lib/libc++.1.dylib", "___cxa_end_catch", &guest_unwind::abi::cxa_end_catch),
+BIND("/usr/lib/libc++.1.dylib", "___gxx_personality_v0", &guest_unwind::abi::gxx_personality_v0),
+BIND("/usr/lib/libc++.1.dylib", "__ZSt9terminatev", &guest_unwind::abi::std_terminate),
+BIND(system_lib, "__Unwind_Resume", &guest_unwind::abi::unwind_resume),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIi", guest_unwind::abi_data_address("__ZTIi")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIj", guest_unwind::abi_data_address("__ZTIj")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIs", guest_unwind::abi_data_address("__ZTIs")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIt", guest_unwind::abi_data_address("__ZTIt")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIl", guest_unwind::abi_data_address("__ZTIl")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIm", guest_unwind::abi_data_address("__ZTIm")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIx", guest_unwind::abi_data_address("__ZTIx")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIy", guest_unwind::abi_data_address("__ZTIy")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIc", guest_unwind::abi_data_address("__ZTIc")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIa", guest_unwind::abi_data_address("__ZTIa")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIh", guest_unwind::abi_data_address("__ZTIh")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIb", guest_unwind::abi_data_address("__ZTIb")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIw", guest_unwind::abi_data_address("__ZTIw")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIf", guest_unwind::abi_data_address("__ZTIf")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTId", guest_unwind::abi_data_address("__ZTId")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTIe", guest_unwind::abi_data_address("__ZTIe")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTVN10__cxxabiv117__class_type_infoE", guest_unwind::abi_data_address("__ZTVN10__cxxabiv117__class_type_infoE")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTVN10__cxxabiv120__si_class_type_infoE", guest_unwind::abi_data_address("__ZTVN10__cxxabiv120__si_class_type_infoE")),
+BIND("/usr/lib/libc++.1.dylib", "__ZTVN10__cxxabiv121__vmi_class_type_infoE", guest_unwind::abi_data_address("__ZTVN10__cxxabiv121__vmi_class_type_infoE")),

@@ -1,0 +1,99 @@
+--- a/compat/Makefile
++++ b/compat/Makefile
+@@ -34,6 +34,7 @@
+ $(OUT)/cfdata.o $(OUT)/cfstring.o $(OUT)/cfstring_find.o $(OUT)/cfurl.o
+ OBJS += $(OUT)/threading.o $(OUT)/blocks_runtime/runtime.o $(OUT)/blocks_runtime/data.o \
+         $(OUT)/cg_extra.o $(OUT)/cg_jpeg.o $(OUT)/objc_rt.o $(OUT)/coretext_min.o $(OUT)/cf_extra.o $(OUT)/cf_runloop_min.o
++OBJS += $(OUT)/unwind_macho.o
+ CT_CFLAGS := $(shell $(PKG_CONFIG) --cflags fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
+ CT_LIBS := $(shell $(PKG_CONFIG) --libs fontconfig freetype2 harfbuzz icu-i18n icu-uc cairo-ft)
+ 
+--- a/compat/loader.cpp
++++ b/compat/loader.cpp
+@@ -1,6 +1,7 @@
+ // Mach-O dependency graph loader. All checks throw LoadFailure; no guest code
+ // runs inside this file. Execution is driven by macho_run.cpp (or host tests).
+ #include "loader.h"
++#include "unwind_macho.h"
+ #include "bindings.h"
+ #include "objc_rt.h"
+ #include <algorithm>
+@@ -26,6 +27,11 @@
+ #error "macho-run requires x86_64 Linux"
+ #endif
+ 
++namespace guest_unwind {
++RegisterImagesHookFn register_images_hook = nullptr;
++UnregisterImageHookFn unregister_image_hook = nullptr;
++}
++
+ namespace guest_macho {
+ using namespace llvm;
+ using namespace llvm::MachO;
+@@ -138,6 +144,8 @@
+ }
+ 
+ Image::~Image() {
++    if (guest_unwind::unregister_image_hook)
++        guest_unwind::unregister_image_hook(this);
+     if (memory)
+         munmap(memory, mapping_size());
+     auto it = std::remove_if(g_ranges.begin(), g_ranges.end(),
+@@ -817,6 +825,12 @@
+                             reinterpret_cast<uintptr_t>(image->memory)});
+     }
+     graph_->bind();
++    if (allow_execution && guest_unwind::register_images_hook) {
++        std::string uerr;
++        if (!guest_unwind::register_images_hook(graph_->images, uerr))
++            throw LoadFailure(LoadStage::Bind, "unwind_register_failed",
++                              "unwind bridge: " + uerr, root_->rel_path);
++    }
+ 
+     // Populate dyld image table with main executable at index 0 (dyld convention).
+     // Reset any previous program's table so no unmapped header pointers remain.
+--- a/compat/bindings.cpp
++++ b/compat/bindings.cpp
+@@ -5,6 +5,7 @@
+ #include "posix_abi.h"
+ #include "common_libs.h"
+ #include "cxx_abi.h"
++#include "unwind_macho.h"
+ #include "threading.h"
+ #include "blocks_runtime/Block.h"
+ #include "blocks_runtime/Block_private.h"
+@@ -100,6 +101,34 @@
+ #define CORE_FOUNDATION(fn) BIND(core_foundation, "_" #fn, &fn)
+ #define GRAPHICS(fn) BIND(graphics, "_" #fn, &fn)
+ const Binding bindings[] = {
++BIND("/usr/lib/libc++.1.dylib", "___cxa_allocate_exception", &guest_unwind::abi::cxa_allocate_exception),
++BIND("/usr/lib/libc++.1.dylib", "___cxa_free_exception", &guest_unwind::abi::cxa_free_exception),
++BIND("/usr/lib/libc++.1.dylib", "___cxa_throw", &guest_unwind::abi::cxa_throw),
++BIND("/usr/lib/libc++.1.dylib", "___cxa_rethrow", &guest_unwind::abi::cxa_rethrow),
++BIND("/usr/lib/libc++.1.dylib", "___cxa_begin_catch", &guest_unwind::abi::cxa_begin_catch),
++BIND("/usr/lib/libc++.1.dylib", "___cxa_end_catch", &guest_unwind::abi::cxa_end_catch),
++BIND("/usr/lib/libc++.1.dylib", "___gxx_personality_v0", &guest_unwind::abi::gxx_personality_v0),
++BIND("/usr/lib/libc++.1.dylib", "__ZSt9terminatev", &guest_unwind::abi::std_terminate),
++BIND(system_lib, "__Unwind_Resume", &guest_unwind::abi::unwind_resume),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIi", guest_unwind::abi_data_address("__ZTIi")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIj", guest_unwind::abi_data_address("__ZTIj")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIs", guest_unwind::abi_data_address("__ZTIs")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIt", guest_unwind::abi_data_address("__ZTIt")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIl", guest_unwind::abi_data_address("__ZTIl")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIm", guest_unwind::abi_data_address("__ZTIm")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIx", guest_unwind::abi_data_address("__ZTIx")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIy", guest_unwind::abi_data_address("__ZTIy")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIc", guest_unwind::abi_data_address("__ZTIc")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIa", guest_unwind::abi_data_address("__ZTIa")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIh", guest_unwind::abi_data_address("__ZTIh")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIb", guest_unwind::abi_data_address("__ZTIb")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIw", guest_unwind::abi_data_address("__ZTIw")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIf", guest_unwind::abi_data_address("__ZTIf")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTId", guest_unwind::abi_data_address("__ZTId")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTIe", guest_unwind::abi_data_address("__ZTIe")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTVN10__cxxabiv117__class_type_infoE", guest_unwind::abi_data_address("__ZTVN10__cxxabiv117__class_type_infoE")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTVN10__cxxabiv120__si_class_type_infoE", guest_unwind::abi_data_address("__ZTVN10__cxxabiv120__si_class_type_infoE")),
++BIND("/usr/lib/libc++.1.dylib", "__ZTVN10__cxxabiv121__vmi_class_type_infoE", guest_unwind::abi_data_address("__ZTVN10__cxxabiv121__vmi_class_type_infoE")),
+     BIND(system_lib, "dyld_stub_binder", &unexpected_lazy_bind),
+     {system_lib, "___stack_chk_guard", guest_stack_guard()},
+     BIND(system_lib, "___stack_chk_fail", &std::abort),

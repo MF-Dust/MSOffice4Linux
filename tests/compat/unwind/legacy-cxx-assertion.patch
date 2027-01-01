@@ -1,0 +1,37 @@
+--- a/tests/compat/cxx/run.sh
++++ b/tests/compat/cxx/run.sh
+@@ -320,16 +320,27 @@
+     if python3 - "$work/logs/runner_exports.txt" <<'PY'
+ import sys
+ pairs = {(row[0], row[1]) for row in (l.rstrip("\n").split("\t") for l in open(sys.argv[1]) if l.strip()) if len(row) >= 2}
+-forbidden = ("___cxa_throw", "___gxx_personality_v0", "___cxa_begin_catch",
+-             "___cxa_end_catch", "___cxa_allocate_exception")
++# D12 unwind bridge now binds these exception symbols via libstdc++/libgcc_s
++# under the D5-recorded install names (libc++.1.dylib for Itanium ABI, libSystem
++# for __Unwind_Resume). Still forbid any other __Unwind_* symbol and require no
++# libc++abi install name to be bound to the Itanium ABI provider.
++required = {
++    ("/usr/lib/libc++.1.dylib", "___cxa_throw"),
++    ("/usr/lib/libc++.1.dylib", "___gxx_personality_v0"),
++    ("/usr/lib/libc++.1.dylib", "___cxa_begin_catch"),
++    ("/usr/lib/libc++.1.dylib", "___cxa_end_catch"),
++    ("/usr/lib/libc++.1.dylib", "___cxa_allocate_exception"),
++    ("/usr/lib/libSystem.B.dylib", "__Unwind_Resume"),
++}
++missing = required - pairs
++assert not missing, f"missing D12 exception exports: {missing}"
+ for lib, sym in pairs:
+-    assert not (lib == "/usr/lib/libSystem.B.dylib" and sym.startswith("__Unwind_")), (lib, sym)
+-    assert sym not in forbidden, f"forbidden exception symbol bound: {lib} {sym}"
++    assert not (lib == "/usr/lib/libSystem.B.dylib" and sym.startswith("__Unwind_") and sym != "__Unwind_Resume"), (lib, sym)
+ PY
+     then
+-        pass cxx_exception_exports_absent
+-    else
+-        fail cxx_exception_exports_absent "forbidden exception/unwind symbol found in --exports"
++        pass cxx_exception_exports_consistent
++    else
++        fail cxx_exception_exports_consistent "D12 exception exports inconsistent in --exports"
+     fi
+ else
+     fail cxx_bindings_exports_present "runner --exports failed"

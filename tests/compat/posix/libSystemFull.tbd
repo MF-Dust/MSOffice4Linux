@@ -1,0 +1,44 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [
+               _NXArgc, _NXArgv, _OSAtomicAdd32, _OSAtomicAdd32Barrier, _OSAtomicAdd64, _OSAtomicAdd64Barrier,
+               _OSAtomicCompareAndSwap32, _OSAtomicCompareAndSwap32Barrier, _OSAtomicCompareAndSwap64, _OSAtomicCompareAndSwap64Barrier, _OSAtomicCompareAndSwapPtr, _OSAtomicCompareAndSwapPtrBarrier,
+               _OSAtomicDecrement32, _OSAtomicDecrement32Barrier, _OSAtomicDecrement64, _OSAtomicDecrement64Barrier, _OSAtomicDequeue, _OSAtomicEnqueue,
+               _OSAtomicIncrement32, _OSAtomicIncrement32Barrier, _OSAtomicIncrement64, _OSAtomicIncrement64Barrier, _OSMemoryBarrier, _OSSpinLockLock,
+               _OSSpinLockTry, _OSSpinLockUnlock, __Exit, __NSGetArgc, __NSGetArgv, __NSGetEnviron,
+               __NSGetMachExecuteHeader, __NSGetProgname, ___bzero, ___cxa_atexit, ___cxa_finalize, ___error,
+               ___sincos_stret, ___sincosf_stret, ___stack_chk_fail, ___stack_chk_guard, ___stderrp, ___stdoutp,
+               __dyld_get_image_header, __dyld_get_image_header_containing_address, __dyld_get_image_name, __dyld_get_image_vmaddr_slide, __dyld_image_count, __dyld_register_func_for_add_image,
+               __dyld_register_func_for_remove_image, __exit, __tlv_bootstrap, _abort, _abs, _access,
+               _arc4random, _arc4random_buf, _arc4random_uniform, _atexit, _bsearch, _bzero,
+               _calloc, _chdir, _chmod, _clearerr, _clock_getres, _clock_gettime,
+               _close, _closedir, _creat, _difftime, _dup, _dup2,
+               _exit, _faccessat, _fchdir, _fchmod, _fclose, _fcntl,
+               _fdopen, _fdopendir, _fdopendir$INODE64, _feof, _ferror, _fflush,
+               _fgetc, _fgets, _fileno, _fopen, _fprintf, _fputc,
+               _fputs, _fread, _free, _fseek, _fstat, _fstat$INODE64,
+               _fstatat, _fstatat$INODE64, _fsync, _ftell, _ftruncate, _fwrite,
+               _getcwd, _getegid, _getentropy, _getenv, _geteuid, _getgid,
+               _getpid, _getppid, _gettimeofday, _getuid, _gmtime_r, _isatty,
+               _labs, _link, _llabs, _localtime_r, _lseek, _lstat,
+               _lstat$INODE64, _madvise, _malloc, _memchr, _memcmp, _memcpy,
+               _memmove, _memset, _mkdir, _mkdirat, _mktime, _mmap,
+               _munmap, _nanosleep, _open, _openat, _opendir, _opendir$INODE64,
+               _optional, _perror, _pipe, _posix_memalign, _pread, _printf,
+               _putenv, _puts, _pwrite, _qsort, _read, _readdir,
+               _readdir$INODE64, _readlink, _readlinkat, _realloc, _realpath, _rename,
+               _renameat, _rewind, _rewinddir, _rewinddir$INODE64, _rmdir, _setenv,
+               _setvbuf, _sleep, _snprintf, _stat, _stat$INODE64, _strcasecmp,
+               _strcat, _strchr, _strcmp, _strcpy, _strcspn, _strdup,
+               _strerror, _strerror_r, _strftime, _strlen, _strncasecmp, _strncat,
+               _strncmp, _strncpy, _strndup, _strnlen, _strpbrk, _strrchr,
+               _strspn, _strstr, _strtod, _strtok, _strtok_r, _strtol,
+               _strtoll, _strtoul, _strtoull, _symlink, _time, _timegm,
+               _truncate, _tzset, _umask, _unlink, _unlinkat, _unsetenv,
+               _usleep, _utimensat, _utimes, _write, dyld_stub_binder
+               ]
+...

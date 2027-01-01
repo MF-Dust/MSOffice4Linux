@@ -1,0 +1,33 @@
+# D12 C++ ABI subset bindings for compat/bindings.cpp.
+# Lines starting with '#' are comments. Non-comment lines must be merged verbatim:
+# 1) place the #include line at the top of compat/bindings.cpp;
+# 2) place every BIND(system_lib, ...) line inside bindings[] in compat/bindings.cpp.
+# Deliberately NOT bound (must stay missing import -> rc=126):
+#   ___cxa_throw, ___cxa_allocate_exception, ___cxa_begin_catch, ___cxa_end_catch,
+#   ___gxx_personality_v0, __Unwind_*, and host libc++ exception symbols.
+#include "cxx_abi.h"
+BIND(system_lib, "___cxa_guard_acquire", &guest_cxx::wrap_cxa_guard_acquire),
+BIND(system_lib, "___cxa_guard_release", &guest_cxx::wrap_cxa_guard_release),
+BIND(system_lib, "___cxa_guard_abort", &guest_cxx::wrap_cxa_guard_abort),
+BIND(system_lib, "__Znwm", &guest_cxx::wrap_operator_new),
+BIND(system_lib, "__Znam", &guest_cxx::wrap_operator_new),
+BIND(system_lib, "__ZnwmRKSt9nothrow_t", &guest_cxx::wrap_operator_new_nothrow),
+BIND(system_lib, "__ZnamRKSt9nothrow_t", &guest_cxx::wrap_operator_new_nothrow),
+BIND(system_lib, "__ZnwmSt11align_val_t", &guest_cxx::wrap_operator_new_aligned),
+BIND(system_lib, "__ZnamSt11align_val_t", &guest_cxx::wrap_operator_new_aligned),
+BIND(system_lib, "__ZnwmSt11align_val_tRKSt9nothrow_t", &guest_cxx::wrap_operator_new_aligned_nothrow),
+BIND(system_lib, "__ZnamSt11align_val_tRKSt9nothrow_t", &guest_cxx::wrap_operator_new_aligned_nothrow),
+BIND(system_lib, "__ZdlPv", &guest_cxx::wrap_operator_delete),
+BIND(system_lib, "__ZdaPv", &guest_cxx::wrap_operator_delete),
+BIND(system_lib, "__ZdlPvm", &guest_cxx::wrap_operator_delete_sized),
+BIND(system_lib, "__ZdaPvm", &guest_cxx::wrap_operator_delete_sized),
+BIND(system_lib, "__ZdlPvRKSt9nothrow_t", &guest_cxx::wrap_operator_delete_nothrow),
+BIND(system_lib, "__ZdaPvRKSt9nothrow_t", &guest_cxx::wrap_operator_delete_nothrow),
+BIND(system_lib, "__ZdlPvSt11align_val_t", &guest_cxx::wrap_operator_delete_aligned),
+BIND(system_lib, "__ZdaPvSt11align_val_t", &guest_cxx::wrap_operator_delete_aligned),
+BIND(system_lib, "__ZdlPvmSt11align_val_t", &guest_cxx::wrap_operator_delete_aligned_sized),
+BIND(system_lib, "__ZdaPvmSt11align_val_t", &guest_cxx::wrap_operator_delete_aligned_sized),
+BIND(system_lib, "__ZdlPvSt11align_val_tRKSt9nothrow_t", &guest_cxx::wrap_operator_delete_aligned_nothrow),
+BIND(system_lib, "__ZdaPvSt11align_val_tRKSt9nothrow_t", &guest_cxx::wrap_operator_delete_aligned_nothrow),
+BIND(system_lib, "___cxa_pure_virtual", &guest_cxx::wrap_cxa_pure_virtual),
+BIND(system_lib, "___cxa_deleted_virtual", &guest_cxx::wrap_cxa_deleted_virtual),

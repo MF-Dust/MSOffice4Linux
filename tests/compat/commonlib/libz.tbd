@@ -1,0 +1,36 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libz.1.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ _adler32,
+               _compress,
+               _compress2,
+               _compressBound,
+               _crc32,
+               _deflate,
+               _deflateBound,
+               _deflateEnd,
+               _deflateInit2_,
+               _deflateInit_,
+               _deflateParams,
+               _deflateReset,
+               _deflateTune,
+               _gzclose,
+               _gzeof,
+               _gzerror,
+               _gzflush,
+               _gzopen,
+               _gzread,
+               _gzseek,
+               _gzwrite,
+               _inflate,
+               _inflateEnd,
+               _inflateInit2_,
+               _inflateInit_,
+               _inflateReset,
+               _uncompress,
+               _zlibCompileFlags,
+               _zlibVersion ]
+...

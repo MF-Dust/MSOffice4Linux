@@ -1,0 +1,12 @@
+--- !tapi-tbd
+# Linker interface stub for Mach-O guests importing the Itanium C++ exception /
+# RTTI subset provided by compat/unwind_macho.cpp (backed by host libstdc++).
+# On macOS these symbols belong to libc++abi and are re-exported by libc++.1.dylib;
+# D5 Word.json records their install_name as /usr/lib/libc++.1.dylib.
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libc++.1.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ __ZSt9terminatev, __ZTIa, __ZTIb, __ZTIc, __ZTId, __ZTIe, __ZTIf, __ZTIh, __ZTIi, __ZTIj, __ZTIl, __ZTIm, __ZTIs, __ZTIt, __ZTIw, __ZTIx, __ZTIy, __ZTVN10__cxxabiv117__class_type_infoE, __ZTVN10__cxxabiv120__si_class_type_infoE, __ZTVN10__cxxabiv121__vmi_class_type_infoE, ___cxa_allocate_exception, ___cxa_begin_catch, ___cxa_end_catch, ___cxa_free_exception, ___cxa_rethrow, ___cxa_throw, ___gxx_personality_v0 ]
+...

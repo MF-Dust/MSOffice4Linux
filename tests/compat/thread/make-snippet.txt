@@ -1,0 +1,40 @@
+# D11 Makefile integration snippet for compat/Makefile (tested in private snapshot
+# logs/agent-H/compat-src with both GCC/g++ 16 and Clang/clang++ 23).
+# All paths below are relative to compat/ (where compat/Makefile lives).
+#
+# 1) Append the three objects to OBJS (or OBJS += ...):
+OBJS += $(OUT)/threading.o $(OUT)/blocks_runtime/runtime.o $(OUT)/blocks_runtime/data.o
+
+# 2) Include flag for Block.h / Block_private.h (threading.cpp and bindings.cpp
+#    also include them as "blocks_runtime/Block.h" relative to compat/, so this
+#    flag is belt-and-suspenders for either spelling):
+CPPFLAGS += -Iblocks_runtime
+
+# 3) Exact rules.  NOTE: threading.cpp intentionally compiles with plain host C++
+#    and NO -fblocks flag so BOTH g++ (no -fblocks support) and clang++ work; it
+#    invokes blocks via Block_layout->invoke and copies/releases via _Block_copy /
+#    _Block_release from blocks_runtime/Block.h.  Only GUEST fixtures use clang
+#    -fblocks.  pthread / clock symbols come from -pthread (already on link line).
+
+$(OUT)/threading.o: threading.cpp threading.h | $(OUT)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(WARN) $(LLVM_CXXFLAGS) -fexceptions -pthread -MMD -MP -c $< -o $@
+
+# Third-party compiler-rt runtime.c alone gets narrow warning exemptions for
+# unused static OSAtomic CAS helper / GC-only globals (keeps -Wall clean on Clang).
+$(OUT)/blocks_runtime/runtime.o: blocks_runtime/runtime.c blocks_runtime/config.h | $(OUT)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -fPIC -Wall -Wno-unused-function -Wno-unused-but-set-global -pthread -MMD -MP -c $< -o $@
+
+$(OUT)/blocks_runtime/data.o: blocks_runtime/data.c | $(OUT)
+	@mkdir -p $(dir $@)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -fPIC -Wall -pthread -MMD -MP -c $< -o $@
+
+# 4) Link libraries: existing link rule already has `$(LLVM_LIBS) ... -lm -pthread`.
+#    NO extra libraries are needed (x86_64 inline atomics, no -latomic, no -ldispatch).
+#    .d dependency files are already included via `-include $(OBJS:.o=.d)`.
+
+# 5) bindings.cpp merge: see tests/compat/thread/bindings.txt — paste its 3
+#    #include lines at the top of compat/bindings.cpp and all BIND(system_lib, ...)
+#    lines verbatim inside bindings[].  Copy compat/threading.h and
+#    compat/threading.cpp to compat/ and compat/blocks_runtime/ to
+#    compat/blocks_runtime/ (copied files already live in repo at those paths).
